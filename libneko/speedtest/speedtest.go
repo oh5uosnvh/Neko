@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -43,7 +44,7 @@ func UrlTestContext(ctx context.Context, client *http.Client, link string, stand
 		rt := client.Transport.(*http.Transport)
 		rt.DisableKeepAlives = true
 	case UrlTestStandard_RTT:
-		times = 2
+		// RTT uses its own warm-up and measurement below.
 	default:
 		return 0, errors.New("unknown urltest standard")
 	}
@@ -55,21 +56,22 @@ func UrlTestContext(ctx context.Context, client *http.Client, link string, stand
 		return 0, err
 	}
 
+	if standard == UrlTestStandard_RTT {
+		return measureRTT(client, req)
+	}
+
 	var elapsed time.Duration
 	for i := 0; i < times; i++ {
 		start := time.Now()
-		sample := req
 		var mu sync.Mutex
 		var firstByte time.Time
-		if standard != UrlTestStandard_RTT {
-			// Handshake modes retain their original first-byte endpoint.
-			trace := &httptrace.ClientTrace{GotFirstResponseByte: func() {
-				mu.Lock()
-				firstByte = time.Now()
-				mu.Unlock()
-			}}
-			sample = req.WithContext(httptrace.WithClientTrace(ctx, trace))
-		}
+		// Handshake modes retain their original first-byte endpoint.
+		trace := &httptrace.ClientTrace{GotFirstResponseByte: func() {
+			mu.Lock()
+			firstByte = time.Now()
+			mu.Unlock()
+		}}
+		sample := req.WithContext(httptrace.WithClientTrace(ctx, trace))
 		resp, err := client.Do(sample)
 		if err != nil {
 			return 0, err
@@ -79,23 +81,59 @@ func UrlTestContext(ctx context.Context, client *http.Client, link string, stand
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		if standard == UrlTestStandard_RTT {
-			if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-				return 0, fmt.Errorf("URL test sample %d: HTTP %d", i+1, resp.StatusCode)
-			}
-			// The first request warms this private transport. Measure the
-			// second request through its final headers, including any redial
-			// if the endpoint could not keep the first connection alive.
-		} else {
-			mu.Lock()
-			if !firstByte.IsZero() {
-				end = firstByte
-			}
-			mu.Unlock()
+		mu.Lock()
+		if !firstByte.IsZero() {
+			end = firstByte
 		}
+		mu.Unlock()
 		elapsed = end.Sub(start)
 	}
 	return int32(elapsed.Milliseconds()), nil
+}
+
+func measureRTT(client *http.Client, req *http.Request) (int32, error) {
+	ctx := req.Context()
+	warmCtx, cancelWarmup := context.WithCancel(ctx)
+	defer cancelWarmup()
+	warm, err := client.Do(req.WithContext(warmCtx))
+	if err != nil {
+		return 0, err
+	}
+	if ctx.Err() == nil && validStatus(warm) && !warm.Close && warm.ContentLength > 0 && warm.ContentLength <= 64<<10 {
+		// HTTP/1.x needs EOF before it can reuse the connection. Only drain
+		// small, framed bodies, and abandon reuse if the body stalls. This
+		// does not extend the caller's deadline or time the warm-up body.
+		timer := time.AfterFunc(100*time.Millisecond, cancelWarmup)
+		_, _ = io.CopyN(io.Discard, warm.Body, warm.ContentLength+1)
+		timer.Stop()
+	}
+	warm.Body.Close()
+	cancelWarmup()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if !validStatus(warm) {
+		return 0, fmt.Errorf("URL test sample 1: HTTP %d", warm.StatusCode)
+	}
+
+	start := time.Now()
+	resp, err := client.Do(req)
+	elapsed := time.Since(start) // Complete final headers, including a redial if needed.
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if !validStatus(resp) {
+		return 0, fmt.Errorf("URL test sample 2: HTTP %d", resp.StatusCode)
+	}
+	return int32(elapsed.Milliseconds()), nil
+}
+
+func validStatus(resp *http.Response) bool {
+	return resp.StatusCode >= 200 && resp.StatusCode < 400
 }
 
 func TcpPing(address string, timeout int32) (ms int32, err error) {

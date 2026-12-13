@@ -50,6 +50,62 @@ func TestURLTestMeasuresSecondRequestThroughFinalHeaders(t *testing.T) {
 	}
 }
 
+func TestURLTestWarmupBody(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		length string
+		body   string
+		stall  bool
+		reuse  bool
+	}{
+		{name: "small-framed", length: "4", body: "warm", reuse: true},
+		{name: "unknown", body: "warm"},
+		{name: "oversize", length: "65537", body: "warm"},
+		{name: "stalled", length: "4", stall: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits, dials atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if hits.Add(1) == 2 {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				if tc.length != "" {
+					w.Header().Set("Content-Length", tc.length)
+				}
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				if tc.stall {
+					<-r.Context().Done()
+					return
+				}
+				_, _ = io.WriteString(w, tc.body)
+				if tc.name == "oversize" {
+					<-r.Context().Done()
+				}
+			}))
+			defer srv.Close()
+			tr := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dials.Add(1)
+				var d net.Dialer
+				return d.DialContext(ctx, network, addr)
+			}}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if _, err := UrlTestContext(ctx, &http.Client{Transport: tr}, srv.URL, UrlTestStandard_RTT); err != nil {
+				t.Fatal(err)
+			}
+			wantDials := int32(2)
+			if tc.reuse {
+				wantDials = 1
+			}
+			if hits.Load() != 2 || dials.Load() != wantDials {
+				t.Fatalf("hits=%d dials=%d; want hits=2 dials=%d", hits.Load(), dials.Load(), wantDials)
+			}
+		})
+	}
+}
+
 func TestURLTestStatusAndCancellation(t *testing.T) {
 	for _, status := range [][]int{{503}, {204, 429}, {302, 204}, {204, 204}} {
 		var hits int

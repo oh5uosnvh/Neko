@@ -115,6 +115,7 @@ type BoxInstance struct {
 	cancel     context.CancelFunc
 	state      int
 	probeReady atomic.Bool // published after Start succeeds; don't wait on Start/ResetNetwork for a probe
+	ephemeral  bool        // latency-only boxes already own their outbound pools
 
 	statsService        atomic.Pointer[v2rayapi.StatsService]
 	selector            *group.Selector
@@ -216,6 +217,7 @@ func NewTestSingBoxInstanceCancellable(config string, localTransport LocalDNSTra
 		Box:                 instance,
 		lifetime:            ctx,
 		cancel:              cancel,
+		ephemeral:           true,
 		pauseManager:        service.FromContext[pause.Manager](ctx),
 		dnsRouter:           service.FromContext[adapter.DNSRouter](ctx),
 		dnsTransportManager: service.FromContext[adapter.DNSTransportManager](ctx),
@@ -370,6 +372,9 @@ func UrlTestCancellable(i *BoxInstance, link string, timeout int32, cancellation
 		manager = i.Box.Outbound()
 		if manager == nil {
 			return 0, errors.New("URL test: missing outbound manager")
+		}
+		if !i.ephemeral {
+			ctx = adapter.ContextWithActiveURLTest(ctx)
 		}
 	}
 	client := createProxyHttpClient(ctx, manager, timeoutDur)

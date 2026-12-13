@@ -203,30 +203,45 @@ func TestActiveURLTestSameNodeRecovery(t *testing.T) {
 	}
 }
 
-func TestActiveURLTestResetDiscardsHalfOpenAnyTLS(t *testing.T) {
+func TestActiveURLTestBypassesHalfOpenAnyTLS(t *testing.T) {
 	a := newTrafficPeer(t)
 	box := activeTrafficBox(t, a)
-	if err := probeTraffic(box, 2500); err != nil {
+	// Seed the selected AnyTLS outbound's normal pool, not a probe-owned session.
+	out, _ := box.Outbound().Outbound("node0")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := out.DialContext(ctx, "tcp", M.ParseSocksaddr(trafficHost))
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(conn, "GET /probe HTTP/1.1\r\nHost: "+trafficHost+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatal(resp.Status)
+	}
+	_ = conn.Close()
+
 	a.mu.Lock()
 	for path := range a.conns {
 		path.blackhole.Store(true)
 	}
 	a.mu.Unlock()
-	before := a.accepted.Load()
-	if err := probeTraffic(box, 300); err == nil {
-		t.Fatal("blackholed old session unexpectedly answered")
+	if a.accepted.Load() != 1 {
+		t.Fatal("did not seed a single pooled AnyTLS session")
 	}
-	if a.accepted.Load() != before {
-		t.Fatal("did not exercise the idle AnyTLS session")
-	}
-	box.Network().ResetNetwork() // only for an explicit physical network change
 	if err := probeTraffic(box, 2500); err != nil {
-		t.Fatalf("first new probe after network reset: %v", err)
+		t.Fatalf("active probe stuck on the old session: %v", err)
 	}
-	if a.accepted.Load() <= before || a.requests.Load() != 4 {
-		t.Fatalf("no traffic on fresh physical session: accepted=%d requests=%d", a.accepted.Load(), a.requests.Load())
+	if a.accepted.Load() != 2 || a.requests.Load() != 3 {
+		t.Fatalf("want both probe requests on one fresh session: accepted=%d requests=%d", a.accepted.Load(), a.requests.Load())
 	}
 }
 

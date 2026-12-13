@@ -18,6 +18,18 @@ type Outbound interface {
 	N.Dialer
 }
 
+type activeURLTestKey struct{}
+
+// ContextWithActiveURLTest marks a probe dial on a live Box. The marker follows
+// the normal outbound path, including selectors and detours.
+func ContextWithActiveURLTest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, activeURLTestKey{}, true)
+}
+
+func IsActiveURLTest(ctx context.Context) bool {
+	return ctx.Value(activeURLTestKey{}) == true
+}
+
 type OutboundRegistry interface {
 	option.OutboundOptionsRegistry
 	CreateOutbound(ctx context.Context, router Router, logger log.ContextLogger, tag string, outboundType string, options any) (Outbound, error)

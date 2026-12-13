@@ -27,12 +27,13 @@ func RegisterOutbound(registry *outbound.Registry) {
 
 type Outbound struct {
 	outbound.Adapter
-	dialer    N.Dialer
-	server    M.Socksaddr
-	tlsConfig tls.Config
-	client    *anytls.Client
-	uotClient *uot.Client
-	logger    log.ContextLogger
+	dialer       N.Dialer
+	server       M.Socksaddr
+	tlsConfig    tls.Config
+	clientConfig anytls.ClientConfig
+	client       *anytls.Client
+	uotClient    *uot.Client
+	logger       log.ContextLogger
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.AnyTLSOutboundOptions) (adapter.Outbound, error) {
@@ -68,14 +69,15 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	outbound.dialer = outboundDialer
 
-	client, err := anytls.NewClient(ctx, anytls.ClientConfig{
+	outbound.clientConfig = anytls.ClientConfig{
 		Password:                 options.Password,
 		IdleSessionCheckInterval: options.IdleSessionCheckInterval.Build(),
 		IdleSessionTimeout:       options.IdleSessionTimeout.Build(),
 		MinIdleSession:           options.MinIdleSession,
 		DialOut:                  outbound.dialOut,
 		Logger:                   logger,
-	})
+	}
+	client, err := anytls.NewClient(ctx, outbound.clientConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +120,9 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination 
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
 		h.logger.InfoContext(ctx, "outbound connection to ", destination)
+		if adapter.IsActiveURLTest(ctx) {
+			return h.dialActiveURLTest(ctx, destination)
+		}
 		return h.client.CreateProxy(ctx, destination)
 	case N.NetworkUDP:
 		h.logger.InfoContext(ctx, "outbound UoT packet connection to ", destination)
@@ -125,6 +130,40 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination 
 	}
 	return nil, os.ErrInvalid
 }
+
+// A probe must not get stuck on a half-open session from the live pool, nor
+// evict sessions used by traffic. Its private HTTP transport can still reuse
+// this stream for the measured request.
+func (h *Outbound) dialActiveURLTest(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
+	config := h.clientConfig
+	config.MinIdleSession = 0
+	config.DialOut = func(ctx context.Context) (net.Conn, error) {
+		conn, err := h.dialOut(ctx)
+		if err == nil {
+			// Cancellation must also unblock AnyTLS setup writes before
+			// CreateProxy has returned a stream to the HTTP transport.
+			context.AfterFunc(ctx, func() { _ = conn.Close() })
+		}
+		return conn, err
+	}
+	client, err := anytls.NewClient(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := client.CreateProxy(ctx, destination)
+	if err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	return &activeURLTestConn{Conn: conn, client: client}, nil
+}
+
+type activeURLTestConn struct {
+	net.Conn
+	client *anytls.Client
+}
+
+func (c *activeURLTestConn) Close() error { return c.client.Close() }
 
 func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
 	ctx, metadata := adapter.ExtendContext(ctx)
