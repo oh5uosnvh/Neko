@@ -400,7 +400,7 @@ internal object ClashDnsCandidates {
                     val endpoint = inspect(raw, listener, preferH3)
                     rows += Row(Category.PROXY_POLICY, pattern, endpoint.label, endpoint.status,
                         matchesNode = pattern?.split(',')?.any { runCatching { GroupHosts.pattern(it.trim()) }
-                            .getOrNull()?.let { key -> groupDomains.any { host -> GroupHosts.matches(key, host) } } } == true)
+                            .getOrNull()?.let { key -> groupDomains.any { host -> GroupHosts.matches(key, host) } } == true } == true)
                 }
                 if (truncated) break
             }
