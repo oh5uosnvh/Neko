@@ -10,6 +10,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalGroupDnsSourceTest {
+    @Test fun reopeningAnOverlayPreservesLateAndUnmatchedProxyCandidatesWithIndependentSelections() {
+        val resolver = "https://resolver.example/dns-query"
+        val yaml = "proxies: [{server: edge.example}]\ndns:\n  proxy-server-nameserver-policy:\n" +
+            (1..130).joinToString("") { "    n$it.example: $resolver\n" } +
+            "    edge.example: [$resolver, tls://dns.example:853]\n"
+        val original = requireNotNull(LocalGroupDnsSource.parse(yaml))
+        val subset = GroupDnsPolicy(serverRules = mapOf("edge.example" to listOf(resolver))).toEditorText()
+        val visible = requireNotNull(LocalGroupDnsSource.parse(GroupYamlDocument.overlaySidebands(yaml,
+            original.sidebands.yamlOverrides(subset, null))))
+        assertEquals(1, requireNotNull(visible.dnsCandidates()).rows.size)
+        val all = requireNotNull(visible.withOriginalDns(original).dnsCandidates())
+        assertFalse(all.truncated)
+        assertEquals(132, all.rows.size)
+        val choice = LocalDnsRowSelection(all, subset, false)
+        assertEquals(listOf(130), all.rows.indices.filter(choice::checked))
+        choice.setChecked(0, true)
+        assertEquals(setOf("n1.example", "edge.example"), GroupDnsPolicy.parse(choice.editorText()).serverRules.keys)
+        choice.selectSmart()
+        assertEquals(listOf(130, 131), all.rows.indices.filter(choice::checked))
+    }
+
     @Test fun scansWholeDnsAndIncludesMatchingProxyPolicyWithoutSelectingGlobalDefaults() {
         val tcp = "tcp://entry-resolver.example.test:8080"
         val source = requireNotNull(LocalGroupDnsSource.parse("""

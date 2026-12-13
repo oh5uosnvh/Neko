@@ -20,6 +20,7 @@ class GlobalHotSwitchConfigTest {
         override fun allProfiles() = nodes
         override fun profiles(ids: List<Long>) = nodes.filter { it.id in ids }
         override fun profile(id: Long) = nodes.find { it.id == id }
+        override fun domainStrategy(tag: String) = ""
         override fun rules() = emptyList<RuleEntity>()
         override val enableGlobalHotSwitch = true
         override val routeMode = 1

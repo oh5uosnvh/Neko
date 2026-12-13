@@ -141,7 +141,7 @@ class NativeConfigurationBehaviorTest {
             .parse(File(app, "src/main/res/values-zh-rCN/strings.xml")).getElementsByTagName("string")
         val warning = (0 until resources.length).map { resources.item(it) as Element }
             .single { it.getAttribute("name") == "node_custom_filter_required" }
-        assertEquals("请在内置模板选项中，给自定义过滤添加过滤词！", warning.textContent)
+        assertEquals("请在自定义区中，给自定义过滤添加过滤词！", warning.textContent)
     }
     @Test fun bothMethodsUseOneFrozenRequestAndGuardedBatch() {
         val reserved = source.substringAfter("private fun startReservedLatencyTest(").substringBefore("private fun emptyLatencyMessage(")

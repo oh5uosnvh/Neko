@@ -106,7 +106,7 @@
     <string name="latency_group_inherit">Custom URL</string>
     <string name="node_custom_menu">Custom</string>
     <string name="node_custom_filter">Custom filter</string>
-    <string name="node_custom_filter_required">Enter filter information in the Custom filter option in Built-in templates.</string>
+    <string name="node_custom_filter_required">Enter keywords under Custom → Custom filter.</string>
     <string name="node_custom_filter_hint">Enter keywords separated by commas or newlines. Matching node names are hidden and skipped by latency tests.</string>
     <string name="node_hide_failed">Hide timeouts</string>
     <string name="node_export_search_pending">Wait for the current search results, then try again.</string>

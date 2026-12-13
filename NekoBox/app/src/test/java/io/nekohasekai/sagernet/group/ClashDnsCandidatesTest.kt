@@ -4,7 +4,6 @@ import io.nekohasekai.sagernet.group.ClashDnsCandidates.Category
 import io.nekohasekai.sagernet.group.ClashDnsCandidates.Status
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -80,14 +79,18 @@ class ClashDnsCandidatesTest {
               nameserver-policy:
                 entry.example: https://regular.private.example/dns-query
         """.trimIndent()
-        val source = ClashDnsCandidates.parse(yaml).privateCandidates()
-        assertNotNull(source)
+        val source = requireNotNull(ClashDnsCandidates.parse(yaml).privateCandidates())
         assertEquals(listOf(Category.POLICY, Category.PROXY_POLICY, Category.PROXY_POLICY),
-            source!!.rows.map { it.category })
+            source.rows.map { it.category })
+        assertEquals(mapOf("entry.example" to listOf(first, second)), source.privatePolicy.serverRules)
+        // The editor must show the suffix too, but it cannot override the exact runtime rule.
+        val dns = requireNotNull(GroupYamlSidebands.read(yaml).dns)
+        val picker = ClashDnsCandidates.inspectLocalDns(dns, listOf("entry.example"))
+        assertEquals(listOf(Category.POLICY, Category.PROXY_POLICY, Category.PROXY_POLICY, Category.PROXY_POLICY),
+            picker.rows.map { it.category })
         assertEquals(listOf("https://regular.private.example/dns-query", first, second,
-            "https://fallback.private.example/dns-query"), source.rows.mapNotNull { it.selectable })
-        assertEquals(mapOf("entry.example" to listOf(first, second), "+.entry.example" to
-            listOf("https://fallback.private.example/dns-query")), source.privatePolicy.serverRules)
+            "https://fallback.private.example/dns-query"), picker.rows.mapNotNull { it.selectable })
+        assertEquals(source.privatePolicy.serverRules, picker.privatePolicy.serverRules)
     }
 
     @Test fun proxyServerNameserversAreAdoptedAsAnOrderedValidatedChain() {

@@ -391,7 +391,7 @@ object PrivateDnsDialogHelper {
 
         if (!manager) addParagraph(context.getText(R.string.group_dns_candidates_help))
         if (profile.truncated) {
-            addParagraph(context.getString(R.string.group_dns_candidates_truncated, ClashDnsCandidates.MAX_ROWS))
+            addParagraph(context.getString(R.string.group_dns_candidates_truncated, profile.rows.size))
         }
 
         val selection = GroupDnsCandidateSelection(profile, initialEndpoints, suggestDefaults)
@@ -422,8 +422,8 @@ object PrivateDnsDialogHelper {
         }
 
         var previousCategory: ClashDnsCandidates.Category? = null
-        for ((index, row) in profile.rows.withIndex()) {
-            if (row.status == ClashDnsCandidates.Status.DISPLAY_ONLY) continue
+        fun addRow(index: Int) {
+            val row = profile.rows[index]
             if (row.category != previousCategory) {
                 addParagraph(row.category.key, isBold = true)
                 previousCategory = row.category
@@ -461,7 +461,37 @@ object PrivateDnsDialogHelper {
             }
         }
 
-        refreshOrderLabels()
+        // Keep a single selection across pages, but only inflate the current page.
+        val pageSize = ClashDnsCandidates.MAX_ROWS
+        val indices = profile.rows.indices.filter { index ->
+            val row = profile.rows[index]
+            row.status != ClashDnsCandidates.Status.DISPLAY_ONLY || row.category == ClashDnsCandidates.Category.PROXY_POLICY
+        }
+        val headerCount = container.childCount
+        fun showPage(start: Int) {
+            container.removeViews(headerCount, container.childCount - headerCount)
+            checkBoxes.clear()
+            previousCategory = null
+            val end = minOf(start + pageSize, indices.size)
+            if (indices.size > pageSize) {
+                val bar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+                fun pageButton(label: Int, offset: Int) {
+                    bar.addView(AppCompatButton(context).apply {
+                        setText(label)
+                        isEnabled = offset in indices.indices
+                        setOnClickListener { showPage(offset) }
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                pageButton(R.string.group_dns_candidates_previous, start - pageSize)
+                bar.addView(TextView(context).apply { text = "${start + 1}–$end / ${indices.size}" })
+                pageButton(R.string.group_dns_candidates_next, end)
+                container.addView(bar)
+            }
+            for (position in start until end) addRow(indices[position])
+            refreshOrderLabels()
+            (container.parent as? View)?.scrollTo(0, 0)
+        }
+        showPage(0)
         return picker.apply { show() }
     }
 
@@ -785,7 +815,7 @@ object PrivateDnsDialogHelper {
                 }
             } else {
                 val profile = editorTarget.dns?.takeIf { source ->
-                    source.rows.any { it.selectable != null }
+                    source.rows.any { it.selectable != null || it.category == ClashDnsCandidates.Category.PROXY_POLICY }
                 } ?: run {
                     dialog.showNotice(R.string.group_dns_manager_empty_candidates)
                     return

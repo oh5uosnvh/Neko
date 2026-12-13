@@ -347,6 +347,48 @@ class AppRouteTrafficInstrumentedTest {
     @Test fun globalTrafficFollowsSelectedNodeThroughSelector() = switchGlobalNode(selector = true)
     @Test fun globalTrafficFollowsSelectedNodeThroughFullRebuild() = switchGlobalNode(selector = false)
 
+    @Test fun crossGroupHotSwitchKeepsVpnAndEstablishedStream() {
+        Node("A").use { a -> Node("B", a.path).use { b -> withVpnFixture(a) { group, _ ->
+            val previous = DataStore.enableGlobalHotSwitch
+            val other = SagerDatabase.groupDao.createGroup(ProxyGroup(name = "Second route fixture",
+                type = GroupType.BASIC, connectionTestOverride = b.testUrl))
+            try {
+                val first = importNodes(group, a).single()
+                val second = importNodes(other, b).single()
+                DataStore.enableGlobalHotSwitch = true
+                DataStore.routeMode = 1
+                DataStore.selectedProxy = first
+                withRunningVpn { activity ->
+                    awaitMarker(18080, a.marker)
+                    val generation = serviceGeneration(activity)
+                    appSocket().use { stream ->
+                        val output = stream.getOutputStream()
+                        val reader = stream.getInputStream().bufferedReader()
+                        output.write("stream\n0\n".toByteArray())
+                        assertEquals("A 0", reader.readLine())
+                        for ((id, marker) in listOf(second to b.marker, first to a.marker)) {
+                            val started = SystemClock.elapsedRealtime()
+                            DataStore.selectedProxy = id
+                            SagerNet.reloadService(io.nekohasekai.sagernet.bg.ReloadReason.SelectorOnly(id))
+                            awaitMarker(18080, marker)
+                            val elapsed = SystemClock.elapsedRealtime() - started
+                            await("Selector callback did not update current profile") { DataStore.currentProfile == id }
+                            checkSameNode(id, activity)
+                            assertEquals("VPN restarted on cross-group switch", generation, serviceGeneration(activity))
+                            output.write("$marker\n".toByteArray())
+                            assertEquals("Established stream must still use A", "A $marker", reader.readLine())
+                            android.util.Log.i("HotSwitchTest", "fresh=$marker established=A elapsedMs=$elapsed")
+                        }
+                    }
+                }
+            } finally {
+                DataStore.enableGlobalHotSwitch = previous
+                SagerDatabase.proxyDao.deleteByGroup(other)
+                SagerDatabase.groupDao.deleteById(other)
+            }
+        } } }
+    }
+
     private fun switchGlobalNode(selector: Boolean) {
         Node("A").use { a -> Node("B", a.path).use { b -> withVpnFixture(a) { group, _ ->
             SagerDatabase.groupDao.updateGroup(requireNotNull(SagerDatabase.groupDao.getById(group)).apply {

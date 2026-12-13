@@ -19,8 +19,9 @@ wait_for_editor_default() {
 }
 
 wait_for_templates_screen() {
-  printf 'Waiting for Built-in Templates after %s.\n' "$1"
-  wait_for_view text 'Built-in Templates' >/dev/null
+  printf 'Waiting for Custom after %s.\n' "$1"
+  wait_for_view text 'Custom' >/dev/null
+  wait_for_view content-desc 'Global no-reload node switching' enabled >/dev/null
 }
 
 assert_editor_draft '192.0.2.53' present
@@ -65,7 +66,7 @@ wait_for_view text "$marker" >/dev/null
 printf 'Returned from Config through the original Hosts editor to the imported profile.\n'
 
 tap_view content-desc 'Navigation menu'
-tap_view text 'Built-in templates'
+tap_view text 'Custom'
 wait_for_templates_screen 'selecting the navigation menu item'
 tap_view content-desc 'Navigation menu'
 wait_for_view text 'Smart routing' >/dev/null

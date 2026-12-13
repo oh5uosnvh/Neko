@@ -88,6 +88,8 @@ class BuiltInTemplatesFragment : ToolbarFragment() {
         hotSwitch.contentDescription = hotSwitchLabel.text
         val switchColumn = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            setPaddingRelative(inset, context.editorDp(8), inset, 0)
+            hotSwitchRow.minimumHeight = context.editorDp(48)
             addView(hotSwitchRow, LinearLayout.LayoutParams(-1, -2))
             addView(AppCompatTextView(context).apply {
                 setText(R.string.global_hot_switch_summary)
@@ -104,7 +106,6 @@ class BuiltInTemplatesFragment : ToolbarFragment() {
             store.enableGlobalHotSwitch = checked
             if (store.serviceState.connected) io.nekohasekai.sagernet.SagerNet.reloadService()
         }
-        addView(hotSwitchRow)
         addView(View(context).apply { setBackgroundColor(context.editorColor(R.color.pre26_card_outline)) },
             LinearLayout.LayoutParams(-1, 1).apply { marginStart = inset; marginEnd = inset })
         templateOrder.forEachIndexed { index, kind ->

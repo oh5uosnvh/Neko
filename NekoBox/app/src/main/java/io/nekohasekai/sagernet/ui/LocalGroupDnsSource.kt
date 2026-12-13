@@ -42,6 +42,13 @@ internal class LocalGroupDnsSource private constructor(val text: String, val inl
         ClashDnsCandidates.inspectLocalDns(it, nodeAddresses).takeIf { profile -> profile.rows.isNotEmpty() }
     }
 
+    /** The editor shows applied overrides. When that view is unedited, inspect the
+     * same document's pre-overlay DNS instead; never combine resolver chains. */
+    fun withOriginalDns(original: LocalGroupDnsSource?): LocalGroupDnsSource {
+        val section = original?.dns ?: return this
+        return LocalGroupDnsSource(text, inlineNodes, section, sidebands)
+    }
+
     fun matchingDnsPolicy(nodeAddresses: () -> Collection<String>): ClashDnsCandidates.Profile? {
         val section = dns ?: return null
         if (section["enable"] == false || listOf(GroupDnsPolicy.POLICY, GroupDnsPolicy.SERVER_POLICY)

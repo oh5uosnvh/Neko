@@ -112,6 +112,7 @@ class SubscriptionConfigActivity : ThemedActivity() {
     private var editorFormat = Format.LINKS
     private var editorYamlContext: String? = null
     private var initialDnsText = ""
+    private var candidateDraft: SubscriptionEditorFormat.Draft? = null
     private var needsNormalization = false
     private val previousDocuments = ArrayDeque<EditorDocument>()
     private val nextDocuments = ArrayDeque<EditorDocument>()
@@ -759,6 +760,7 @@ class SubscriptionConfigActivity : ThemedActivity() {
                     effective to Content(effective.text, true)
                 }
                 if (isFinishing || isDestroyed) return@launch
+                candidateDraft = local.draft
                 editorFormat = draft.format
                 editorYamlContext = draft.yamlContext
                 initialDnsText = withContext(Dispatchers.Default) { SubscriptionEditorDns.text(draft) }
@@ -815,9 +817,13 @@ class SubscriptionConfigActivity : ThemedActivity() {
         val document = currentEditorDocument()
         val format = currentDocumentFormat()
         val version = documentVersion
+        val original = candidateDraft?.takeUnless { hasUnsavedEdits || it.format != format }
         lifecycleScope.launch {
             val source = withContext(Dispatchers.Default) {
-                LocalGroupDnsSource.forEditor(format, document.yamlContext) { document.content.toString() }
+                val visible = LocalGroupDnsSource.forEditor(format, document.yamlContext) { document.content.toString() }
+                if (original == null) visible else visible?.withOriginalDns(
+                    LocalGroupDnsSource.forEditor(format, original.yamlContext) { original.text }
+                )
             }
             if (version == documentVersion && !isFinishing && !isDestroyed) {
                 PrivateDnsDialogHelper.showManagerForEditor(this@SubscriptionConfigActivity, groupId, source,
