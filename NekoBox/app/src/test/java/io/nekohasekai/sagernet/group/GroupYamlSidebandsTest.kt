@@ -64,6 +64,8 @@ class GroupYamlSidebandsTest {
             profile.privatePolicy.rules["entry.example"])
         assertEquals(listOf("https://private-node.example/dns-query", "https://dns.google/dns-query"),
             profile.privatePolicy.serverRules["entry.example"])
+        assertEquals(listOf("https://private-node.example/dns-query", "https://dns.google/dns-query"),
+            profile.rows.filter { it.category == ClashDnsCandidates.Category.PROXY_POLICY }.mapNotNull { it.selectable })
         assertNull(refreshed.dnsProjection(listOf("unrelated.example"))?.privateCandidates())
         assertEquals(listOf("192.0.2.1", "2001:db8::1"), refreshed.hostsProjection()["entry.example"])
         assertTrue(imported.withoutOverrides("", "").yamlOverrides(null, null).isEmpty())

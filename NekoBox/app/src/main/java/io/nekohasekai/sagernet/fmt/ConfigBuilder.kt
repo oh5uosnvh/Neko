@@ -71,6 +71,7 @@ class ConfigBuildResult(
     var trafficMap: Map<String, List<ProxyEntity>>,
     var profileTagMap: Map<Long, String>,
     val selectorGroupId: Long,
+    val preserveConnectionsOnSelectorSwitch: Boolean = false,
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 }
@@ -177,7 +178,12 @@ fun buildConfig(
         if (forTest) mapOf() else environment.profiles(extraRules.mapNotNull { rule ->
             rule.outbound.takeIf { it > 0 && it != proxy.id }
         }.toHashSet().toList()).associateBy { it.id }
-    val buildSelector = !forTest && group?.isSelector == true && !forExport
+    val buildGlobalSelector = !forTest && !forExport && environment.enableGlobalHotSwitch &&
+        proxy.type != TYPE_CONFIG
+    val buildSelector = !forTest && group?.isSelector == true && !forExport && !buildGlobalSelector
+    val globalSelectorNodes = if (buildGlobalSelector) environment.allProfiles().filter { candidate ->
+        candidate.type != TYPE_CONFIG || (candidate.requireBean() as? ConfigBean)?.type != 0
+    } else emptyList()
     val userDNSRuleList = mutableListOf<DNSRule_DefaultOptions>()
     val domainListDNSDirectForce = mutableListOf<String>()
     val bypassDNSBeans = hashSetOf<AbstractBean>()
@@ -677,19 +683,22 @@ fun buildConfig(
         }
 
         // build outbounds
-        if (buildSelector) {
-            val list = environment.groupProfiles(group!!.id)
-            list.forEach {
-                if (it.type == TYPE_CONFIG && (it.requireBean() as? ConfigBean)?.type == 0) {
-                    return@forEach
-                }
-                tagMap[it.id] = buildChain(it.id, it)
+        if (buildSelector || buildGlobalSelector) {
+            val candidates = if (buildGlobalSelector) globalSelectorNodes else environment.groupProfiles(group!!.id)
+            val selectableTags = linkedMapOf<Long, String>()
+            for (candidate in candidates) {
+                if (candidate.type == TYPE_CONFIG && (candidate.requireBean() as? ConfigBean)?.type == 0) continue
+                val tag = tagMap[candidate.id] ?: buildChain(candidate.id, candidate)
+                tagMap[candidate.id] = tag
+                selectableTags[candidate.id] = tag
             }
+            check(proxy.id in selectableTags) { "Selected profile ${proxy.id} cannot be built as a selector member" }
             outbounds.add(0, Outbound_SelectorOptions().apply {
                 type = "selector"
                 tag = TAG_PROXY
-                default_ = tagMap[proxy.id]
-                outbounds = list.mapNotNull { tagMap[it.id] }
+                default_ = selectableTags[proxy.id]
+                outbounds = selectableTags.values.toList()
+                interrupt_exist_connections = false
             })
         } else {
             tagMap[proxy.id] = buildChain(0, proxy)
@@ -1094,7 +1103,8 @@ fun buildConfig(
             proxy.id,
             trafficMap,
             tagMap,
-            if (buildSelector) group.id else -1L
+            if (buildGlobalSelector) 0L else if (buildSelector) group!!.id else -1L,
+            buildGlobalSelector,
         )
     }
 

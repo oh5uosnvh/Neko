@@ -30,6 +30,7 @@ class ChainConfigRegressionTest {
         // Simulate a DB lookup that returns unique rows independently of the request order.
         override fun profiles(ids: List<Long>) = nodesById.values.filter { it.id in ids }.sortedBy { it.id }
         override fun groupProfiles(id: Long) = nodesById.values.filter { it.groupId == id }
+        override fun allProfiles() = nodesById.values.toList()
         override fun rules() = routeRules
         override fun domainStrategy(tag: String) = ""
         override val routeMode = if (routeRules.isEmpty()) 1 else 0
@@ -42,6 +43,7 @@ class ChainConfigRegressionTest {
         override val trafficSniffing = 1
         override val ipv6Mode = IPv6Mode.ENABLE
         override val enableClashAPI = false
+        var enableGlobalHotSwitch = false
         override val enableCacheFile = false
         override val dashboardPanel = "metacubexd"
         override val logLevel = 1
@@ -116,6 +118,22 @@ class ChainConfigRegressionTest {
                 result.trafficMap.getValue(TAG_PROXY).map { it.id }.toSet())
             assertEquals(6, result.trafficMap.getValue(TAG_PROXY).size)
         }
+    }
+
+    @Test fun globalHotSwitchUsesOneSelectorAcrossGroupsAndPreservesExistingConnections() {
+        val first = socks(41, group = 1)
+        val second = socks(42, group = 2)
+        val env = Environment(listOf(first, second), listOf(ProxyGroup(id = 1), ProxyGroup(id = 2))).apply {
+            enableGlobalHotSwitch = true
+        }
+        val result = buildConfig(first, environment = env)
+        val selector = result.root().outbounds().getValue(TAG_PROXY)
+        assertEquals(0L, result.selectorGroupId)
+        assertTrue(result.preserveConnectionsOnSelectorSwitch)
+        assertEquals(setOf(result.profileTagMap.getValue(first.id), result.profileTagMap.getValue(second.id)),
+            selector.strings("outbounds").toSet())
+        assertFalse(selector["interrupt_exist_connections"]?.asBoolean ?: true)
+        assertEquals(result.profileTagMap.getValue(first.id), selector.text("default"))
     }
 
     @Test fun selectorAndExplicitRuleEntriesStaySeparateFromSharedFrontsAndTheirMux() {

@@ -338,6 +338,12 @@ class BaseService {
                 if (!ReloadDecision.requiresFullRebuild(reason) && reason is ReloadReason.SelectorOnly) {
                     val proxy = data.proxy
                     if (data.state == State.Connected && proxy != null && proxy.isInitialized()) {
+                        val generation = data.generation
+                        if (proxy.config.preserveConnectionsOnSelectorSwitch) {
+                            val tag = proxy.config.profileTagMap[reason.profileId]
+                            if (generation == data.generation && reason.profileId == DataStore.selectedProxy &&
+                                tag != null && ReloadDecision.selectMember(tag) { proxy.box.selectOutbound(it) }) return@launch
+                        }
                         val runningGroupId = proxy.config.selectorGroupId
                         if (runningGroupId >= 0L) {
                             val generation = data.generation

@@ -245,7 +245,7 @@
     <string name="latency_group_inherit">自定义链接</string>
     <string name="node_custom_menu">自定义</string>
     <string name="node_custom_filter">自定义过滤</string>
-    <string name="node_custom_filter_required">请在内置模板选项中，给自定义过滤添加过滤词！</string>
+    <string name="node_custom_filter_required">请在自定义区中，给自定义过滤添加过滤词！</string>
     <string name="node_custom_filter_hint">关键词以逗号或换行分隔。命中名称的节点会隐藏，且跳过延迟测试。</string>
     <string name="node_hide_failed">隐藏超时</string>
     <string name="node_export_search_pending">请等待当前搜索完成再导出。</string>

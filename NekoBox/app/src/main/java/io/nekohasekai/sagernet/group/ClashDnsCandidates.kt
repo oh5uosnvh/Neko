@@ -60,13 +60,21 @@ internal object ClashDnsCandidates {
     ) {
         /** A concrete private rule must apply to a node; ordinary/default DNS is not a candidate. */
         fun privateCandidates(): Profile? {
-            if (!matchesPrivateNode && proxyAuto.isEmpty()) return null
+            val proxyPolicyRows = rows.filter { it.category == Category.PROXY_POLICY && it.selectable != null }
+            if (!matchesPrivateNode && proxyAuto.isEmpty() && proxyPolicyRows.isEmpty()) return null
             fun rows(category: Category, rules: Map<String, List<String>>) = rules.flatMap { (pattern, servers) ->
                 servers.map { Row(category, pattern, it, Status.SELECTABLE) }
             }
-            val choices = rows(Category.POLICY, privatePolicy.rules)
+            val choices = buildList {
+                addAll(rows(Category.POLICY, privatePolicy.rules))
+                // Candidate discovery displays the complete proxy-server-nameserver-policy table,
+                // including non-winning/public rows. Runtime auto-adoption still uses only
+                // privatePolicy.serverRules below, so visibility does not broaden DNS routing.
+                addAll(proxyPolicyRows)
+            }
             return Profile(choices, proxyAuto, true, false,
-                smart = choices.mapNotNull(Row::selectable).distinct(), privatePolicy = privatePolicy,
+                smart = (rows(Category.POLICY, privatePolicy.rules) + proxyPolicyRows.filter { it.matchesNode })
+                    .mapNotNull(Row::selectable).distinct(), privatePolicy = privatePolicy,
                 matchesPrivateNode = true, proxyAuto = proxyAuto)
         }
     }
@@ -237,6 +245,8 @@ internal object ClashDnsCandidates {
         val preferH3 = dns["prefer-h3"] == true
         val domains = nodeAddresses.asSequence().mapNotNull { runCatching { GroupHosts.domain(it) }.getOrNull() }
             .filterNot(GroupHosts::isIp).toSet()
+        val groupDomains = nodeAddresses.asSequence().filterNot(GroupHosts::isIp)
+            .mapNotNull { runCatching { GroupHosts.domain(it) }.getOrNull() }.toSet()
         val suffixes = hashSetOf<String>()
         val childSuffixes = hashSetOf<String>()
         for (domain in domains) {
@@ -381,6 +391,20 @@ internal object ClashDnsCandidates {
         // Node-only policies stay on the dial resolver, never on the general DNS table
         // or the flat legacy resolver list. Use the original ordered chain as a unit.
         val serverTable = dns[GroupDnsPolicy.SERVER_POLICY] as? Map<*, *>
+        if (dns["enable"] != false && serverTable != null) {
+            for ((rawKey, rawValue) in serverTable) {
+                val pattern = (rawKey as? String)?.takeIf { it.isNotBlank() && safeText(it) }
+                val values = rawValue as? List<*> ?: listOf(rawValue)
+                for (raw in values) {
+                    if (rows.size == MAX_ROWS) { truncated = true; break }
+                    val endpoint = inspect(raw, listener, preferH3)
+                    rows += Row(Category.PROXY_POLICY, pattern, endpoint.label, endpoint.status,
+                        matchesNode = pattern?.split(',')?.any { runCatching { GroupHosts.pattern(it.trim()) }
+                            .getOrNull()?.let { key -> groupDomains.any { host -> GroupHosts.matches(key, host) } } } == true)
+                }
+                if (truncated) break
+            }
+        }
         val (serverPolicy, privateServerPatterns) = if (dns["enable"] != false && !truncated &&
             serverTable != null && serverTable.size <= MAX_ROWS && groupDomains.isNotEmpty()) {
             privatePolicy(serverTable, listener, preferH3)

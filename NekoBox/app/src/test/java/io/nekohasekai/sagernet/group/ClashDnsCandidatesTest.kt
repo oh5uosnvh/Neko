@@ -66,6 +66,29 @@ class ClashDnsCandidatesTest {
         assertEquals(listOf("https://ignored.example/dns-query"), ignoredOnly.privatePolicy.serverRules["entry.example"])
     }
 
+    @Test fun privateCandidatesIncludeEveryMatchingProxyServerNameserverPolicyChain() {
+        val first = "https://first.private.example/dns-query"
+        val second = "tls://second.private.example:853"
+        val yaml = """
+            proxies: [{name: entry, type: socks5, server: entry.example, port: 1080}]
+            dns:
+              enable: true
+              proxy-server-nameserver-policy:
+                entry.example: [$first, $second]
+                '+.entry.example': https://fallback.private.example/dns-query
+              nameserver-policy:
+                entry.example: https://regular.private.example/dns-query
+        """.trimIndent()
+        val source = ClashDnsCandidates.parse(yaml).privateCandidates()
+        assertNotNull(source)
+        assertEquals(listOf(Category.POLICY, Category.PROXY_POLICY, Category.PROXY_POLICY),
+            source!!.rows.map { it.category })
+        assertEquals(listOf("https://regular.private.example/dns-query", first, second,
+            "https://fallback.private.example/dns-query"), source.rows.mapNotNull { it.selectable })
+        assertEquals(mapOf("entry.example" to listOf(first, second), "+.entry.example" to
+            listOf("https://fallback.private.example/dns-query")), source.privatePolicy.serverRules)
+    }
+
     @Test fun proxyServerNameserversAreAdoptedAsAnOrderedValidatedChain() {
         val first = "https://one.example/dns-query"
         val second = "tls://two.example:853"

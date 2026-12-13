@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="built_in_templates_title">Built-in Templates</string>
+    <string name="built_in_templates_title">Custom</string>
+    <string name="global_hot_switch_title">Global no-reload node switching</string>
+    <string name="global_hot_switch_summary">Keep VPN and core running; switch through sing-box selector. Enabling requires one reload to install the selector.</string>
     <string name="built_in_templates_back">Back</string>
     <string name="built_in_templates_config">Configuration Template</string>
     <string name="built_in_templates_region">Region Mapping</string>

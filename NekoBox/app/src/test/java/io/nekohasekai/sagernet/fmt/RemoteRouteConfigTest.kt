@@ -23,6 +23,7 @@ class RemoteRouteConfigTest {
         override fun profiles(ids: List<Long>): List<ProxyEntity> = nodes.filter { it.id in ids }
         override fun profile(id: Long): ProxyEntity? = null
         override fun groupProfiles(id: Long): List<ProxyEntity> = nodes.filter { it.groupId == id }
+        override fun allProfiles(): List<ProxyEntity> = nodes
         override fun rules(): List<RuleEntity> = routeRules
         override fun domainStrategy(tag: String) = ""
         override var serviceMode = Key.MODE_VPN
@@ -32,6 +33,7 @@ class RemoteRouteConfigTest {
         override var trafficSniffing = 0
         override val ipv6Mode = IPv6Mode.ENABLE
         override val enableClashAPI = false
+        override val enableGlobalHotSwitch: Boolean get() = false
         override val enableCacheFile = true
         override val dashboardPanel = "metacubexd"
         override val logLevel = 1
