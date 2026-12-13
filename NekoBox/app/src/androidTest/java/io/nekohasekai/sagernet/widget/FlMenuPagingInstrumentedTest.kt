@@ -138,6 +138,14 @@ class FlMenuPagingInstrumentedTest {
                         assertNull(window.visibleMenu.findViewById<View>(format))
                         window.visibleMenu.findViewById<View>(R.id.action_quick_export_config).performClick()
                     }
+                    if (format == R.id.action_quick_export_yaml) {
+                        await(scenario) { !window.isTransitioning &&
+                            window.visibleMenu.findViewById<View>(R.id.action_quick_export_file)?.isLaidOut == true }
+                        scenario.onActivity {
+                            assertNull(window.visibleMenu.findViewById<View>(format))
+                            window.setItemVisible(format, true)
+                        }
+                    }
                     await(scenario) { !window.isTransitioning && window.visibleMenu.findViewById<View>(format)?.isLaidOut == true }
                     scenario.onActivity { window.visibleMenu.findViewById<View>(format).performClick() }
                     await(scenario) { !window.isShowing && selected == format }

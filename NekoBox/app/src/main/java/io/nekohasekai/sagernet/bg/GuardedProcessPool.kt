@@ -18,7 +18,8 @@ import kotlin.concurrent.thread
 
 class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : CoroutineScope {
     companion object {
-        private val pid by lazy {
+        private val androidProcessPid = Regex("^Process\\[pid=([1-9][0-9]*)(?=[, \\]])")
+        private val legacyPid by lazy {
             Class.forName("java.lang.ProcessManager\$ProcessImpl").getDeclaredField("pid")
                 .apply { isAccessible = true }
         }
@@ -52,14 +53,21 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         /** Terminates an already-started process immediately if the pool closed mid-start. */
         fun destroyImmediately() {
             if (!::process.isInitialized) return
+            val child = process
             runCatching {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    process.destroyForcibly()
-                } else {
-                    try {
-                        Os.kill(pid.get(process) as Int, OsConstants.SIGKILL)
-                    } catch (e: ErrnoException) {
-                        if (e.errno != OsConstants.ESRCH) throw e
+                synchronized(child) {
+                    // Android's Process.destroyForcibly can delegate to SIGTERM.
+                    // Query only this Process, and do not signal it once reaped.
+                    val running = try { child.exitValue(); false }
+                        catch (_: IllegalThreadStateException) { true }
+                    if (!running) return
+                    val pid = androidProcessPid.find(child.toString())?.groupValues?.get(1)?.toIntOrNull()
+                        ?: if (Build.VERSION.SDK_INT < 24) legacyPid.get(child) as Int else null
+                    if (pid == null) {
+                        if (Build.VERSION.SDK_INT >= 26) child.destroyForcibly() else child.destroy()
+                    } else {
+                        try { Os.kill(pid, OsConstants.SIGKILL) }
+                        catch (e: ErrnoException) { if (e.errno != OsConstants.ESRCH) throw e }
                     }
                 }
             }.onFailure { Logs.w(it) }
