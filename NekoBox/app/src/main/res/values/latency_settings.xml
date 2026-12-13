@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_test_reset">Connection reset</string>
+    <string name="connection_test_failed_count">Failed: %1$d</string>
+    <style name="LatencyDialogNumber">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">12dp</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:minHeight">40dp</item>
+        <item name="android:background">@null</item>
+        <item name="android:inputType">number</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+    <string name="latency_timeout_title">Test timeout (ms)</string>
+    <string name="latency_timeout_invalid">Enter a timeout between 1 and %1$d ms.</string>
+    <string name="latency_custom_url">Custom test URL</string>
+    <string name="latency_custom_url_invalid">Enter a valid HTTP or HTTPS URL.</string>
+</resources>

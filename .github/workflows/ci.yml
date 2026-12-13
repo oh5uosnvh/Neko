@@ -31,19 +31,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout pinned private MG protocols
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: oh5uosnvh/Nekobox-MG
+          ref: 9dfda13c6a51009a1de2ea4a818fb8b174577b35
+          path: Nekobox-MG
+          ssh-key: ${{ secrets.MG_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Prepare pinned MG ports and fixtures
+        run: python3 tools/prepare-mg-protocols.py
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.7'
-          cache-dependency-path: |
-            mihomo/go.sum
-            sing-box/go.sum
-            NekoBox/libcore/go.sum
+          cache: false
+      - name: Prepare pinned rev24 gVisor and verify transparent TCP tuple reuse
+        run: |
+          python3 tools/prepare-gvisor.py
+          cd sing-box
+          go test -count=10 -tags=with_gvisor -run '^TestForwarderTimeWaitTupleReuse$' -v ./protocol/tun
+      - name: Verify pinned libneko and App compatibility overlay
+        run: bash tools/prepare-libneko.sh
       - name: Test libneko
         working-directory: libneko
         run: go test -race ./...
-      - name: Test mihomo XHTTP and outbound (Mieru MTU)
-        working-directory: mihomo
-        run: go test ./transport/xhttp/... ./adapter/outbound
+      - name: Test native XHTTP, VLESS SplitHTTP, MASQUE and Mieru outbounds
+        working-directory: sing-box
+        run: go test -tags='with_quic,with_utls,with_gvisor' ./protocol/xhttp ./protocol/vless_xhttp ./protocol/masque ./protocol/mieru
+      - name: Verify the tagged Android dependency graph has no legacy Mihomo runtime
+        run: python3 tools/check-starifly-runtime.py
       - name: Test sing-box
         working-directory: sing-box
         shell: bash
@@ -58,6 +74,11 @@ jobs:
           done <<< "$listed_packages"
           test "${#packages[@]}" -gt 0
           go test -ldflags='-checklinkname=0' -tags="$tags" "${packages[@]}"
+      - name: Test pinned MG protocol fixtures
+        working-directory: sing-box
+        run: |
+          go test github.com/anytls/sing-anytls github.com/sagernet/sing-shadowsocks2/shadowaead ./protocol/fastup ./protocol/oppa
+          go test -count=1 -v ../NekoBox/libcore/mg_wire_test.go
       - name: Test libcore
         working-directory: NekoBox/libcore
         run: go test -tags='with_conntrack,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,no_tailscale' ./...
@@ -69,6 +90,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout pinned private MG protocols
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: oh5uosnvh/Nekobox-MG
+          ref: 9dfda13c6a51009a1de2ea4a818fb8b174577b35
+          path: Nekobox-MG
+          ssh-key: ${{ secrets.MG_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Prepare pinned MG ports and fixtures
+        run: python3 tools/prepare-mg-protocols.py
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -77,13 +108,13 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.7'
-          cache-dependency-path: NekoBox/libcore/go.sum
+          cache: false
       - name: Install Android NDK
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" 'ndk;27.2.12479018'
+          "$SDKMANAGER" 'ndk;27.2.12479018' 'cmake;3.22.1'
       - name: Build libcore
         working-directory: NekoBox/libcore
         env:
@@ -96,17 +127,32 @@ jobs:
         working-directory: NekoBox
         run: |
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-          bash ./gradlew :app:testOssReleaseUnitTest :app:lintVitalOssRelease assembleOssRelease --no-daemon
+          cmake -S app/src/main/cpp/export-conversion -B "$RUNNER_TEMP/export-script-host" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/export-script-host" --parallel 2
+          bash ./gradlew :app:testOssReleaseUnitTest :app:lintVitalOssRelease assembleOssRelease --no-daemon -PexportScriptHostLibraryDir="$RUNNER_TEMP/export-script-host"
 
   android-build:
     name: Android build
     needs: go-tests
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    env:
+      NEKOPRO_ARM64_CANDIDATE: ${{ github.ref == 'refs/heads/feat/cardstyle-73-arm64' || github.ref == 'refs/heads/feat/mg14-routing-candidate' || github.ref == 'refs/heads/feat/starifly-native-core' }}
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout pinned private MG protocols
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: oh5uosnvh/Nekobox-MG
+          ref: 9dfda13c6a51009a1de2ea4a818fb8b174577b35
+          path: Nekobox-MG
+          ssh-key: ${{ secrets.MG_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Prepare pinned MG ports and fixtures
+        run: python3 tools/prepare-mg-protocols.py
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -115,13 +161,13 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.7'
-          cache-dependency-path: NekoBox/libcore/go.sum
+          cache: false
       - name: Install Android NDK
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" 'ndk;27.2.12479018'
+          "$SDKMANAGER" 'ndk;27.2.12479018' 'cmake;3.22.1'
       - name: Build libcore
         working-directory: NekoBox/libcore
         env:
@@ -129,7 +175,12 @@ jobs:
           NDK: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
         run: |
           bash ./init.sh
-          bash ./build.sh
+          if [[ "$NEKOPRO_ARM64_CANDIDATE" == true ]]; then
+            # The signed upgrade smoke and debug regressions both use x86_64.
+            bash ./build.sh android/arm64,android/amd64
+          else
+            bash ./build.sh
+          fi
       - name: Restore release keystore
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
@@ -140,24 +191,58 @@ jobs:
       - name: Test, lint, and build signed APKs
         working-directory: NekoBox
         env:
+          NEKOPRO_FIXTURE_DIR: ${{ runner.temp }}/nekopro-config-fixtures
           KEYSTORE_PATH: ${{ runner.temp }}/nekopro-release.keystore
           KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
           ALIAS_NAME: ${{ secrets.RELEASE_KEY_ALIAS }}
           ALIAS_PASS: ${{ secrets.RELEASE_KEY_PASS }}
         run: |
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-          bash ./gradlew :app:testOssReleaseUnitTest :app:lintVitalOssRelease assembleOssRelease --no-daemon
+          cmake -S app/src/main/cpp/export-conversion -B "$RUNNER_TEMP/export-script-host" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/export-script-host" --parallel 2
+          abi_args=()
+          if [[ ${NEKOPRO_ARM64_CANDIDATE:-false} == true ]]; then
+            abi_args+=(-PnekoproCiAbiMode=arm64-candidate)
+          fi
+          bash ./gradlew :app:testOssReleaseUnitTest :app:lintVitalOssRelease assembleOssRelease --no-daemon -PexportScriptHostLibraryDir="$RUNNER_TEMP/export-script-host" "${abi_args[@]}"
+      - name: Decode application-generated private protocol configurations
+        working-directory: NekoBox/libcore
+        env:
+          NEKOPRO_FIXTURE_DIR: ${{ runner.temp }}/nekopro-config-fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          apks=(../app/build/outputs/apk/oss/release/*arm64-v8a.apk)
+          test "${#apks[@]}" -eq 1 && test -f "${apks[0]}"
+          export NEKOPRO_PACKAGED_GEO_DIR=$(mktemp -d)
+          for db in geoip geosite; do
+            unzip -p "${apks[0]}" "assets/sing-box/$db.db.xz" | xz -dc > "$NEKOPRO_PACKAGED_GEO_DIR/$db.db"
+          done
+          go test -count=1 -tags='with_conntrack,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,no_tailscale' -run '^Test(AppGeneratedPrivateConfigs|ReleaseAPKSmartRouteConstruction)$' -v .
       - name: Verify APK signatures, 16 KB ELF alignment, and generate checksums
+        id: verify_apks
         working-directory: NekoBox/app/build/outputs/apk/oss/release
         shell: bash
         run: |
-          # Public signer fingerprint verified from the approved v1.2.2 arm64-v8a APK.
-          expected_cert_sha256='cc5b759e7e8fe92a23d218d86629d430859d87f14a98a9bbc15e4d39baf5f37c'
+          # Dedicated MG certificate; the original app has a different package/signing key.
+          expected_cert_sha256='091ce00d627212af7eb26a652a0a21386ef71482c2e1dd65e5f583cd97c9fd3b'
           apksigner="$ANDROID_HOME/build-tools/35.0.1/apksigner"
           test -x "$apksigner"
           shopt -s nullglob
           apks=(./*.apk)
-          test "${#apks[@]}" -eq 4
+          delivery_glob='*.apk'
+          if [[ "$NEKOPRO_ARM64_CANDIDATE" == true ]]; then
+            # Both signed builds still pass verification, but only arm64 is delivered.
+            arm64_apks=(./*-arm64-v8a.apk)
+            upgrade_apks=(./*-x86_64.apk)
+            test "${#apks[@]}" -eq 2 && test "${#arm64_apks[@]}" -eq 1 && test "${#upgrade_apks[@]}" -eq 1 || {
+              echo 'Expected exactly one arm64-v8a APK and one internal x86_64 APK.' >&2
+              exit 1
+            }
+            delivery_glob='*-arm64-v8a.apk'
+          else
+            test "${#apks[@]}" -eq 4
+          fi
           for apk in "${apks[@]}"; do
             certs=$(LC_ALL=C "$apksigner" verify --verbose --print-certs "$apk")
             signer_count=0
@@ -181,13 +266,23 @@ jobs:
               exit 1
             fi
           done
-          python3 - "${apks[@]}" <<'PY'
+          python3 - "$NEKOPRO_ARM64_CANDIDATE" "${apks[@]}" <<'PY'
           import struct
           import sys
           import zipfile
 
+          candidate = sys.argv[1] == 'true'
           checked_64bit_apks = 0
-          for apk_path in sys.argv[1:]:
+          for apk_path in sys.argv[2:]:
+              abi = next((abi for abi in ('arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64') if apk_path.endswith(f'-{abi}.apk')), None)
+              with zipfile.ZipFile(apk_path, 'r') as zf:
+                  entries = zf.namelist()
+                  if abi is None or f'lib/{abi}/libgroup_export_js.so' not in entries:
+                      raise SystemExit(f'Missing export conversion library in {apk_path}')
+                  if candidate:
+                      native_abis = {n.split('/')[1] for n in entries if n.startswith('lib/') and n.endswith('.so')}
+                      if native_abis != {abi} or f'lib/{abi}/libgojni.so' not in entries:
+                          raise SystemExit(f'Expected only {abi} native libraries, including libgojni.so, in {apk_path}; got {native_abis}')
               if "-arm64-v8a.apk" not in apk_path and "-x86_64.apk" not in apk_path:
                   continue
               checked_64bit_apks += 1
@@ -219,32 +314,70 @@ jobs:
               raise SystemExit(f"Expected 2 64-bit APKs (arm64-v8a, x86_64), checked {checked_64bit_apks}")
           PY
           mkdir -p checksums
-          md5sum "${apks[@]}" > checksums/MD5SUMS.txt
-          sha256sum "${apks[@]}" > checksums/SHA256SUMS.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          aapt="$ANDROID_HOME/build-tools/35.0.1/aapt"
+          test -x "$aapt"
+          delivery_apks=("./"$delivery_glob)
+          test "${#delivery_apks[@]}" -gt 0
+          for apk in "${delivery_apks[@]}"; do
+            "$aapt" dump badging "$apk" > "checksums/$(basename "$apk").badging.txt"
+            grep -Fq "package: name='mod.nb4a.mg'" "checksums/$(basename "$apk").badging.txt"
+            LC_ALL=C "$apksigner" verify --verbose --print-certs "$apk" > "checksums/$(basename "$apk").signature.txt"
+          done
+          md5sum "${delivery_apks[@]}" > checksums/MD5SUMS.txt
+          sha256sum "${delivery_apks[@]}" > checksums/SHA256SUMS.txt
+          printf 'delivery_glob=%s\n' "$delivery_glob" >> "$GITHUB_OUTPUT"
+      - name: Download previously verified MG upgrade baseline
+        if: startsWith(github.ref, 'refs/heads/feat/') || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: NekoPro-signed-apks
-          path: |
-            NekoBox/app/build/outputs/apk/oss/release/*.apk
-            NekoBox/app/build/outputs/apk/oss/release/checksums/*.txt
-          if-no-files-found: error
-      - name: Prepare v1.2.2 upgrade baseline
-        if: startsWith(github.ref, 'refs/heads/feat/') || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+          path: ${{ runner.temp }}/previous-mg
+          github-token: ${{ github.token }}
+          run-id: 46663411469
+      - name: Prepare Android regression emulator
         run: |
-          curl --fail --location --retry 3 --max-time 90 -o "$RUNNER_TEMP/nekopro-v1.2.2-x86_64.apk" \
-            'https://github.com/Siu-Leung/NekoPro/releases/download/v1.2.2/NekoBox-Neko-Pro-1.2.2-x86_64.apk'
-          printf '%s  %s\n' 'c4c1a02a19ce248e21bd2670e8ef00974be306e69bb7fe9252b65e9a4e6fd4f9' "$RUNNER_TEMP/nekopro-v1.2.2-x86_64.apk" | sha256sum --check
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
-      - name: Verify signed v1.2.2 upgrade preserves saved profile
-        if: startsWith(github.ref, 'refs/heads/feat/') || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+      - name: Run editor performance, 10,001-profile regression, and MG upgrade smoke tests
+        timeout-minutes: 60
         uses: ReactiveCircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-linux-hw-accel: false
-          script: bash .github/scripts/check-android-upgrade.sh "$RUNNER_TEMP/nekopro-v1.2.2-x86_64.apk"
+          disable-animations: false
+          # emulator-runner launches a separate shell for each line of this input.
+          script: >-
+            bash .github/scripts/check-android-regressions.sh
+            io.nekohasekai.sagernet.database.LargeProfileGroupInstrumentedTest,io.nekohasekai.sagernet.ui.VpnControlBarInstrumentedTest,io.nekohasekai.sagernet.group.GroupDnsSaveInstrumentedTest,io.nekohasekai.sagernet.widget.ChoiceMenuInstrumentedTest,io.nekohasekai.sagernet.widget.DialogBackdropInstrumentedTest,io.nekohasekai.sagernet.ui.CardLatencyBindingInstrumentedTest,io.nekohasekai.sagernet.ui.JsonProfileEditorInstrumentedTest,io.nekohasekai.sagernet.ui.CardLayoutInstrumentedTest,io.nekohasekai.sagernet.ui.ConfigurationGroupMotionInstrumentedTest,io.nekohasekai.sagernet.ui.ConfigurationChromeInstrumentedTest,io.nekohasekai.sagernet.group.TemplateImportInstrumentedTest,io.nekohasekai.sagernet.ui.NodeCardOrderInstrumentedTest,io.nekohasekai.sagernet.widget.FlMenuPagingInstrumentedTest,io.nekohasekai.sagernet.widget.NodeCardDragInstrumentedTest,io.nekohasekai.sagernet.ui.EditorScrollThumbInstrumentedTest
+            "$RUNNER_TEMP/previous-mg/NekoBox-Neko-Pro-1.5.0-mg-unified.4-x86_64.apk"
+      - name: Upload Android test and lint reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-test-results
+          path: |
+            NekoBox/app/build/test-results/
+            NekoBox/app/build/outputs/androidTest-results/
+            NekoBox/app/build/reports/
+            ${{ runner.temp }}/nekopro-config-fixtures/
+            ${{ runner.temp }}/editor-perf/
+          if-no-files-found: ignore
+      - name: Save emulator UI evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-ui-evidence
+          path: ${{ runner.temp }}/native-ui-evidence/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: NekoPro-signed-apks
+          path: |
+            NekoBox/app/build/outputs/apk/oss/release/${{ steps.verify_apks.outputs.delivery_glob }}
+            NekoBox/app/build/outputs/apk/oss/release/checksums/*.txt
+          if-no-files-found: error
       - name: Resolve release metadata
         id: release_meta
         env:
@@ -291,12 +424,16 @@ jobs:
           make_latest="true"
           display_tag="$tag_name"
           release_name=""
-          # WHY: Any tag outside strict stable `vX.Y.Z` (e.g. `test-v1.4.6-rc1`, `v1.4.6-rc1`)
-          # or any manual dispatch from a non-main branch must stay a Pre-release and never
-          # overwrite the repository's `latest` stable release.
+          # WHY: Explicit prerelease tags and any manual dispatch from a non-main branch
+          # must stay a Pre-release and never overwrite the repository's stable `latest`.
+          # Main may publish the repository's numeric MG train tags as stable releases.
           if [[ -n "$tag_name" ]]; then
             display_tag="${tag_name#test-}"
-            if [[ ! "$tag_name" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$GITHUB_REF_STR" == refs/heads/* && "$GITHUB_REF_STR" != "refs/heads/main" ]]; then
+            stable_tag="false"
+            if [[ "$tag_name" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$GITHUB_REF_STR" == "refs/heads/main" && "$tag_name" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-mg\.[0-9]+$ ]] || [[ "$GITHUB_REF_STR" == refs/tags/v* && "$tag_name" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-mg\.[0-9]+$ ]]; then
+              stable_tag="true"
+            fi
+            if [[ "$tag_name" =~ (rc|beta|alpha|test) ]] || [[ "$stable_tag" != "true" ]] || [[ "$GITHUB_REF_STR" == refs/heads/* && "$GITHUB_REF_STR" != "refs/heads/main" ]]; then
               is_prerelease="true"
               make_latest="false"
               release_name="Neko Pro ${display_tag} (Pre-release)"
@@ -342,7 +479,7 @@ jobs:
                       sections.append(
                           f"> **预发布测试版（Pre-release / 未合并 `main` 主线）**："
                           f"本构建来自开发分支 `{branch_name}`（Tag: `{raw_tag}`），仅用于真机回归与 UI 验证，"
-                          f"不会覆盖 `latest` 正式版。与正式版使用同一发布签名密钥，支持直接覆盖安装。"
+                          f"不会覆盖 `latest` 正式版。MG 版本使用独立包名和签名，可与原版并存；仅支持覆盖同签名 MG 版本。"
                       )
                   sections.append(changelog_body)
                   out_path.write_text("\n\n".join(sections) + "\n", encoding="utf-8")
@@ -373,7 +510,7 @@ jobs:
           generate_release_notes: ${{ steps.release_meta.outputs.has_notes != 'true' }}
           make_latest: ${{ steps.release_meta.outputs.make_latest }}
           files: |
-            NekoBox/app/build/outputs/apk/oss/release/*.apk
+            NekoBox/app/build/outputs/apk/oss/release/${{ steps.verify_apks.outputs.delivery_glob }}
             NekoBox/app/build/outputs/apk/oss/release/checksums/*.txt
           draft: false
           prerelease: ${{ steps.release_meta.outputs.is_prerelease == 'true' }}

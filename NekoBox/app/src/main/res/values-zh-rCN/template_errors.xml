@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="template_error_read">无法读取模板。</string>
+    <string name="template_error_write">无法保存模板。</string>
+    <string name="template_error_invalid">模板格式无效，请检查 YAML 结构和取值。</string>
+    <string name="template_error_size">模板超过 256 KiB 大小限制。</string>
+</resources>

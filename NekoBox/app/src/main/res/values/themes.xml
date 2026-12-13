@@ -1,13 +1,17 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme (Surge-inspired neutral canvas + elevated surfaces). -->
     <style name="Theme.SagerNet" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:editTextStyle">@style/Widget.NekoPro.EditText.Platform</item>
+        <item name="editTextStyle">@style/Widget.NekoPro.EditText</item>
+        <item name="android:windowAnimationStyle">@style/Animation.UiUnified.Activity</item>
+        <item name="preferenceTheme">@style/ThemeOverlay.UiUnified.Preferences</item>
         <item name="actionBarStyle">@style/Widget.MaterialComponents.ActionBar.Solid</item>
         <item name="actionModeCloseDrawable">@drawable/ic_navigation_close</item>
         <item name="colorButtonNormal">?colorAccent</item>
         <item name="android:windowBackground">@color/surge_canvas</item>
         <item name="colorSurface">@color/surge_surface</item>
-        <item name="android:statusBarColor">@color/surge_surface</item>
-        <item name="android:navigationBarColor">@color/surge_surface</item>
+        <item name="android:statusBarColor">@color/surge_canvas</item>
+        <item name="android:navigationBarColor">@color/surge_canvas</item>
         <item name="colorPrimary">@color/material_pink_500</item>
         <item name="colorPrimaryDark">@color/material_pink_700</item>
         <item name="colorAccent">@color/material_pink_accent_200</item>
@@ -48,9 +52,7 @@
         <item name="android:listPopupWindowStyle">@style/Widget.NekoPro.ListPopupWindow</item>
         <item name="popupMenuBackground">@drawable/bg_surge_popup_menu</item>
 
-        <item name="alertDialogTheme">
-            @style/ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet
-        </item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.SagerNet.AlertDialog</item>
 
         <item name="materialAlertDialogTheme">
             @style/ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet
@@ -59,6 +61,10 @@
     </style>
 
     <style name="Theme.SagerNet.Dialog" parent="Theme.MaterialComponents.DayNight.Dialog.Alert">
+        <item name="android:editTextStyle">@style/Widget.NekoPro.EditText.Platform</item>
+        <item name="editTextStyle">@style/Widget.NekoPro.EditText</item>
+        <item name="android:windowAnimationStyle">@style/Animation.UiUnified.DialogActivity</item>
+        <item name="preferenceTheme">@style/ThemeOverlay.UiUnified.Preferences</item>
         <item name="actionBarStyle">@style/Widget.MaterialComponents.ActionBar.Solid</item>
         <item name="actionModeCloseDrawable">@drawable/ic_navigation_close</item>
         <item name="colorButtonNormal">?colorAccent</item>
@@ -103,9 +109,7 @@
         <item name="android:listPopupWindowStyle">@style/Widget.NekoPro.ListPopupWindow</item>
         <item name="popupMenuBackground">@drawable/bg_surge_popup_menu</item>
 
-        <item name="alertDialogTheme">
-            @style/ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet
-        </item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.SagerNet.AlertDialog</item>
 
         <item name="materialAlertDialogTheme">
             @style/ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet
@@ -169,11 +173,37 @@
 
     <style name="ShapeAppearance.SagerNet.Dialog" parent="ShapeAppearance.MaterialComponents.MediumComponent">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">16dp</item>
+        <item name="cornerSize">@dimen/ui_unified_popup_radius</item>
     </style>
 
-    <style name="ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet">
-        <item name="colorSurface">@color/surge_surface</item>
+    <style name="Widget.NekoPro.EditText.Platform" parent="android:Widget.Material.EditText">
+        <item name="android:textCursorDrawable">@drawable/nekopro_text_cursor</item>
+    </style>
+    <style name="Widget.NekoPro.EditText" parent="Widget.AppCompat.EditText">
+        <item name="android:textCursorDrawable">@drawable/nekopro_text_cursor</item>
+    </style>
+
+    <style name="Widget.NekoPro.InsetInput" parent="Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+        <item name="boxBackgroundColor">@color/pre26_inset_surface</item>
+        <item name="boxStrokeWidth">0dp</item>
+        <item name="boxStrokeWidthFocused">0dp</item>
+        <item name="boxCornerRadiusTopStart">@dimen/ui_unified_input_radius</item>
+        <item name="boxCornerRadiusTopEnd">@dimen/ui_unified_input_radius</item>
+        <item name="boxCornerRadiusBottomStart">@dimen/ui_unified_input_radius</item>
+        <item name="boxCornerRadiusBottomEnd">@dimen/ui_unified_input_radius</item>
+    </style>
+
+    <!-- AndroidX Preference creates plain AppCompat dialogs, including custom list layouts. -->
+    <style name="ThemeOverlay.SagerNet.AlertDialog" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet">
+        <item name="android:windowBackground">@drawable/pre26_dialog_background</item>
+    </style>
+
+    <style name="ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet" tools:targetApi="28">
+        <item name="android:dialogCornerRadius">@dimen/ui_unified_popup_radius</item>
+        <item name="android:windowAnimationStyle">@style/Animation.UiUnified.Dialog</item>
+        <item name="colorSurface">@color/pre26_card_surface</item>
+        <item name="android:colorBackground">@color/pre26_card_surface</item>
+        <item name="elevationOverlayEnabled">false</item>
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.SagerNet.Dialog</item>
         <item name="buttonBarPositiveButtonStyle">
             @style/Widget.MaterialComponents.Button.TextButton.Dialog.Primary
@@ -556,7 +586,10 @@
     </style>
 
     <style name="Theme.Start" parent="Theme.MaterialComponents.DayNight">
-        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@style/Animation.UiUnified.Activity</item>
+        <item name="android:windowBackground">@color/surge_canvas</item>
+        <item name="android:statusBarColor">@color/surge_canvas</item>
+        <item name="android:navigationBarColor">@color/surge_canvas</item>
         <item name="colorPrimary">@android:color/transparent</item>
         <item name="colorPrimaryDark">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">false</item>

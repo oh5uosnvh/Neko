@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="configuration_edit_group">编辑分组</string>
+    <string name="configuration_clear_group">清空分组</string>
+    <string name="configuration_delete_group">删除分组</string>
+    <string name="configuration_no_cleanup">没有符合清理条件的节点</string>
+    <string name="configuration_cleanup_changed">节点列表已变化，请重新清理并确认。</string>
+    <plurals name="configuration_cleanup_count">
+        <item quantity="other">确定清理 %d 个节点吗？</item>
+    </plurals>
+</resources>

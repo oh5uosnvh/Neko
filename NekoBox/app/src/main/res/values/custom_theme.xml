@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="custom_theme_color">Custom theme color</string>
+    <string name="theme_color_add_action">Add</string>
+    <string name="theme_color_reset">Reset</string>
+    <string name="theme_color_spectrum">Saturation and brightness</string>
+    <string name="theme_color_hue">Hue</string>
+    <string name="theme_color_hex">Hex color</string>
+    <string name="theme_color_hex_error">Enter a six-digit hex color</string>
+    <item type="id" name="theme_palette_scroll" />
+    <item type="id" name="theme_color_add" />
+    <item type="id" name="theme_color_preview" />
+    <item type="id" name="theme_color_spectrum" />
+    <item type="id" name="theme_color_hex" />
+    <color name="custom_theme_primary">#A4C8FF</color>
+    <color name="custom_theme_on_primary">#000000</color>
+    <color name="custom_theme_dark">#809CC7</color>
+    <color name="custom_theme_light">#DFECFF</color>
+
+    <style name="Theme.SagerNet.Custom">
+        <item name="colorPrimary">@color/custom_theme_primary</item>
+        <item name="colorPrimaryDark">@color/custom_theme_dark</item>
+        <item name="colorPrimaryVariant">@color/custom_theme_dark</item>
+        <item name="colorAccent">@color/custom_theme_primary</item>
+        <item name="colorSecondary">@color/custom_theme_primary</item>
+        <item name="colorOnPrimary">@color/custom_theme_on_primary</item>
+        <item name="colorOnSecondary">@color/custom_theme_on_primary</item>
+        <item name="colorMaterial100">@color/custom_theme_light</item>
+        <item name="colorMaterial300">@color/custom_theme_primary</item>
+        <item name="primaryOrTextPrimary">?android:textColorPrimary</item>
+        <item name="primaryOrTextSecondary">?android:textColorSecondary</item>
+    </style>
+    <style name="Theme.SagerNet.Dialog.Custom">
+        <item name="colorPrimary">@color/custom_theme_primary</item>
+        <item name="colorPrimaryDark">@color/custom_theme_dark</item>
+        <item name="colorPrimaryVariant">@color/custom_theme_dark</item>
+        <item name="colorAccent">@color/custom_theme_primary</item>
+        <item name="colorSecondary">@color/custom_theme_primary</item>
+        <item name="colorOnPrimary">@color/custom_theme_on_primary</item>
+        <item name="colorOnSecondary">@color/custom_theme_on_primary</item>
+        <item name="colorMaterial100">@color/custom_theme_light</item>
+        <item name="colorMaterial300">@color/custom_theme_primary</item>
+        <item name="primaryOrTextPrimary">?android:textColorPrimary</item>
+        <item name="primaryOrTextSecondary">?android:textColorSecondary</item>
+    </style>
+</resources>

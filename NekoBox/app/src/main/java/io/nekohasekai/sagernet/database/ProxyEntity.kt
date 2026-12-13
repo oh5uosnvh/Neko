@@ -7,6 +7,7 @@ import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.fmt.*
+import io.nekohasekai.sagernet.group.GroupHostMapping
 import io.nekohasekai.sagernet.fmt.http.HttpBean
 import io.nekohasekai.sagernet.fmt.http.toUri
 import io.nekohasekai.sagernet.fmt.hysteria.*
@@ -17,6 +18,8 @@ import io.nekohasekai.sagernet.fmt.naive.NaiveBean
 import io.nekohasekai.sagernet.fmt.naive.buildNaiveConfig
 import io.nekohasekai.sagernet.fmt.naive.toUri
 import io.nekohasekai.sagernet.fmt.shadowsocks.*
+import io.nekohasekai.sagernet.fmt.shadowsocksr.ShadowsocksRBean
+import io.nekohasekai.sagernet.fmt.shadowsocksr.toUri
 import moe.matsuri.nb4a.proxy.shadowtls.ShadowTLSBean
 import io.nekohasekai.sagernet.fmt.socks.SOCKSBean
 import io.nekohasekai.sagernet.fmt.socks.toUri
@@ -38,8 +41,10 @@ import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ui.profile.*
 import moe.matsuri.nb4a.SingBoxOptions.MultiplexOptions
 import moe.matsuri.nb4a.proxy.anytls.AnyTLSBean
+import moe.matsuri.nb4a.proxy.anytls.canUseAnyTLSUri
 import moe.matsuri.nb4a.proxy.anytls.AnyTLSSettingsActivity
 import moe.matsuri.nb4a.proxy.anytls.toUri
+import moe.matsuri.nb4a.proxy.xhttp.*
 import moe.matsuri.nb4a.proxy.config.ConfigBean
 import moe.matsuri.nb4a.proxy.config.ConfigSettingActivity
 import moe.matsuri.nb4a.proxy.neko.*
@@ -62,6 +67,7 @@ data class ProxyEntity(
     var socksBean: SOCKSBean? = null,
     var httpBean: HttpBean? = null,
     var ssBean: ShadowsocksBean? = null,
+    var ssrBean: ShadowsocksRBean? = null,
     var vmessBean: VMessBean? = null,
     var trojanBean: TrojanBean? = null,
     var trojanGoBean: TrojanGoBean? = null,
@@ -79,6 +85,8 @@ data class ProxyEntity(
     var chainBean: ChainBean? = null,
     var nekoBean: NekoBean? = null,
     var configBean: ConfigBean? = null,
+    var xhttpBean: XhttpBean? = null,
+    // Legacy Room columns and profile parcel fields, kept for database/backup compatibility.
     @ColumnInfo(defaultValue = "''") var speedTestMode: String = "",
     @ColumnInfo(defaultValue = "0") var speedTestDownloadBitsPerSecond: Long = 0L,
     @ColumnInfo(defaultValue = "0") var speedTestUploadBitsPerSecond: Long = 0L,
@@ -94,6 +102,7 @@ data class ProxyEntity(
         const val TYPE_SOCKS = 0
         const val TYPE_HTTP = 1
         const val TYPE_SS = 2
+        const val TYPE_SSR = 3
         const val TYPE_VMESS = 4
         const val TYPE_TROJAN = 6
 
@@ -110,6 +119,7 @@ data class ProxyEntity(
         const val TYPE_SNELL = 23
         const val TYPE_JUICITY = 24
         const val TYPE_MASQUE = 25
+        const val TYPE_XHTTP = 26
 
         const val TYPE_CONFIG = 998
         const val TYPE_NEKO = 999
@@ -139,6 +149,7 @@ data class ProxyEntity(
     }
 
     override fun serializeToBuffer(output: ByteBufferOutput) {
+        normalizeLegacyProtocol()
         output.writeInt(2)
 
         output.writeLong(id)
@@ -223,10 +234,13 @@ data class ProxyEntity(
             ipInfoUpdatedAt = input.readLong()
         }
         val payloadSize = input.readVarInt(true)
-        if (payloadSize < 0 || (isStrict && payloadSize == 0)) {
+        if (payloadSize < 0 || (isStrict && (payloadSize == 0 || payloadSize >= input.limit() - input.position()))) {
             throw IllegalArgumentException("Invalid ProxyEntity bean payload size: $payloadSize")
         }
-        putByteArray(input.readBytes(payloadSize), isStrict = isStrict)
+        val payload = input.readBytes(payloadSize)
+        if (isStrict) putByteArrayForBackup(payload) { _, snapshot, _ ->
+            require(snapshot.isNullOrBlank()) { "Unsupported per-profile DNS policy; no data was changed" }
+        } else putByteArray(payload)
 
         dirty = input.readBoolean()
     }
@@ -239,15 +253,27 @@ data class ProxyEntity(
      * @throws IllegalArgumentException When [type] is not recognized by this build.
      */
     @JvmOverloads
-    fun putByteArray(byteArray: ByteArray, isStrict: Boolean = false) {
-        fun <T : AbstractBean> decodeBean(bean: T): T =
-            if (isStrict) KryoConverters.deserializeStrict(bean, byteArray)
-            else KryoConverters.deserialize(bean, byteArray)
+    fun putByteArray(byteArray: ByteArray, isStrict: Boolean = false) = putByteArray(byteArray, isStrict, null)
+
+    internal fun putByteArrayForBackup(byteArray: ByteArray, checkTrailer: (Int, String?, String?) -> Unit) =
+        putByteArray(byteArray, true, checkTrailer)
+
+    private fun putByteArray(byteArray: ByteArray, isStrict: Boolean, checkTrailer: ((Int, String?, String?) -> Unit)?) {
+        fun <T : AbstractBean> decodeBean(bean: T): T {
+            if (checkTrailer == null) return if (isStrict) KryoConverters.deserializeStrict(bean, byteArray)
+                else KryoConverters.deserialize(bean, byteArray)
+            val input = ByteBufferInput(byteArray)
+            bean.readBuffer(input, checkTrailer)
+            require(input.position() == byteArray.size) { "Trailing protocol profile data; no data was changed" }
+            bean.initializeDefaultValues()
+            return bean
+        }
 
         when (type) {
             TYPE_SOCKS -> socksBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(SOCKSBean())
             TYPE_HTTP -> httpBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(HttpBean())
             TYPE_SS -> ssBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(ShadowsocksBean())
+            TYPE_SSR -> ssrBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(ShadowsocksRBean())
             TYPE_VMESS -> vmessBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(VMessBean())
             TYPE_TROJAN -> trojanBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(TrojanBean())
             TYPE_TROJAN_GO -> trojanGoBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(TrojanGoBean())
@@ -264,43 +290,60 @@ data class ProxyEntity(
             TYPE_MASQUE -> masqueBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(MASQUEBean())
             TYPE_CHAIN -> chainBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(ChainBean())
             TYPE_NEKO -> nekoBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(NekoBean())
+            TYPE_XHTTP -> xhttpBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(XhttpBean())
             TYPE_CONFIG -> configBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(ConfigBean())
             else -> throw IllegalArgumentException("Unknown proxy entity type: $type")
         }
     }
 
-    fun displayType(): String = when (type) {
-        TYPE_SOCKS -> socksBean!!.protocolName()
-        TYPE_HTTP -> if (httpBean!!.isTLS()) "HTTPS" else "HTTP"
-        TYPE_SS -> "Shadowsocks"
-        TYPE_VMESS -> if (vmessBean!!.isVLESS) "VLESS" else "VMess"
-        TYPE_TROJAN -> "Trojan"
-        TYPE_TROJAN_GO -> "Trojan-Go"
-        TYPE_MIERU -> "Mieru"
-        TYPE_NAIVE -> "Naïve"
-        TYPE_HYSTERIA -> "Hysteria" + hysteriaBean!!.protocolVersion
-        TYPE_SSH -> "SSH"
-        TYPE_WG -> "WireGuard"
-        TYPE_TUIC -> "TUIC"
-        TYPE_SHADOWTLS -> "ShadowTLS"
-        TYPE_ANYTLS -> "AnyTLS"
-        TYPE_SNELL -> "Snell"
-        TYPE_JUICITY -> "Juicity"
-        TYPE_MASQUE -> "MASQUE"
-        TYPE_CHAIN -> chainName
-        TYPE_NEKO -> nekoBean!!.displayType()
-        TYPE_CONFIG -> configBean!!.displayType()
-        else -> "Undefined type $type"
+    /** Lazy fallback covers old universal links/backups as well as upgraded Room rows. */
+    fun normalizeLegacyProtocol(): ProxyEntity {
+        if (type == TYPE_CONFIG) configBean?.toNativeXhttpOrNull()?.let { putBean(it) }
+        vmessBean?.let { bean ->
+            if (bean.alterId == -2 || (bean.isX365 && bean.alterId != -1)) bean.initializeDefaultValues()
+        }
+        return this
+    }
+
+    fun displayType(): String {
+        normalizeLegacyProtocol()
+        return when (type) {
+            TYPE_SOCKS -> socksBean!!.protocolName()
+            TYPE_HTTP -> if (httpBean!!.isTLS()) "HTTPS" else "HTTP"
+            TYPE_SS -> "Shadowsocks"
+            TYPE_SSR -> "ShadowsocksR"
+            TYPE_VMESS -> if (vmessBean!!.isVLESS) "VLESS" else "VMess"
+            TYPE_TROJAN -> "Trojan"
+            TYPE_TROJAN_GO -> "Trojan-Go"
+            TYPE_MIERU -> "Mieru"
+            TYPE_NAIVE -> "Naïve"
+            TYPE_HYSTERIA -> "Hysteria" + hysteriaBean!!.protocolVersion
+            TYPE_SSH -> "SSH"
+            TYPE_WG -> "WireGuard"
+            TYPE_TUIC -> "TUIC"
+            TYPE_SHADOWTLS -> "ShadowTLS"
+            TYPE_ANYTLS -> "AnyTLS"
+            TYPE_SNELL -> "Snell"
+            TYPE_JUICITY -> "Juicity"
+            TYPE_MASQUE -> "MASQUE"
+            TYPE_CHAIN -> chainName
+            TYPE_NEKO -> nekoBean!!.displayType()
+            TYPE_XHTTP -> "XHTTP"
+            TYPE_CONFIG -> configBean!!.displayType()
+            else -> "Undefined type $type"
+        }
     }
 
     fun displayName() = requireBean().displayName()
     fun displayAddress() = requireBean().displayAddress()
 
     fun requireBean(): AbstractBean {
+        normalizeLegacyProtocol()
         return when (type) {
             TYPE_SOCKS -> socksBean
             TYPE_HTTP -> httpBean
             TYPE_SS -> ssBean
+            TYPE_SSR -> ssrBean
             TYPE_VMESS -> vmessBean
             TYPE_TROJAN -> trojanBean
             TYPE_TROJAN_GO -> trojanGoBean
@@ -317,6 +360,7 @@ data class ProxyEntity(
             TYPE_MASQUE -> masqueBean
             TYPE_CHAIN -> chainBean
             TYPE_NEKO -> nekoBean
+            TYPE_XHTTP -> xhttpBean
             TYPE_CONFIG -> configBean
             else -> error("Undefined type $type")
         } ?: error("Null ${displayType()} profile")
@@ -331,7 +375,8 @@ data class ProxyEntity(
 
     fun haveStandardLink(): Boolean {
         return when (val bean = requireBean()) {
-            is AnyTLSBean -> bean.certificateSha256.isNullOrBlank()
+            is AnyTLSBean -> bean.canUseAnyTLSUri()
+            is VMessBean -> !bean.isVLESS || bean.canUseVlessEchUri()
             is SSHBean -> false
             is WireGuardBean -> false
             is ShadowTLSBean -> false
@@ -341,15 +386,18 @@ data class ProxyEntity(
         }
     }
 
-    fun toStdLink(compact: Boolean = false): String = standardLink(requireBean())
+    fun toStdLink(compact: Boolean = false): String = standardLink(GroupHostMapping.forPublicExport(requireBean()))
+
+    internal fun localStandardLink(allowNekoEch: Boolean = false): String = standardLink(requireBean(), allowNekoEch)
 
     /** Encode a standard link from the original node or an independent export copy. */
-    private fun standardLink(bean: AbstractBean): String = with(bean) {
+    private fun standardLink(bean: AbstractBean, allowNekoEch: Boolean = false): String = with(bean) {
         when (this) {
             is SOCKSBean -> toUri()
             is HttpBean -> toUri()
             is ShadowsocksBean -> toUri()
-            is VMessBean -> toUriVMessVLESSTrojan(false)
+            is ShadowsocksRBean -> toUri()
+            is VMessBean -> toUriVMessVLESSTrojan(false, allowNekoEch)
             is TrojanBean -> toUriVMessVLESSTrojan(true)
             is TrojanGoBean -> toUri()
             is NaiveBean -> toUri()
@@ -358,6 +406,7 @@ data class ProxyEntity(
             is AnyTLSBean -> toUri()
             is JuicityBean -> toUri()
             is MASQUEBean -> toUri()
+            is XhttpBean -> toUri()
             is moe.matsuri.nb4a.proxy.snell.SnellBean -> toUri()
             is MieruBean -> toUri()
             is NekoBean -> ""
@@ -369,16 +418,17 @@ data class ProxyEntity(
      * Encode a node share link. [privateDnsAnswer] must come from this node's configured group resolver,
      * not from display metadata. An absent or unsuitable answer leaves the original link unchanged.
      */
-    fun exportLink(universal: Boolean, privateDnsAnswer: String? = null): String {
-        val original = requireBean()
-        val bean = original.copyForEntryAddress(privateDnsAnswer) ?: original
-        return if (universal) bean.toUniversalLink() else standardLink(bean)
+    fun exportLink(universal: Boolean, privateDnsAnswer: String? = null, allowNekoEch: Boolean = false): String {
+        val bean = GroupHostMapping.forPublicExport(requireBean(), privateDnsAnswer)
+        return if (universal) bean.toUniversalLink() else standardLink(bean, allowNekoEch)
     }
 
     /** Build the same configuration for a copied root profile when a group DNS answer exists. */
     fun exportConfig(privateDnsAnswer: String? = null): Pair<String, String> {
         var name = "${requireBean().displayName()}.json"
-        val profile = copy().putBean(requireBean().copyForEntryAddress(privateDnsAnswer) ?: requireBean().clone())
+        val source = requireBean()
+        val projected = GroupHostMapping.forPublicExport(source, privateDnsAnswer)
+        val profile = copy().putBean(if (projected === source) source.clone() else projected)
 
         return with(profile.requireBean()) {
             StringBuilder().apply {
@@ -455,6 +505,7 @@ data class ProxyEntity(
         socksBean = null
         httpBean = null
         ssBean = null
+        ssrBean = null
         vmessBean = null
         trojanBean = null
         trojanGoBean = null
@@ -469,6 +520,7 @@ data class ProxyEntity(
         snellBean = null
         juicityBean = null
         masqueBean = null
+        xhttpBean = null
         chainBean = null
         configBean = null
         nekoBean = null
@@ -487,6 +539,11 @@ data class ProxyEntity(
             is ShadowsocksBean -> {
                 type = TYPE_SS
                 ssBean = bean
+            }
+
+            is ShadowsocksRBean -> {
+                type = TYPE_SSR
+                ssrBean = bean
             }
 
             is VMessBean -> {
@@ -559,6 +616,11 @@ data class ProxyEntity(
                 masqueBean = bean
             }
 
+            is XhttpBean -> {
+                type = TYPE_XHTTP
+                xhttpBean = bean
+            }
+
             is ChainBean -> {
                 type = TYPE_CHAIN
                 chainBean = bean
@@ -580,11 +642,13 @@ data class ProxyEntity(
     }
 
     fun settingIntent(ctx: Context, isSubscription: Boolean): Intent {
+        normalizeLegacyProtocol()
         return Intent(
             ctx, when (type) {
                 TYPE_SOCKS -> SocksSettingsActivity::class.java
                 TYPE_HTTP -> HttpSettingsActivity::class.java
                 TYPE_SS -> ShadowsocksSettingsActivity::class.java
+                TYPE_SSR -> ShadowsocksRSettingsActivity::class.java
                 TYPE_VMESS -> VMessSettingsActivity::class.java
                 TYPE_TROJAN -> TrojanSettingsActivity::class.java
                 TYPE_TROJAN_GO -> TrojanGoSettingsActivity::class.java
@@ -600,6 +664,7 @@ data class ProxyEntity(
                 TYPE_JUICITY -> JuicitySettingsActivity::class.java
                 TYPE_MASQUE -> io.nekohasekai.sagernet.ui.profile.MASQUESettingsActivity::class.java
                 TYPE_CHAIN -> ChainSettingsActivity::class.java
+                TYPE_XHTTP -> XhttpSettingsActivity::class.java
                 TYPE_CONFIG -> ConfigSettingActivity::class.java
                 else -> throw IllegalArgumentException()
             }
@@ -611,12 +676,30 @@ data class ProxyEntity(
 
     @androidx.room.Dao
     interface Dao {
+        data class LatencyTarget(val id: Long, val status: Int)
+
+        @Query("SELECT id, status FROM proxy_entities WHERE groupId = :groupId ORDER BY userOrder, id")
+        fun getLatencyTargets(groupId: Long): List<LatencyTarget>
+
+        data class UserOrder(val id: Long, val userOrder: Long)
+
+        @Query("SELECT id, userOrder FROM proxy_entities WHERE groupId = :groupId ORDER BY userOrder, id")
+        fun getUserOrders(groupId: Long): List<UserOrder>
+
+        @Query("SELECT userOrder FROM proxy_entities WHERE id = :id AND groupId = :groupId")
+        fun getUserOrder(groupId: Long, id: Long): Long?
 
         @Query("select * from proxy_entities")
         fun getAll(): List<ProxyEntity>
 
-        @Query("SELECT id FROM proxy_entities WHERE groupId = :groupId ORDER BY userOrder")
+        @Query("SELECT id FROM proxy_entities WHERE groupId = :groupId ORDER BY userOrder, id")
         fun getIdsByGroup(groupId: Long): List<Long>
+
+        @Query("SELECT id FROM proxy_entities WHERE groupId = :groupId ORDER BY CASE WHEN status = 1 THEN ping ELSE 2147483647 END, userOrder, id")
+        fun getIdsByGroupByDelay(groupId: Long): List<Long>
+
+        @Query("SELECT id FROM proxy_entities ORDER BY groupId, userOrder, id")
+        fun getAllIds(): List<Long>
 
         @Query("SELECT * FROM proxy_entities WHERE groupId = :groupId ORDER BY userOrder")
         fun getByGroup(groupId: Long): List<ProxyEntity>
@@ -627,38 +710,19 @@ data class ProxyEntity(
         @Query("SELECT COUNT(*) FROM proxy_entities WHERE groupId = :groupId")
         fun countByGroup(groupId: Long): Long
 
+        data class GroupCount(val groupId: Long, val total: Long)
+
+        @Query("SELECT groupId, COUNT(*) AS total FROM proxy_entities GROUP BY groupId")
+        fun countAllGroups(): List<GroupCount>
+
+        @Query("SELECT groupId, COUNT(*) AS total FROM proxy_entities WHERE groupId IN (:groupIds) GROUP BY groupId")
+        fun countGroups(groupIds: List<Long>): List<GroupCount>
+
         @Query("SELECT  MAX(userOrder) + 1 FROM proxy_entities WHERE groupId = :groupId")
         fun nextOrder(groupId: Long): Long?
 
-        @Query(
-            """UPDATE proxy_entities SET
-                speedTestMode = :mode,
-                speedTestDownloadBitsPerSecond = :downloadBitsPerSecond,
-                speedTestUploadBitsPerSecond = :uploadBitsPerSecond,
-                status = CASE WHEN status = 1 THEN 1 ELSE 0 END,
-                error = CASE WHEN status = 1 THEN error ELSE NULL END
-                WHERE id = :proxyId"""
-        )
-        fun updateSpeedTestResult(
-            proxyId: Long,
-            mode: String,
-            downloadBitsPerSecond: Long,
-            uploadBitsPerSecond: Long,
-        ): Int
-
-        @Query(
-            """UPDATE proxy_entities SET
-                speedTestMode = '',
-                speedTestDownloadBitsPerSecond = 0,
-                speedTestUploadBitsPerSecond = 0,
-                status = CASE WHEN status = 1 THEN 1 ELSE 2 END,
-                error = CASE WHEN status = 1 THEN error ELSE :error END
-                WHERE id = :proxyId"""
-        )
-        fun updateSpeedTestFailure(
-            proxyId: Long,
-            error: String,
-        ): Int
+        @Query("UPDATE proxy_entities SET userOrder = :rank WHERE id = :id AND groupId = :groupId AND userOrder != :rank")
+        fun updateUserOrder(groupId: Long, id: Long, rank: Long): Int
 
         @Query(
             """UPDATE proxy_entities SET
@@ -681,6 +745,9 @@ data class ProxyEntity(
         @Query("UPDATE proxy_entities SET exitIp = '', exitProvider = '' WHERE exitIp != '' OR exitProvider != ''")
         fun clearLegacyExitIpInfo(): Int
 
+        @Query("UPDATE proxy_entities SET tx = 0, rx = 0 WHERE groupId = :groupId AND (tx != 0 OR rx != 0)")
+        fun clearTrafficCounters(groupId: Long)
+
         @Query("UPDATE proxy_entities SET tx = :tx, rx = :rx WHERE id = :proxyId")
         fun updateTraffic(
             proxyId: Long,
@@ -692,10 +759,7 @@ data class ProxyEntity(
             """UPDATE proxy_entities SET
                 status = 0,
                 ping = 0,
-                error = NULL,
-                speedTestMode = '',
-                speedTestDownloadBitsPerSecond = 0,
-                speedTestUploadBitsPerSecond = 0
+                error = NULL
                 WHERE groupId = :groupId"""
         )
         fun clearTestResults(groupId: Long): Int
@@ -729,6 +793,9 @@ data class ProxyEntity(
 
         @Insert
         fun insert(proxies: List<ProxyEntity>)
+
+        @Insert
+        fun insertAndGetIds(proxies: List<ProxyEntity>): List<Long>
 
         @Query("DELETE FROM proxy_entities WHERE groupId = :groupId")
         fun deleteAll(groupId: Long): Int

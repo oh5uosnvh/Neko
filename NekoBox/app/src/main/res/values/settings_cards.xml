@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="settings_card_inset">16dp</dimen>
+    <dimen name="settings_card_gap">8dp</dimen>
+    <dimen name="settings_card_content_padding">8dp</dimen>
+    <dimen name="settings_card_heading_inset">16dp</dimen>
+    <dimen name="settings_preference_icon_gap">16dp</dimen>
+    <dimen name="about_action_icon_gap">12dp</dimen>
+    <dimen name="rule_card_vertical_margin">4dp</dimen>
+    <dimen name="profile_grid_card_margin">2dp</dimen>
+    <dimen name="route_group_list_bottom_padding">8dp</dimen>
+    <dimen name="route_card_elevation">1dp</dimen>
+    <dimen name="day_card_elevation">@dimen/route_card_elevation</dimen>
+</resources>

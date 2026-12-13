@@ -2,15 +2,21 @@ package io.nekohasekai.sagernet.bg.proto
 
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProxyEntity
+import io.nekohasekai.sagernet.fmt.AndroidConfigBuildEnvironment
+import io.nekohasekai.sagernet.fmt.ConfigBuildEnvironment
 
-class UrlTest {
+class UrlTest private constructor(
+    private val link: String,
+    private val timeout: Int,
+    private val environment: ConfigBuildEnvironment,
+) {
+    constructor(link: String, timeout: Int = DataStore.connectionTestTimeoutMs) :
+        this(link, timeout, AndroidConfigBuildEnvironment)
 
-    val link = DataStore.connectionTestURL
-    // 组内多端点 DNS 需要先做一次解析，留给握手的时间不能太紧。
-    private val timeout = 8000
+    suspend fun doTest(profile: ProxyEntity): Int = TestInstance(profile, link, timeout, environment).doTest()
 
-    suspend fun doTest(profile: ProxyEntity): Int {
-        return TestInstance(profile, link, timeout).doTest()
+    companion object {
+        internal fun forBatch(link: String): UrlTest =
+            UrlTest(link, DataStore.connectionTestTimeoutMs, UrlTestBuildEnvironment())
     }
-
 }

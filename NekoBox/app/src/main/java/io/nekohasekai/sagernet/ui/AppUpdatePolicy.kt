@@ -63,9 +63,10 @@ data class AppReleaseInfo(
 )
 
 object AppUpdatePolicy {
-    const val REPOSITORY_OWNER = "Siu-Leung"
+    private const val REPOSITORY_OWNER = "Siu-Leung"
     const val REPOSITORY_NAME = "NekoPro"
-    const val RELEASES_PAGE_URL = "https://github.com/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases"
+    const val REPOSITORY_URL = "https://github.com/$REPOSITORY_OWNER/$REPOSITORY_NAME"
+    const val RELEASES_PAGE_URL = "$REPOSITORY_URL/releases"
     const val LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/latest"
 
@@ -73,6 +74,8 @@ object AppUpdatePolicy {
     private const val ALLOWED_RELEASE_PATH_PREFIX = "/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/"
     private val ALLOWED_ASSET_HOST_SUFFIXES = listOf(".github.com", ".githubusercontent.com")
     private val ENCODED_TRAVERSAL_REGEX = Regex("""%(?:2[eEfF]|5[cC])""")
+    // Local build revisions are not upstream pre-releases.
+    fun projectVersion(raw: String): String = raw.substringBefore("-mg-").removePrefix("Neko-Pro-")
 
     /**
      * Checks whether [rawPath] contains literal or percent-encoded path traversal segments.
@@ -133,8 +136,8 @@ object AppUpdatePolicy {
             val apiMessage = root.stringOrEmpty("message")
             error(apiMessage.ifEmpty { "Release response missing version info" })
         }
-        if (root.booleanOrFalse("draft")) {
-            error("Latest release is a draft")
+        if (root.booleanOrFalse("draft") || root.booleanOrFalse("prerelease")) {
+            error("Latest release is not a stable release")
         }
         val displayName = name.ifEmpty { tagName }
         val version = SemVer.parseOrNull(tagName) ?: SemVer.parseOrNull(name)
@@ -149,8 +152,11 @@ object AppUpdatePolicy {
         )
     }
 
+    fun isUpdateAvailable(currentVersionRaw: String, release: AppReleaseInfo): Boolean =
+        isUpdateAvailable(currentVersionRaw, release.version)
+
     fun isUpdateAvailable(currentVersionRaw: String, remoteVersion: SemVer): Boolean {
-        val current = SemVer.parseOrNull(currentVersionRaw) ?: return false
+        val current = SemVer.parseOrNull(projectVersion(currentVersionRaw)) ?: return false
         return remoteVersion > current
     }
 

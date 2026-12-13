@@ -25,15 +25,10 @@ func NewPackageNameItem(packageNameList []string) *PackageNameItem {
 }
 
 func (r *PackageNameItem) Match(metadata *adapter.InboundContext) bool {
-	if metadata.ProcessInfo == nil || len(metadata.ProcessInfo.AndroidPackageNames) == 0 {
+	if metadata.ProcessInfo == nil || metadata.ProcessInfo.PackageName == "" {
 		return false
 	}
-	for _, packageName := range metadata.ProcessInfo.AndroidPackageNames {
-		if r.packageMap[packageName] {
-			return true
-		}
-	}
-	return false
+	return r.packageMap[metadata.ProcessInfo.PackageName]
 }
 
 func (r *PackageNameItem) String() string {

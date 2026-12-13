@@ -291,7 +291,7 @@
     <color name="preference_simple_menu_background">#FFFFFF</color>
 
     <!-- Surge-inspired light-mode surface, hairline, typography, and telemetry tokens -->
-    <color name="surge_canvas">#F2F2F7</color>
+    <color name="surge_canvas">@color/pre26_card_canvas</color>
     <color name="surge_surface">#FFFFFF</color>
     <color name="surge_surface_subtle">#F5F6FA</color>
     <color name="surge_divider">#14000000</color>

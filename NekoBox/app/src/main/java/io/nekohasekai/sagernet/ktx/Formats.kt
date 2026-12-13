@@ -1,5 +1,7 @@
 package io.nekohasekai.sagernet.ktx
 
+import kotlinx.coroutines.ensureActive
+
 import com.google.gson.JsonParser
 import io.nekohasekai.sagernet.fmt.AbstractBean
 import io.nekohasekai.sagernet.fmt.Serializable
@@ -9,6 +11,7 @@ import io.nekohasekai.sagernet.fmt.hysteria.parseHysteria2
 import io.nekohasekai.sagernet.fmt.naive.parseNaive
 import io.nekohasekai.sagernet.fmt.parseUniversal
 import io.nekohasekai.sagernet.fmt.shadowsocks.parseShadowsocks
+import io.nekohasekai.sagernet.fmt.shadowsocksr.parseShadowsocksR
 import io.nekohasekai.sagernet.fmt.socks.parseSOCKS
 import io.nekohasekai.sagernet.fmt.trojan.parseTrojan
 import io.nekohasekai.sagernet.fmt.tuic.parseTuic
@@ -21,6 +24,8 @@ import moe.matsuri.nb4a.proxy.anytls.parseAnytls
 import moe.matsuri.nb4a.utils.JavaUtil.gson
 import moe.matsuri.nb4a.utils.Util
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import io.nekohasekai.sagernet.group.SubscriptionNames
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -123,9 +128,34 @@ fun String.redactLink(): String {
 
 class SubscriptionFoundException(val link: String) : RuntimeException()
 
-suspend fun parseProxies(text: String, forSubscription: Boolean = false): List<AbstractBean> {
-    val links = text.lineSequence().flatMap { it.trim().splitToSequence(' ') }.filter { it.isNotEmpty() }.toList()
-    val linksByLine = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+suspend fun parseProxies(text: String, forSubscription: Boolean = false): List<AbstractBean> =
+    parseProxies(text, forSubscription, forConfigEditor = false)
+
+/** Validate each link independently so a malformed edit cannot silently remove a node. */
+internal suspend fun parseConfigNodeLinks(text: String): List<AbstractBean> = buildList {
+    for ((index, rawLine) in text.lineSequence().withIndex()) {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith('#')) continue
+        // A single URI may use an unescaped space in its display-name fragment.
+        val links = line.split(Regex("\\s+(?=[a-zA-Z][a-zA-Z0-9+.-]*://)"))
+        for (link in links) {
+            val node = parseProxies(link, forSubscription = true, forConfigEditor = true).singleOrNull()
+            checkNotNull(node) { "Invalid node link on line ${index + 1}" }
+            add(node)
+        }
+    }
+}
+
+private suspend fun parseProxies(
+    text: String, forSubscription: Boolean, forConfigEditor: Boolean,
+): List<AbstractBean> {
+    val parseContext = kotlinx.coroutines.currentCoroutineContext()
+    val lines = text.lineSequence().map { line ->
+        parseContext.ensureActive()
+        line.trim()
+    }.filter { it.isNotEmpty() }
+    val links = lines.flatMap { it.splitToSequence(' ') }.filter { it.isNotEmpty() }
+    val linksByLine = lines
 
     val entities = ArrayList<AbstractBean>()
     val entitiesByLine = ArrayList<AbstractBean>()
@@ -136,8 +166,14 @@ suspend fun parseProxies(text: String, forSubscription: Boolean = false): List<A
         return parsed.port in 1..65535 || !parsed.rawUserInfo.isNullOrBlank()
     }
 
+    fun logParseFailure(error: Throwable) {
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        if (!forConfigEditor) Logs.w(error)
+    }
+
     fun String.parseLink(entities: ArrayList<AbstractBean>, allowHttpSubscription: Boolean) {
-        if (!forSubscription && (startsWith("clash://install-config?") || startsWith("sn://subscription?"))) {
+        if (!forSubscription && (startsWith("clash://install-config?", ignoreCase = true) ||
+                startsWith("sn://subscription?", ignoreCase = true))) {
             throw SubscriptionFoundException(this)
         }
 
@@ -145,9 +181,9 @@ suspend fun parseProxies(text: String, forSubscription: Boolean = false): List<A
         if (lower.startsWith("sn://")) {
             Logs.d("Try parse universal link")
             runCatching {
-                entities.add(parseUniversal(this))
+                entities.add(parseUniversal(this, strict = forConfigEditor))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("socks://") || lower.startsWith("socks4://") || lower.startsWith("socks4a://") || lower.startsWith(
                 "socks5://"
@@ -157,21 +193,18 @@ suspend fun parseProxies(text: String, forSubscription: Boolean = false): List<A
             runCatching {
                 entities.add(parseSOCKS(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("http://") || lower.startsWith("https://")) {
             // In subscription payloads, never treat a bare webpage URL (e.g. https://example.com
             // inside an HTTP 200 maintenance page) as an HTTP proxy node unless it declares an
             // explicit proxy port or credentials.
-            if (forSubscription && !hasExplicitProxyPortOrCredentials()) {
-                return
-            }
-            Logs.d("Try parse http link")
-            runCatching {
-                entities.add(parseHttp(this))
-            }.onFailure {
-                Logs.w(it)
-                if (!forSubscription && allowHttpSubscription && pendingSubscriptionLink == null) {
+            val url = toHttpUrlOrNull() ?: return
+            if (forSubscription && !hasExplicitProxyPortOrCredentials() &&
+                (!forConfigEditor || SubscriptionNames.isSubscriptionUrl(url))
+            ) return
+            if (!forSubscription && SubscriptionNames.isSubscriptionUrl(url)) {
+                if (allowHttpSubscription && pendingSubscriptionLink == null) {
                     pendingSubscriptionLink = HttpUrl.Builder()
                         .scheme("https")
                         .host("install-config")
@@ -180,112 +213,140 @@ suspend fun parseProxies(text: String, forSubscription: Boolean = false): List<A
                         .toString()
                         .replaceFirst("https://", "clash://")
                 }
+                return
+            }
+            Logs.d("Try parse http link")
+            runCatching {
+                entities.add(parseHttp(this))
+            }.onFailure {
+                logParseFailure(it)
             }
         } else if (lower.startsWith("vmess://")) {
             Logs.d("Try parse v2ray link")
             runCatching {
                 entities.add(parseV2Ray(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
-        } else if (lower.startsWith("vless://")) {
+        } else if (lower.startsWith("vless://") || lower.startsWith("x365://")) {
             Logs.d("Try parse vless link")
             runCatching {
                 entities.add(parseV2Ray(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
-        } else if (lower.startsWith("trojan://")) {
+        } else if (lower.startsWith("trojan://") || lower.startsWith("fastup://")) {
             Logs.d("Try parse trojan link")
             runCatching {
                 entities.add(parseTrojan(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("trojan-go://")) {
             Logs.d("Try parse trojan-go link")
             runCatching {
                 entities.add(parseTrojanGo(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
+            }
+        } else if (lower.startsWith("ssr://")) {
+            runCatching { parseShadowsocksR(this) }.onSuccess { entities.add(it) }.onFailure {
+                if (forSubscription && !forConfigEditor) throw it
+                Logs.w("Invalid ShadowsocksR link")
             }
         } else if (lower.startsWith("ss://")) {
             Logs.d("Try parse shadowsocks link")
             runCatching {
                 entities.add(parseShadowsocks(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("naive+")) {
             Logs.d("Try parse naive link")
             runCatching {
                 entities.add(parseNaive(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("hysteria://")) {
             Logs.d("Try parse hysteria1 link")
             runCatching {
                 entities.add(parseHysteria1(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("hysteria2://") || lower.startsWith("hy2://")) {
             Logs.d("Try parse hysteria2 link")
             runCatching {
                 entities.add(parseHysteria2(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("tuic://")) {
             Logs.d("Try parse TUIC link")
             runCatching {
                 entities.add(parseTuic(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("masque://")) {
             Logs.d("Try parse MASQUE link")
             runCatching {
                 entities.add(parseMasque(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("juicity://")) {
             Logs.d("Try parse Juicity link")
             runCatching {
                 entities.add(parseJuicity(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("anytls://")) {
             Logs.d("Try parse anytls link")
             runCatching {
                 entities.add(parseAnytls(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         } else if (lower.startsWith("snell://")) {
             Logs.d("Try parse snell link")
             runCatching {
                 entities.add(moe.matsuri.nb4a.proxy.snell.parseSnell(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
+        } else if (lower.startsWith("xhttp://") || lower.startsWith("heysocks://")) {
+            entities.add(moe.matsuri.nb4a.proxy.config.HeysocksImport.parseLink(this))
+        } else if (lower.startsWith("oppa://")) {
+            entities.add(moe.matsuri.nb4a.proxy.config.PrivateOutboundImport.parseOppaNode(this))
         } else if (lower.startsWith("mieru://")) {
             Logs.d("Try parse mieru link")
             runCatching {
                 entities.add(parseMieru(this))
             }.onFailure {
-                Logs.w(it)
+                logParseFailure(it)
             }
         }
     }
 
+    if (forConfigEditor) {
+        try {
+            text.parseLink(entities, allowHttpSubscription = false)
+            return entities.onEach { it.initializeDefaultValues() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return emptyList()
+        }
+    }
     for (link in links) {
+        parseContext.ensureActive()
         link.parseLink(entities, allowHttpSubscription = false)
     }
     for (link in linksByLine) {
+        parseContext.ensureActive()
         link.parseLink(entitiesByLine, allowHttpSubscription = true)
     }
     if (entities.onEach { it.initializeDefaultValues() }.size == entitiesByLine.onEach { it.initializeDefaultValues() }.size) run test@{

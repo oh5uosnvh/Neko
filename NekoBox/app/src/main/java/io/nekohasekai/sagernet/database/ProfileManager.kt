@@ -8,6 +8,7 @@ import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.applyDefaultValues
 import android.database.SQLException
+import io.nekohasekai.sagernet.template.BuiltInTemplates
 import java.io.IOException
 import java.util.*
 
@@ -16,6 +17,10 @@ object ProfileManager {
 
     interface Listener {
         suspend fun onAdd(profile: ProxyEntity)
+        suspend fun onTrafficCleared(groupId: Long) = Unit
+        suspend fun onTrafficBatch(rows: Map<Long, TrafficData>) {
+            rows.values.forEach { onUpdated(it) }
+        }
         suspend fun onUpdated(data: TrafficData)
         suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean)
         suspend fun onRemoved(groupId: Long, profileId: Long)
@@ -26,6 +31,7 @@ object ProfileManager {
         suspend fun onUpdated(rule: RuleEntity)
         suspend fun onRemoved(ruleId: Long)
         suspend fun onCleared()
+        suspend fun onRestored() = Unit
     }
 
     private val listeners = ArrayList<Listener>()
@@ -85,16 +91,37 @@ object ProfileManager {
         return profile
     }
 
+    /** For an imported single URI. Manual profile creation keeps its original name. */
+    suspend fun importProfile(groupId: Long, bean: AbstractBean): ProxyEntity {
+        bean.name?.let { bean.name = BuiltInTemplates.formatName(app, it) }
+        return createProfile(groupId, bean)
+    }
+
     suspend fun updateProfile(profile: ProxyEntity) {
-        SagerDatabase.proxyDao.updateProxy(profile)
-        iterator { onUpdated(profile, false) }
+        updateProfile(listOf(profile))
     }
 
     suspend fun updateProfile(profiles: List<ProxyEntity>) {
-        SagerDatabase.proxyDao.updateProxy(profiles)
+        SagerDatabase.instance.runInTransaction {
+            val dao = SagerDatabase.proxyDao
+            // An editor can hold a detached profile across a manual reorder.
+            profiles.forEach { profile ->
+                dao.getUserOrder(profile.groupId, profile.id)?.let { profile.userOrder = it }
+            }
+            dao.updateProxy(profiles)
+        }
+        if (DataStore.serviceState.connected && profiles.any { it.id == DataStore.currentProfile }) {
+            io.nekohasekai.sagernet.ipinfo.QueryRouteChanges.changed()
+        }
         profiles.forEach {
             iterator { onUpdated(it, false) }
         }
+    }
+
+    suspend fun clearTrafficCounters(groupId: Long) {
+        SagerDatabase.proxyDao.clearTrafficCounters(groupId)
+        // Also clear live counters that have not been persisted yet.
+        iterator { onTrafficCleared(groupId) }
     }
 
     suspend fun updateTraffic(profileId: Long, tx: Long, rx: Long) {
@@ -102,23 +129,23 @@ object ProfileManager {
         iterator { onUpdated(TrafficData(id = profileId, rx = rx, tx = tx)) }
     }
 
-    suspend fun deleteProfile2(groupId: Long, profileId: Long) {
-        if (SagerDatabase.proxyDao.deleteById(profileId) == 0) return
-        if (DataStore.selectedProxy == profileId) {
-            DataStore.selectedProxy = 0L
-        }
+    suspend fun deleteProfile(groupId: Long, profileId: Long) {
+        deleteProfilesUndoable(groupId, listOf(profileId))
     }
 
-    suspend fun deleteProfile(groupId: Long, profileId: Long) {
-        if (SagerDatabase.proxyDao.deleteById(profileId) == 0) return
-        if (DataStore.selectedProxy == profileId) {
-            DataStore.selectedProxy = 0L
-        }
-        iterator { onRemoved(groupId, profileId) }
-        if (SagerDatabase.proxyDao.countByGroup(groupId) > 1) {
-            GroupManager.rearrange(groupId)
-        }
-    }
+    // Compatibility with callers still using the quick-delete entry point.
+    suspend fun deleteProfile2(groupId: Long, profileId: Long) = deleteProfile(groupId, profileId)
+
+    suspend fun deleteProfilesUndoable(groupId: Long, profileIds: Collection<Long>): DeleteUndoBatch? =
+        DurableDeleteManager.removeNodes(groupId, profileIds)
+
+    suspend fun previewDuplicateCleanup(groupId: Long, hideAddress: Boolean): ProfileCleanupPreview =
+        DurableDeleteManager.preview(groupId, duplicate = true, hideAddress = hideAddress)
+
+    suspend fun previewUnavailableCleanup(groupId: Long): ProfileCleanupPreview =
+        DurableDeleteManager.preview(groupId, duplicate = false, hideAddress = null)
+
+    suspend fun applyCleanup(preview: ProfileCleanupPreview): DeleteUndoBatch? = DurableDeleteManager.applyCleanup(preview)
 
     fun getProfile(profileId: Long): ProxyEntity? {
         if (profileId == 0L) return null
@@ -173,72 +200,18 @@ object ProfileManager {
     }
 
     suspend fun deleteRule(ruleId: Long) {
-        SagerDatabase.rulesDao.deleteById(ruleId)
-        ruleIterator { onRemoved(ruleId) }
+        deleteRuleUndoable(ruleId)
     }
+
+    suspend fun deleteRuleUndoable(ruleId: Long): DeleteUndoBatch? = DurableDeleteManager.removeRule(ruleId)
 
     suspend fun deleteRules(rules: List<RuleEntity>) {
-        SagerDatabase.rulesDao.deleteRules(rules)
-        ruleIterator {
-            rules.forEach {
-                onRemoved(it.id)
-            }
-        }
+        rules.forEach { deleteRuleUndoable(it.id) }
     }
 
-    suspend fun getRules(): List<RuleEntity> {
-        var rules = SagerDatabase.rulesDao.allRules()
-        if (rules.isEmpty() && !DataStore.rulesFirstCreate) {
-            DataStore.rulesFirstCreate = true
-            createRule(
-                RuleEntity(
-                    name = app.getString(R.string.route_opt_block_quic),
-                    port = "443",
-                    network = "udp",
-                    outbound = -2
-                )
-            )
-            createRule(
-                RuleEntity(
-                    name = app.getString(R.string.route_opt_block_ads),
-                    domains = "geosite:category-ads-all",
-                    outbound = -2
-                )
-            )
-            val fuckedCountry = mutableListOf("cn:中国")
-            if (Locale.getDefault().country != Locale.CHINA.country) {
-                // 非中文用户
-                fuckedCountry += "ir:Iran"
-                fuckedCountry += "ru:Russia"
-            }
-            for (c in fuckedCountry) {
-                val country = c.substringBefore(":")
-                val displayCountry = c.substringAfter(":")
-                //
-                if (country == "cn") createRule(
-                    RuleEntity(
-                        name = app.getString(R.string.route_play_store, displayCountry),
-                        domains = "googleapis.cn",
-                    ), false
-                )
-                createRule(
-                    RuleEntity(
-                        name = app.getString(R.string.route_bypass_domain, displayCountry),
-                        domains = "geosite:$country",
-                        outbound = -1
-                    ), false
-                )
-                createRule(
-                    RuleEntity(
-                        name = app.getString(R.string.route_bypass_ip, displayCountry),
-                        ip = "geoip:$country",
-                        outbound = -1
-                    ), false
-                )
-            }
-            rules = SagerDatabase.rulesDao.allRules()
-        }
-        return rules
-    }
+    suspend fun ensureDefaultRoutes(reset: Boolean = false): List<RuleEntity> =
+        DefaultRouteStore.ensure(SagerDatabase.instance, reset)
+
+    suspend fun getRules(): List<RuleEntity> = ensureDefaultRoutes()
 
 }

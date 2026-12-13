@@ -43,21 +43,22 @@ class SagerNet : Application(),
         super.attachBaseContext(base)
 
         application = this
+        if (!isCrashHelperProcess) CrashHandler.install(this, process)
     }
-
-    private val nativeInterface = NativeInterface()
 
     val externalAssets: File by lazy { getExternalFilesDir(null) ?: filesDir }
     val process: String = JavaUtil.getProcessName()
+    private val isCrashHelperProcess = process == "${BuildConfig.APPLICATION_ID}:crash_report" ||
+        process == "${BuildConfig.APPLICATION_ID}:phoenix"
     private val isMainProcess = process == BuildConfig.APPLICATION_ID
     val isBgProcess = process.endsWith(":bg")
 
     override fun onCreate() {
         super.onCreate()
-
-        Thread.setDefaultUncaughtExceptionHandler(CrashHandler)
+        if (isCrashHelperProcess) return
 
         if (isMainProcess || isBgProcess) {
+            val nativeInterface = NativeInterface()
             externalAssets.mkdirs()
             Seq.setContext(this)
             Libcore.initCore(
@@ -86,8 +87,8 @@ class SagerNet : Application(),
                 runCatching {
                     java.io.File(cacheDir, "share_backup").listFiles()?.forEach { it.delete() }
                 }
-                DefaultNetworkListener.start(this) {
-                    underlyingNetwork = it
+                DefaultNetworkListener.start(this) { network, _ ->
+                    underlyingNetwork = network
                 }
 
                 updateNotificationChannels()
@@ -109,7 +110,7 @@ class SagerNet : Application(),
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        updateNotificationChannels()
+        if (!isCrashHelperProcess) updateNotificationChannels()
     }
 
     override val workManagerConfiguration: WorkConfiguration
@@ -119,8 +120,7 @@ class SagerNet : Application(),
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-
-        Libcore.forceGc()
+        if (!isCrashHelperProcess) Libcore.forceGc()
     }
 
     @SuppressLint("InlinedApi")
@@ -209,6 +209,11 @@ class SagerNet : Application(),
 
         @Volatile
         var underlyingNetwork: Network? = null
+            set(value) {
+                if (field == value) return
+                field = value
+                io.nekohasekai.sagernet.ipinfo.QueryRouteChanges.changed()
+            }
 
         var appVersionNameForDisplay = {
             var n = BuildConfig.VERSION_NAME

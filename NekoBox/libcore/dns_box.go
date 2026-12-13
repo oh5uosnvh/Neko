@@ -4,19 +4,13 @@ package libcore
 
 import (
 	"context"
-	"net/netip"
-	"strings"
-	"sync"
 	"syscall"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
-	M "github.com/sagernet/sing/common/metadata"
-	"github.com/sagernet/sing/common/task"
 
 	mDNS "github.com/miekg/dns"
 )
@@ -48,7 +42,7 @@ func newPlatformTransport(iif LocalDNSTransport, tag string, options option.Loca
 
 var _ adapter.DNSTransport = (*platformLocalDNSTransport)(nil)
 
-func (p *platformLocalDNSTransport) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+func (p *platformLocalDNSTransport) Start(stage adapter.StartStage) error {
 	return nil
 }
 
@@ -56,20 +50,14 @@ func (p *platformLocalDNSTransport) Close() error {
 	return nil
 }
 
-// Reset implements adapter.DNSTransport. The platform DNS transport has no
-// persistent connections to close, so reset is a no-op.
-func (p *platformLocalDNSTransport) Reset() {
-}
-
-func (p *platformLocalDNSTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error)) {
-	go func() {
-		response, err := p.Exchange(ctx, message)
-		callback(response, err)
-	}()
-}
-
 func (p *platformLocalDNSTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
-	if p.raw && rawQueryFunc != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if message == nil || len(message.Question) == 0 {
+		return nil, E.New("empty DNS question")
+	}
+	if p.raw {
 		// Raw - Android 10 及以上才有
 		networkHandle := p.iif.NetworkHandle()
 		if isBgProcess && networkHandle == 0 && hasActiveMainInstance() {
@@ -81,6 +69,25 @@ func (p *platformLocalDNSTransport) Exchange(ctx context.Context, message *mDNS.
 		messageBytes, err := message.Pack()
 		if err != nil {
 			return nil, err
+		}
+		if rawQueryFunc == nil {
+			// Android API 29+ also exposes DnsResolver.rawQuery through gomobile.
+			c := newExchangeContext(ctx)
+			go func() {
+				if err := p.iif.Exchange(c, messageBytes); err != nil {
+					c.finish(err, nil, nil)
+				}
+			}()
+			select {
+			case <-c.doneCh:
+			case <-ctx.Done():
+				c.cancel()
+				<-c.doneCh
+			}
+			if c.err != nil {
+				return nil, c.err
+			}
+			return c.message.Copy(), nil
 		}
 		msg, err := rawQueryFunc(ctx, networkHandle, messageBytes)
 		if err != nil {
@@ -94,9 +101,6 @@ func (p *platformLocalDNSTransport) Exchange(ctx context.Context, message *mDNS.
 		return responseMessage, nil
 	} else {
 		// Lookup - Android 10 以下
-		if len(message.Question) == 0 {
-			return nil, E.New("empty DNS question")
-		}
 		question := message.Question[0]
 		var network string
 		switch question.Qtype {
@@ -108,92 +112,21 @@ func (p *platformLocalDNSTransport) Exchange(ctx context.Context, message *mDNS.
 			return nil, E.New("only IP queries are supported by current version of Android")
 		}
 
-		done := make(chan struct{})
-		closeDone := sync.OnceFunc(func() {
-			close(done)
-		})
-		defer closeDone()
-		response := &ExchangeContext{
-			context: ctx,
-			doneCh:  done,
-			done:    closeDone,
-		}
-
-		var responseAddrs []netip.Addr
-		var group task.Group
-		group.Append0(func(ctx context.Context) error {
-			err := p.iif.Lookup(response, network, question.Name)
-			if err != nil {
-				return err
+		response := newExchangeContext(ctx)
+		go func() {
+			if err := p.iif.Lookup(response, network, question.Name); err != nil {
+				response.finish(err, nil, nil)
 			}
-			select {
-			case <-done:
-			case <-ctx.Done():
-				return context.Canceled
-			}
-			if response.error != nil {
-				return response.error
-			}
-			responseAddrs = response.addresses
-			return nil
-		})
-		err := group.Run(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return dns.FixedResponse(message.Id, question, responseAddrs, constant.DefaultDNSTTL), nil
-	}
-}
-
-type Func interface {
-	Invoke() error
-}
-
-type ExchangeContext struct {
-	context   context.Context
-	doneCh    <-chan struct{}
-	message   mDNS.Msg
-	addresses []netip.Addr
-	error     error
-	done      func()
-}
-
-func (c *ExchangeContext) OnCancel(callback Func) {
-	if callback == nil || c.context == nil {
-		return
-	}
-	go func() {
+		}()
 		select {
-		case <-c.context.Done():
-			_ = callback.Invoke()
-		case <-c.doneCh:
+		case <-response.doneCh:
+		case <-ctx.Done():
+			response.cancel()
+			<-response.doneCh
 		}
-	}()
-}
-
-func (c *ExchangeContext) Success(result string) {
-	c.addresses = common.Map(common.Filter(strings.Split(result, "\n"), func(it string) bool {
-		return !common.IsEmpty(it)
-	}), func(it string) netip.Addr {
-		return M.ParseSocksaddrHostPort(it, 0).Unwrap().Addr
-	})
-	c.done()
-}
-
-func (c *ExchangeContext) RawSuccess(result []byte) {
-	err := c.message.Unpack(result)
-	if err != nil {
-		c.error = E.Cause(err, "parse response")
+		if response.err != nil {
+			return nil, response.err
+		}
+		return dns.FixedResponse(message.Id, question, response.addresses, constant.DefaultDNSTTL), nil
 	}
-	c.done()
-}
-
-func (c *ExchangeContext) ErrorCode(code int32) {
-	c.error = dns.RcodeError(code)
-	c.done()
-}
-
-func (c *ExchangeContext) ErrnoCode(code int32) {
-	c.error = syscall.Errno(code)
-	c.done()
 }

@@ -23,15 +23,44 @@ data class RuleEntity(
     var network: String = "",
     var source: String = "",
     var protocol: String = "",
+    @ColumnInfo(defaultValue = "") var builtinKey: String = "",
+    @ColumnInfo(defaultValue = "") var sourceUrl: String = "",
+    @ColumnInfo(defaultValue = "") var subscriptionState: String = "",
+    @ColumnInfo(defaultValue = "") var lastUpdateError: String = "",
+    @ColumnInfo(defaultValue = "0") var cachedRuleCount: Int = 0,
+    @ColumnInfo(defaultValue = "0") var skippedRuleCount: Int = 0,
     var outbound: Long = 0,
     var packages: Set<String> = emptySet(),
+    @ColumnInfo(defaultValue = "") var legacyRuleSets: String = "",
 ) : Parcelable {
 
     fun displayName(): String {
         return name.takeIf { it.isNotBlank() } ?: "Rule $id"
     }
 
+    fun hasEffectiveCriteria(): Boolean =
+        config.isNotBlank() || domains.isNotBlank() || ip.isNotBlank() ||
+            port.isNotBlank() || sourcePort.isNotBlank() || network.isNotBlank() ||
+            source.isNotBlank() || protocol.isNotBlank() || packages.isNotEmpty() || legacyRuleSets.isNotBlank()
+
+    internal val hasCatalogSource: Boolean get() = builtinKey.startsWith("remote_")
+    internal val hasDownloadedCriteria: Boolean
+        get() = cachedRuleCount > 0 && (hasCatalogSource || sourceUrl.isNotBlank())
+
+    fun shouldCompile(): Boolean = !hasCatalogSource ||
+        (cachedRuleCount > 0 && (domains.isNotBlank() || ip.isNotBlank()))
+
+    /** Read-only compatibility for downloaded rows. A manual domain + IP rule uses AND. */
+    fun compiledAlternatives(): List<RuleEntity> {
+        if (!hasEffectiveCriteria() || !shouldCompile()) return emptyList()
+        if (hasDownloadedCriteria && domains.isNotBlank() && ip.isNotBlank()) {
+            return listOf(copy(ip = ""), copy(domains = ""))
+        }
+        return listOf(this)
+    }
+
     fun mkSummary(): String {
+        if (hasDownloadedCriteria) return app.getString(R.string.route_configured_rules, cachedRuleCount)
         var summary = ""
         if (config.isNotBlank()) summary += "[config]\n"
         if (domains.isNotBlank()) summary += "$domains\n"
@@ -41,6 +70,8 @@ data class RuleEntity(
         if (port.isNotBlank()) summary += "dst port: $port\n"
         if (network.isNotBlank()) summary += "network: $network\n"
         if (protocol.isNotBlank()) summary += "protocol: $protocol\n"
+        if (legacyRuleSets.isNotBlank()) summary += app.getString(R.string.route_configured_rules,
+            io.nekohasekai.sagernet.fmt.LegacyRouteRuleSets.parse(legacyRuleSets).size) + "\n"
         if (packages.isNotEmpty()) summary += app.getString(
             R.string.apps_message, packages.size
         ) + "\n"
@@ -72,10 +103,19 @@ data class RuleEntity(
         @Query("SELECT * from rules WHERE (packages != '') AND enabled = 1")
         fun checkVpnNeeded(): List<RuleEntity>
 
-        @Query("SELECT * FROM rules ORDER BY userOrder")
+        @Query("UPDATE rules SET outbound = :outbound, config = :config WHERE id = :ruleId")
+        fun updateOutbound(ruleId: Long, outbound: Long, config: String): Int
+
+        @Query("UPDATE rules SET enabled = :enabled WHERE id = :ruleId")
+        fun updateEnabled(ruleId: Long, enabled: Boolean): Int
+
+        @Query("UPDATE rules SET userOrder = :order WHERE id = :ruleId")
+        fun updateOrder(ruleId: Long, order: Long): Int
+
+        @Query("SELECT * FROM rules ORDER BY userOrder, id")
         fun allRules(): List<RuleEntity>
 
-        @Query("SELECT * FROM rules WHERE enabled = :enabled ORDER BY userOrder")
+        @Query("SELECT * FROM rules WHERE enabled = :enabled ORDER BY userOrder, id")
         fun enabledRules(enabled: Boolean = true): List<RuleEntity>
 
         @Query("SELECT MAX(userOrder) + 1 FROM rules")

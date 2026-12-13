@@ -52,10 +52,40 @@ func decodeLegacyDNSConfig(ctx context.Context, config string) (option.Options, 
 	}
 	options.RawMessage = original
 	for i, server := range legacy {
-		if opts, ok := options.DNS.Servers[i].Options.(interface {
-			SetLegacyDNSOptions(C.DomainStrategy, netip.Prefix)
-		}); ok && server != nil {
-			opts.SetLegacyDNSOptions(C.DomainStrategy(server.Strategy), server.ClientSubnet.Build(netip.Prefix{}))
+		if server == nil {
+			continue
+		}
+		var local *option.LocalDNSServerOptions
+		switch v := options.DNS.Servers[i].Options.(type) {
+		case *option.LocalDNSServerOptions:
+			local = v
+		case *option.RemoteDNSServerOptions:
+			local = &v.LocalDNSServerOptions
+		case *option.RemoteTLSDNSServerOptions:
+			local = &v.LocalDNSServerOptions
+		case *option.RemoteHTTPSDNSServerOptions:
+			local = &v.LocalDNSServerOptions
+		case *option.FakeIPDNSServerOptions:
+			continue
+		default:
+			return options, fmt.Errorf("legacy DNS dns.servers[%d]: unsupported option %T", i, v)
+		}
+		local.Legacy = true
+		local.LegacyStrategy = server.Strategy
+		local.LegacyClientSubnet = server.ClientSubnet.Build(netip.Prefix{})
+		if local.Detour == "" {
+			// An explicit detour to the configured default allows typed DNS to
+			// defer a forward bootstrap reference until all servers exist.
+			if options.Route != nil {
+				local.Detour = options.Route.Final
+			}
+			if local.Detour == "" && len(options.Outbounds) != 0 {
+				local.Detour = options.Outbounds[0].Tag
+				if local.Detour == "" {
+					local.Detour = "0"
+				}
+			}
+			// No user outbound: the core's implicit fallback is direct.
 		}
 	}
 	return options, nil

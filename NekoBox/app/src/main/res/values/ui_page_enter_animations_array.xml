@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        PageWindowMotion index formula: durationMs / 25 - 1
+        MIN_MS = 300 (index 11), DEFAULT_MS = 375 (index 14), MAX_MS = 1000 (index 39)
+        Indices 0-10 (25-275ms) below MIN_MS are aliased to the 300ms entry.
+    -->
+    <array name="ui_page_enter_animations">
+        <item>@anim/ui_page_enter_300ms</item> <!-- 0:  25ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 1:  50ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 2:  75ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 3: 100ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 4: 125ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 5: 150ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 6: 175ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 7: 200ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 8: 225ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 9: 250ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 10: 275ms -->
+        <item>@anim/ui_page_enter_300ms</item> <!-- 11: 300ms -->
+        <item>@anim/ui_page_enter_325ms</item> <!-- 12: 325ms -->
+        <item>@anim/ui_page_enter_350ms</item> <!-- 13: 350ms -->
+        <item>@anim/ui_page_content_enter</item><!-- 14: 375ms (default, test-verified) -->
+        <item>@anim/ui_page_enter_400ms</item> <!-- 15: 400ms -->
+        <item>@anim/ui_page_enter_425ms</item> <!-- 16: 425ms -->
+        <item>@anim/ui_page_enter_450ms</item> <!-- 17: 450ms -->
+        <item>@anim/ui_page_enter_475ms</item> <!-- 18: 475ms -->
+        <item>@anim/ui_page_enter_500ms</item> <!-- 19: 500ms -->
+        <item>@anim/ui_page_enter_525ms</item> <!-- 20: 525ms -->
+        <item>@anim/ui_page_enter_550ms</item> <!-- 21: 550ms -->
+        <item>@anim/ui_page_enter_575ms</item> <!-- 22: 575ms -->
+        <item>@anim/ui_page_enter_600ms</item> <!-- 23: 600ms -->
+        <item>@anim/ui_page_enter_625ms</item> <!-- 24: 625ms -->
+        <item>@anim/ui_page_enter_650ms</item> <!-- 25: 650ms -->
+        <item>@anim/ui_page_enter_675ms</item> <!-- 26: 675ms -->
+        <item>@anim/ui_page_enter_700ms</item> <!-- 27: 700ms -->
+        <item>@anim/ui_page_enter_725ms</item> <!-- 28: 725ms -->
+        <item>@anim/ui_page_enter_750ms</item> <!-- 29: 750ms -->
+        <item>@anim/ui_page_enter_775ms</item> <!-- 30: 775ms -->
+        <item>@anim/ui_page_enter_800ms</item> <!-- 31: 800ms -->
+        <item>@anim/ui_page_enter_825ms</item> <!-- 32: 825ms -->
+        <item>@anim/ui_page_enter_850ms</item> <!-- 33: 850ms -->
+        <item>@anim/ui_page_enter_875ms</item> <!-- 34: 875ms -->
+        <item>@anim/ui_page_enter_900ms</item> <!-- 35: 900ms -->
+        <item>@anim/ui_page_enter_925ms</item> <!-- 36: 925ms -->
+        <item>@anim/ui_page_enter_950ms</item> <!-- 37: 950ms -->
+        <item>@anim/ui_page_enter_975ms</item> <!-- 38: 975ms -->
+        <item>@anim/ui_page_enter_1000ms</item><!-- 39: 1000ms -->
+    </array>
+</resources>

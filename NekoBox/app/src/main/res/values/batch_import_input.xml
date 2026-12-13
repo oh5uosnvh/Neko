@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="batch_operations">Batch operations</string>
+    <string name="batch_menu_links">Import subscription links</string>
+    <string name="batch_menu_files">Import local files</string>
+    <string name="batch_links_title">Import subscription links in bulk</string>
+    <string name="batch_import_local_files">Import multiple local files</string>
+    <string name="batch_links_hint">One link per line</string>
+    <string name="batch_links_paste">Paste</string>
+    <string name="batch_links_empty">Enter at least one subscription link.</string>
+    <string name="batch_links_too_long">The input must be %1$d characters or fewer.</string>
+    <string name="batch_links_too_many">Enter at most %1$d links.</string>
+    <string name="batch_links_invalid_line">Line %1$d must contain one valid HTTP or HTTPS link of %2$d characters or fewer.</string>
+    <string name="batch_files_too_many">Select at most %1$d files.</string>
+    <string name="batch_file_paths_too_long">The selected files have addresses that are too long.</string>
+    <string name="batch_files_invalid">Select files through the system file picker.</string>
+</resources>

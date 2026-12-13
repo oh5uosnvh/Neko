@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="configuration_edit_group">Edit group</string>
+    <string name="configuration_clear_group">Clear group</string>
+    <string name="configuration_delete_group">Delete group</string>
+    <string name="configuration_no_cleanup">No matching nodes to remove</string>
+    <string name="configuration_cleanup_changed">The list changed. Run cleanup again to review the current results.</string>
+    <plurals name="configuration_cleanup_count">
+        <item quantity="one">Remove %d node?</item>
+        <item quantity="other">Remove %d nodes?</item>
+    </plurals>
+</resources>

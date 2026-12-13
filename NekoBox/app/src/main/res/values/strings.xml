@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Neko Pro</string>
-    <string name="app_name_long" translatable="false">Neko Pro</string>
-    <string name="app_desc">基于 sing-box 主内核与 mihomo 协议桥接的 Android 代理客户端，支持 VLESS-XHTTP、Snell v1-v6 与 IPv4/IPv6 双栈。</string>
+    <string name="app_name" translatable="false">Neko</string>
+    <string name="app_name_long" translatable="false">Neko</string>
+    <string name="about_project_name" translatable="false">NekoPro</string>
+    <string name="app_desc">NekoPro is an Android proxy client powered by sing-box.</string>
     <string name="project">Project</string>
     <string name="github">Source code</string>
     <string name="telegram">Telegram update channel</string>
@@ -38,7 +39,7 @@
     <string name="group_status_empty">Empty group</string>
     <string name="group_status_empty_subscription">Not updated yet</string>
     <string name="group_status_proxies">%d Proxies</string>
-    <string name="group_status_proxies_subscription">%d Proxies | Updated on %s</string>
+    <string name="group_status_proxies_subscription">%1$d Proxies | Updated · %2$s</string>
     <string name="group_no_difference">%s: No difference</string>
     <string name="group_updated">%s: Updated %d proxies</string>
     <string name="group_show_diff">Diff</string>
@@ -102,6 +103,14 @@
     <string name="require_transproxy">Enable Transproxy Inbound</string>
     <string name="transproxy_mode">Transproxy Mode</string>
     <string name="connection_test_url">Connection Test URL</string>
+    <string name="latency_group_inherit">Custom URL</string>
+    <string name="node_custom_menu">Custom</string>
+    <string name="node_custom_filter">Custom filter</string>
+    <string name="node_custom_filter_required">Enter filter information in the Custom filter option in Built-in templates.</string>
+    <string name="node_custom_filter_hint">Enter keywords separated by commas or newlines. Matching node names are hidden and skipped by latency tests.</string>
+    <string name="node_hide_failed">Hide timeouts</string>
+    <string name="node_export_search_pending">Wait for the current search results, then try again.</string>
+    <string name="latency_group_inherited">Global: %1$s</string>
     <!-- proxy category -->
     <string name="profile_name">Profile Name</string>
     <string name="server_address">Server</string>
@@ -241,6 +250,7 @@
     <string name="action_from_link">From subscription</string>
     <string name="action_scan_china_apps">Scan China apps</string>
     <string name="action_export_file">Export to file</string>
+    <string name="action_export_qr">Export QR code</string>
     <string name="action_export_clipboard">Export to Clipboard</string>
     <string name="action_export">Export</string>
     <string name="action_import">Import from Clipboard</string>
@@ -281,6 +291,7 @@
     <string name="error_title">Error</string>
     <string name="no_proxies_found">No proxies found in the link</string>
     <string name="no_proxies_found_in_subscription">No proxies found in the subscription</string>
+    <string name="node_file_import_summary">Imported %1$d file(s), %2$d node(s); skipped %3$d file(s)</string>
     <string name="no_proxies_found_in_file">No proxies found in the file</string>
     <string name="no_proxies_found_in_clipboard">No proxies found in the clipboard</string>
     <string name="deduplication">Deduplication</string>
@@ -326,8 +337,8 @@
     <string name="always_show_address">Always Show Address</string>
     <string name="show_node_ip_owner">Show node topology (Entry/Exit &amp; ISP)</string>
     <string name="show_node_ip_owner_sum">Display entry/exit IPs, regions, ASN/ISP owners, and relay/direct mode on node cards and status bar.</string>
-    <string name="hide_node_address">Hide addresses (screenshot friendly)</string>
-    <string name="hide_node_address_sum">Mask node domains and IPs on the card while keeping countries and owners visible.</string>
+    <string name="hide_node_address">Hide addresses and topology (screenshot friendly)</string>
+    <string name="hide_node_address_sum">Mask node domains and IPs, and hide the entire topology panel on node cards and the status bar. Probes keep results cached without changing visibility.</string>
     <string name="node_entry_label">Entry</string>
     <string name="node_exit_label">Exit</string>
     <string name="always_show_address_sum">Always display the server address on the configuration
@@ -413,8 +424,6 @@
     <string name="group_order_origin">Origin</string>
     <string name="group_order_by_name">By Name</string>
     <string name="group_order_by_delay">By Delay</string>
-    <string name="group_order_by_download_speed">By Download Speed</string>
-    <string name="group_order_by_upload_speed">By Upload Speed</string>
     <string name="sort_and_layout">Sort &amp; Layout</string>
     <string name="layout_mode">Layout</string>
     <string name="layout_single">Single Column</string>
@@ -514,6 +523,8 @@
     <string name="acquire_wake_lock">Acquire WakeLock</string>
     <string name="release_wake_lock">Release WakeLock</string>
     <string name="acquire_wake_lock_summary">Keep the CPU on</string>
+    <string name="hide_from_recent_apps">Hide from recent tasks</string>
+    <string name="hide_from_recent_apps_summary">Hide the app from recent tasks when running in background</string>
     <string name="action_switch">Switch</string>
 
     <string name="tuic_udp_relay_mode">UDP Relay Mode</string>
@@ -534,7 +545,6 @@
     <string name="domain_strategy_for_remote">Domain strategy for Remote</string>
     <string name="domain_strategy_for_direct">Domain strategy for Direct</string>
     <string name="domain_strategy_for_server">Domain strategy for Server address</string>
-    <string name="show_bottom_bar">Show bottom bar like SagerNet</string>
     <string name="utls_fingerprint">uTLS fingerprint</string>
     <string name="anytls_certificate_sha256">Leaf certificate fingerprint (SHA-256)</string>
     <string name="anytls_certificate_sha256_hint">Enter one leaf certificate fingerprint per line, as hex (with or without colons) or standard padded Base64. Leave empty to disable pinning.</string>
@@ -608,14 +618,17 @@
     <string name="minimize">Minimize</string>
     <string name="app_list_permission_denied">Unable to read installed apps.\nThis is usually because the system has restricted app read permissions.\nPlease grant permissions in the system settings.</string>
     <string name="open_app_settings">Open System Settings</string>
-    <string name="branch_info">Neko Pro Build Info</string>
+    <string name="branch_info">NekoPro Build Info</string>
     <string name="branch_desc" translatable="false">Neko-Pro-1.5.0</string>
-    <string name="branch_desc_detail">Customized from MatsuriDayo/NekoBoxForAndroid. Powered by hardened sing-box 1.14.6 core with native Snell/AnyTLS, plus built-in mihomo 1.19.34+ and sing-juicity protocol adapters.</string>
+    <string name="branch_desc_detail">Project information and official NekoPro releases.</string>
+    <string name="about_project_error">Could not open NekoPro project information. Please try again.</string>
     <string name="supported_protocols">Supported Protocols</string>
     <string name="supported_protocols_detail" translatable="false">AnyTLS / VMess / VLESS / VLESS-XHTTP / REALITY / Trojan / Shadowsocks / ShadowTLS / Hysteria / Hysteria2 / TUIC / Juicity / MASQUE / Mieru / Snell v4-v6 / Naive / SSH / HTTP / SOCKS / WireGuard / Tor</string>
     <string name="route_mode_rule">Smart Routing (Rule)</string>
     <string name="route_mode_global">Global Proxy (Global)</string>
     <string name="route_mode_switched">Switched to: %1$s</string>
+    <string name="route_mode_restart_hint">Restart the proxy service to switch to %1$s</string>
+    <string name="route_mode_restart">Restart</string>
     <string name="action_juicity" translatable="false">Juicity</string>
     <string name="action_masque" translatable="false">MASQUE (WARP)</string>
     <string name="masque_local_address_v6">Local Address (IPv6)</string>
@@ -628,51 +641,23 @@
     <string name="xhttp_mode">XHTTP Mode</string>
     <string name="xhttp_extra">XHTTP Extra (JSON)</string>
     <string name="pinned_certchain_sha256">Pinned Certificate SHA256</string>
-    <string name="speed_test_settings">Speed test</string>
-    <string name="speed_test_mode">Speed test mode</string>
-    <string name="speed_test_mode_download_upload">Download + upload</string>
-    <string name="speed_test_mode_download">Download only</string>
-    <string name="speed_test_mode_upload">Upload only</string>
-    <string name="speed_test_mode_simple_download">Simple download</string>
-    <string name="speed_test_timeout_ms">Speed test timeout (ms)</string>
-    <string name="speed_test_timeout_invalid">Enter a timeout greater than zero milliseconds</string>
-    <string name="speed_test_url_invalid">Enter a valid HTTP or HTTPS URL</string>
-    <string name="speed_test_group">Speed test this group</string>
-    <string name="speed_test_retry_failed">Retry failed speed test nodes</string>
-    <string name="speed_test_no_failed_nodes">No failed or untested nodes to retry</string>
-    <string name="speed_test_confirm_title">Run speed test?</string>
-    <string name="speed_test_confirm_message">Speed testing can use significant data. Profiles are tested one at a time through their own proxy.</string>
-    <string name="speed_test_stage_pending">Waiting</string>
-    <string name="speed_test_stage_discovery">Finding a test server</string>
-    <string name="speed_test_stage_latency">Measuring server latency</string>
-    <string name="speed_test_stage_download">Downloading</string>
-    <string name="speed_test_stage_upload">Uploading</string>
-    <string name="speed_test_stage_complete">Complete</string>
-    <string name="speed_test_stage_cancelled">Cancelled</string>
-    <string name="speed_test_stage_error">Failed</string>
-    <string name="speed_test_latency_format">Latency: %1$d ms</string>
-    <string name="speed_test_server_format">Server: %1$s</string>
-    <string name="speed_test_download_format">Download: %1$s (%2$s)</string>
-    <string name="speed_test_upload_format">Upload: %1$s (%2$s)</string>
-    <string name="speed_test_rate_mbps">%1$.2f Mbps</string>
-    <string name="speed_test_finished_summary">Finished: %1$d, failed: %2$d, cancelled: %3$d</string>
     <string name="subscription_node_dns">Node Domain DNS</string>
     <string name="subscription_node_dns_sum">Resolvers for proxy entry hostnames in this group. One endpoint per line: the first is primary, extra lines are ordered fallbacks.</string>
     <string name="subscription_auto_adopt_node_dns">Auto-adopt Node DNS from Clash YAML</string>
-    <string name="subscription_auto_adopt_node_dns_sum">Adopt dns.proxy-server-nameserver from Clash YAML on refresh. Manual DNS takes priority.</string>
+    <string name="subscription_auto_adopt_node_dns_sum">Use a private DoH policy that explicitly matches the node domains in the Clash YAML. Manual DNS takes priority.</string>
     <string name="subscription_node_dns_status">Node DNS status</string>
     <string name="group_node_dns_manual">Manual resolver configured</string>
     <string name="group_node_dns_default">No group resolver; using direct DNS</string>
     <string name="group_node_dns_adopted">Using resolver adopted from the subscription</string>
     <string name="group_node_dns_waiting">No resolver adopted. Refresh the group, or enter Node Domain DNS manually.</string>
     <string name="group_node_dns_invalid">Invalid node DNS. For DoH, use a valid HTTPS URL with a path, without a query or fragment.</string>
-    <string name="group_node_dns_refresh_missing">The subscription does not provide a supported dns.proxy-server-nameserver. Existing nodes and DNS were kept. Enter Node Domain DNS manually to refresh this group.</string>
+    <string name="group_node_dns_refresh_missing">The subscription does not provide a supported DoH policy for its node domains. Existing nodes and DNS were kept. Enter Node Domain DNS manually to refresh this group.</string>
     <string name="group_node_dns_required">No node DNS is configured for group %1$s. Refresh the subscription or enter Node Domain DNS manually.</string>
     <string name="group_node_dns_unsupported_outbound">The group resolver cannot be applied to the selected type of node in group %1$s.</string>
     <string name="export_config_private_dns_warning">This exported sing-box configuration includes your group\'s private node DNS endpoint(s), which may contain subscription credentials or tokens. Only share it with people you trust. Continue?</string>
-    <string name="privacy_mask_restore_addresses">Show addresses</string>
-    <string name="privacy_mask_enabled_toast">Screenshot privacy mask enabled</string>
-    <string name="privacy_mask_disabled_toast">Addresses restored</string>
+    <string name="privacy_mask_restore_addresses">Show addresses and topology</string>
+    <string name="privacy_mask_enabled_toast">Node addresses masked; topology hidden</string>
+    <string name="privacy_mask_disabled_toast">Node addresses and cached topology restored</string>
     <string name="stats_direct_tag">Direct</string>
     <string name="dashboard_reload">Reload dashboard</string>
     <string name="dashboard_use_metacubexd">Use Built-in MetaCubeXD Panel (Recommended)</string>
@@ -711,6 +696,31 @@
     <string name="error_dns_lookup_failed">DNS lookup failed (tap details)</string>
     <string name="error_dialog_open_doh_manager">Open DoH Manager</string>
     <string name="subscription_config_title">Subscription Config</string>
+    <string name="group_config_title">Group Configuration</string>
+    <string name="subscription_config_convert_yaml">Convert to YAML</string>
+    <string name="subscription_config_convert_links">Convert to node links</string>
+    <string name="subscription_config_converting">Converting…</string>
+    <string name="subscription_config_convert_failed">Could not convert this configuration without losing nodes or settings. The draft was not changed.</string>
+    <string name="subscription_config_unsupported_format">This source could not be opened as YAML or node links.</string>
+    <string name="subscription_config_find_replace">Find and Replace</string>
+    <string name="subscription_config_find">Find</string>
+    <string name="subscription_config_previous_match">Previous match</string>
+    <string name="subscription_config_next_match">Next match</string>
+    <string name="subscription_config_close_search">Close search</string>
+    <string name="subscription_config_replacement">Replacement</string>
+    <string name="subscription_config_replace">Replace</string>
+    <string name="subscription_config_replace_all">All</string>
+    <string name="subscription_config_no_matches">No matches</string>
+    <string name="subscription_config_too_large">Configuration exceeds the 8 MiB limit.</string>
+    <string name="subscription_config_word_wrap">Word Wrap</string>
+    <string name="subscription_config_insert_indent">Insert indent</string>
+    <string name="subscription_config_undo">Undo</string>
+    <string name="subscription_config_redo">Redo</string>
+    <string name="subscription_config_save_failed">Could not save the configuration. Check the syntax and node entries. Reopen the editor if the group configuration changed.</string>
+    <string name="subscription_config_source_saved">Group configuration saved</string>
+    <string name="subscription_config_source_missing">No original configuration stored for this group</string>
+    <string name="group_config_recovered">Recovered from current profiles · Profiles that could not be exported are omitted</string>
+    <string name="subscription_config_remote_draft">Remote preview · Save to apply it to the group</string>
     <string name="subscription_config_view_edit">Subscription Config File</string>
     <string name="subscription_config_view_edit_short">View Config</string>
     <string name="subscription_config_card_btn">Config</string>
@@ -723,6 +733,27 @@
     <string name="subscription_config_view_dns_only">Preview DNS Block</string>
     <string name="subscription_config_dns_not_found">No DNS section found in current configuration</string>
     <string name="subscription_config_meta_cached">Cached · %1$s · UA: %2$s · %3$s</string>
+    <string name="subscription_config_cache_line">Cached · %1$s · UA: %2$s</string>
     <string name="subscription_config_meta_uncached">Not cached locally yet — fetching remote configuration…</string>
     <string name="subscription_config_applied_toast">Saved config and updated %1$d node(s)</string>
+    <string name="ip_query_title">信息查询</string>
+    <string name="ip_query_menu">信息查询</string>
+    <string name="ip_query_refresh">重新检测</string>
+    <string name="ip_query_search">查询地址</string>
+    <string name="ip_query_search_hint">输入 IP 或域名</string>
+    <string name="ip_query_region">地区</string>
+    <string name="ip_query_asn">ASN</string>
+    <string name="ip_query_org">组织</string>
+    <string name="ip_query_registered">注册地</string>
+    <string name="ip_query_native">原生性</string>
+    <string name="ip_query_native_yes">原生 IP</string>
+    <string name="ip_query_native_no">非原生</string>
+    <string name="ip_query_type">类型</string>
+    <string name="ip_query_type_residential">家庭</string>
+    <string name="ip_query_type_datacenter">机房</string>
+    <string name="ip_query_blacklist">黑名单</string>
+    <string name="ip_query_blacklist_clean">干净</string>
+    <string name="ip_query_blacklist_flagged">命中</string>
+    <string name="ip_query_entry_ip">入口 IP</string>
+    <string name="ip_query_entry_none">无法解析入口 IP</string>
 </resources>

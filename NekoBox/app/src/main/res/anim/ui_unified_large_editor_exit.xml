@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Time reversal of the FlClash route's easeOutCubic slide. -->
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="300"
+    android:fromYDelta="0"
+    android:interpolator="@interpolator/large_editor_reverse_ease_out_cubic"
+    android:toYDelta="100%p" />

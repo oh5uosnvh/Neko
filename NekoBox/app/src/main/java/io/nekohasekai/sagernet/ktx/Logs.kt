@@ -6,52 +6,51 @@ import java.io.OutputStream
 
 object Logs {
 
+    @Volatile
+    private var nativeLoggingAvailable = true
+
     private fun mkTag(): String {
         val stackTrace = Thread.currentThread().stackTrace
         return stackTrace[4].className.substringAfterLast(".")
     }
 
-    // level int use logrus.go
-
-    fun d(message: String) {
-        Libcore.nekoLogPrintln("[Debug] [${mkTag()}] $message")
+    // Local JVM tests do not load the Android Go library; retain diagnostics there.
+    private fun write(level: String, message: String) {
+        val line = "[$level] [${mkTag()}] $message"
+        if (nativeLoggingAvailable) {
+            try {
+                Libcore.nekoLogPrintln(line)
+                return
+            } catch (_: LinkageError) {
+                nativeLoggingAvailable = false
+            }
+        }
+        System.err.println(line)
     }
 
-    fun d(message: String, exception: Throwable) {
-        Libcore.nekoLogPrintln("[Debug] [${mkTag()}] $message" + "\n" + exception.stackTraceToString())
-    }
+    fun d(message: String) = write("Debug", message)
 
-    fun i(message: String) {
-        Libcore.nekoLogPrintln("[Info] [${mkTag()}] $message")
-    }
+    fun d(message: String, exception: Throwable) =
+        write("Debug", "$message\n${exception.stackTraceToString()}")
 
-    fun i(message: String, exception: Throwable) {
-        Libcore.nekoLogPrintln("[Info] [${mkTag()}] $message" + "\n" + exception.stackTraceToString())
-    }
+    fun i(message: String) = write("Info", message)
 
-    fun w(message: String) {
-        Libcore.nekoLogPrintln("[Warning] [${mkTag()}] $message")
-    }
+    fun i(message: String, exception: Throwable) =
+        write("Info", "$message\n${exception.stackTraceToString()}")
 
-    fun w(message: String, exception: Throwable) {
-        Libcore.nekoLogPrintln("[Warning] [${mkTag()}] $message" + "\n" + exception.stackTraceToString())
-    }
+    fun w(message: String) = write("Warning", message)
 
-    fun w(exception: Throwable) {
-        Libcore.nekoLogPrintln("[Warning] [${mkTag()}] " + exception.stackTraceToString())
-    }
+    fun w(message: String, exception: Throwable) =
+        write("Warning", "$message\n${exception.stackTraceToString()}")
 
-    fun e(message: String) {
-        Libcore.nekoLogPrintln("[Error] [${mkTag()}] $message")
-    }
+    fun w(exception: Throwable) = write("Warning", exception.stackTraceToString())
 
-    fun e(message: String, exception: Throwable) {
-        Libcore.nekoLogPrintln("[Error] [${mkTag()}] $message" + "\n" + exception.stackTraceToString())
-    }
+    fun e(message: String) = write("Error", message)
 
-    fun e(exception: Throwable) {
-        Libcore.nekoLogPrintln("[Error] [${mkTag()}] " + exception.stackTraceToString())
-    }
+    fun e(message: String, exception: Throwable) =
+        write("Error", "$message\n${exception.stackTraceToString()}")
+
+    fun e(exception: Throwable) = write("Error", exception.stackTraceToString())
 
 }
 

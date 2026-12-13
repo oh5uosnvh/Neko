@@ -1,0 +1,7 @@
+# Private build dependency; checkout a pinned revision in CI.
+/Nekobox-MG
+/.build-deps/
+
+# Build-only MG ports (including private fixtures).
+/sing-box/protocol/*/zz_mg_*.go
+/sing-box/protocol/*/.mg-tmp-*

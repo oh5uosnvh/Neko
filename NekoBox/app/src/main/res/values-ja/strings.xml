@@ -101,4 +101,6 @@
     <string name="key_opt">キー（オプション）</string>
     <string name="network">ネットワーク</string>
     <string name="speed_interval">速度通知のアップデート間隔</string>
+    <string name="hide_from_recent_apps">最近のタスクから隠す</string>
+    <string name="hide_from_recent_apps_summary">バックグラウンド実行時に最近のタスクからアプリを隠す</string>
 </resources>

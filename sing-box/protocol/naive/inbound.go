@@ -18,8 +18,6 @@ import (
 	"github.com/sagernet/sing-box/transport/v2rayhttp"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/auth"
-	"github.com/sagernet/sing/common/buf"
-	"github.com/sagernet/sing/common/bufio"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
@@ -28,13 +26,10 @@ import (
 	sHttp "github.com/sagernet/sing/protocol/http"
 
 	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c" //nolint:staticcheck
+	"golang.org/x/net/http2/h2c"
 )
 
-var (
-	ConfigureHTTP3ListenerFunc func(ctx context.Context, logger logger.Logger, listener *listener.Listener, handler http.Handler, tlsConfig tls.ServerConfig, options option.NaiveInboundOptions) (io.Closer, error)
-	WrapError                  func(error) error
-)
+var ConfigureHTTP3ListenerFunc func(listener *listener.Listener, handler http.Handler, tlsConfig tls.ServerConfig, logger logger.Logger) (io.Closer, error)
 
 func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.NaiveInboundOptions](registry, C.TypeNaive, NewInbound)
@@ -45,13 +40,13 @@ type Inbound struct {
 	ctx              context.Context
 	router           adapter.ConnectionRouterEx
 	logger           logger.ContextLogger
-	options          option.NaiveInboundOptions
 	listener         *listener.Listener
 	network          []string
 	networkIsDefault bool
 	authenticator    *auth.Authenticator
 	tlsConfig        tls.ServerConfig
 	httpServer       *http.Server
+	h3Server         io.Closer
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.NaiveInboundOptions) (adapter.Inbound, error) {
@@ -60,7 +55,6 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		ctx:     ctx,
 		router:  uot.NewRouter(router, logger),
 		logger:  logger,
-		options: options,
 		listener: listener.New(listener.Options{
 			Context: ctx,
 			Logger:  logger,
@@ -88,7 +82,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	return inbound, nil
 }
 
-func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+func (n *Inbound) Start(stage adapter.StartStage) error {
 	if stage != adapter.StartStateStart {
 		return nil
 	}
@@ -97,43 +91,39 @@ func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		if err != nil {
 			return E.Cause(err, "create TLS config")
 		}
-		scope.Add(n.tlsConfig.Close)
 	}
-	scope.Add(n.listener.Close)
 	if common.Contains(n.network, N.NetworkTCP) {
 		tcpListener, err := n.listener.ListenTCP()
 		if err != nil {
 			return err
 		}
 		n.httpServer = &http.Server{
-			//nolint:staticcheck
 			Handler: h2c.NewHandler(n, &http2.Server{}),
 			BaseContext: func(listener net.Listener) context.Context {
 				return n.ctx
 			},
 		}
-		listener := net.Listener(tcpListener)
-		if n.tlsConfig != nil {
-			if len(n.tlsConfig.NextProtos()) == 0 {
-				n.tlsConfig.SetNextProtos([]string{http2.NextProtoTLS, "http/1.1"})
-			} else if !common.Contains(n.tlsConfig.NextProtos(), http2.NextProtoTLS) {
-				n.tlsConfig.SetNextProtos(append([]string{http2.NextProtoTLS}, n.tlsConfig.NextProtos()...))
-			}
-			listener = aTLS.NewListener(tcpListener, n.tlsConfig)
-		}
 		go func() {
+			listener := net.Listener(tcpListener)
+			if n.tlsConfig != nil {
+				if len(n.tlsConfig.NextProtos()) == 0 {
+					n.tlsConfig.SetNextProtos([]string{http2.NextProtoTLS, "http/1.1"})
+				} else if !common.Contains(n.tlsConfig.NextProtos(), http2.NextProtoTLS) {
+					n.tlsConfig.SetNextProtos(append([]string{http2.NextProtoTLS}, n.tlsConfig.NextProtos()...))
+				}
+				listener = aTLS.NewListener(tcpListener, n.tlsConfig)
+			}
 			sErr := n.httpServer.Serve(listener)
 			if sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
 				n.logger.Error("http server serve error: ", sErr)
 			}
 		}()
-		scope.Add(n.httpServer.Close)
 	}
 
 	if common.Contains(n.network, N.NetworkUDP) {
-		http3Server, err := ConfigureHTTP3ListenerFunc(n.ctx, n.logger, n.listener, n, n.tlsConfig, n.options)
+		http3Server, err := ConfigureHTTP3ListenerFunc(n.listener, n, n.tlsConfig, n.logger)
 		if err == nil {
-			scope.Add(http3Server.Close)
+			n.h3Server = http3Server
 		} else if len(n.network) > 1 {
 			n.logger.Warn(E.Cause(err, "naive http3 disabled"))
 		} else {
@@ -142,6 +132,15 @@ func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	}
 
 	return nil
+}
+
+func (n *Inbound) Close() error {
+	return common.Close(
+		&n.listener,
+		common.PtrOrNil(n.httpServer),
+		n.h3Server,
+		n.tlsConfig,
+	)
 }
 
 func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -179,21 +178,10 @@ func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	destination := M.ParseSocksaddr(hostPort).Unwrap()
 
 	if hijacker, isHijacker := writer.(http.Hijacker); isHijacker {
-		conn, reader, err := hijacker.Hijack()
+		conn, _, err := hijacker.Hijack()
 		if err != nil {
 			n.badRequest(ctx, request, E.New("hijack failed"))
 			return
-		}
-		if cacheLen := reader.Reader.Buffered(); cacheLen > 0 {
-			cache := buf.NewSize(cacheLen)
-			_, err = cache.ReadFullFrom(reader.Reader, cacheLen)
-			if err != nil {
-				cache.Release()
-				conn.Close()
-				n.badRequest(ctx, request, E.Cause(err, "read cache"))
-				return
-			}
-			conn = bufio.NewCachedConn(conn, cache)
 		}
 		n.newConnection(ctx, false, &naiveConn{Conn: conn}, userName, source, destination)
 	} else {
@@ -220,6 +208,7 @@ func (n *Inbound) newConnection(ctx context.Context, waitForClose bool, conn net
 	//nolint:staticcheck
 	metadata.InboundDetour = n.listener.ListenOptions().Detour
 	//nolint:staticcheck
+	metadata.InboundOptions = n.listener.ListenOptions().InboundOptions
 	metadata.Source = source
 	metadata.Destination = destination
 	metadata.OriginDestination = M.SocksaddrFromNet(conn.LocalAddr()).Unwrap()
@@ -229,7 +218,7 @@ func (n *Inbound) newConnection(ctx context.Context, waitForClose bool, conn net
 	} else {
 		done := make(chan struct{})
 		wrapper := v2rayhttp.NewHTTP2Wrapper(conn)
-		n.router.RouteConnectionEx(ctx, wrapper, metadata, N.OnceClose(func(it error) {
+		n.router.RouteConnectionEx(ctx, conn, metadata, N.OnceClose(func(it error) {
 			close(done)
 		}))
 		<-done

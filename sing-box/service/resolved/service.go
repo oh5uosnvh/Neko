@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	boxService "github.com/sagernet/sing-box/adapter/service"
@@ -16,12 +17,14 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	dnsOutbound "github.com/sagernet/sing-box/protocol/dns"
+	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/common/x/list"
 	"github.com/sagernet/sing/service"
 
 	"github.com/godbus/dbus/v5"
@@ -34,17 +37,18 @@ func RegisterService(registry *boxService.Registry) {
 
 type Service struct {
 	boxService.Adapter
-	ctx                  context.Context
-	logger               log.ContextLogger
-	network              adapter.NetworkManager
-	dnsRouter            adapter.DNSRouter
-	listener             *listener.Listener
-	systemBus            *dbus.Conn
-	linkAccess           sync.RWMutex
-	links                map[int32]*TransportLink
-	defaultRouteSequence []int32
-	updateCallback       func(*TransportLink) error
-	deleteCallback       func(*TransportLink)
+	ctx                   context.Context
+	logger                log.ContextLogger
+	network               adapter.NetworkManager
+	dnsRouter             adapter.DNSRouter
+	listener              *listener.Listener
+	systemBus             *dbus.Conn
+	linkAccess            sync.RWMutex
+	links                 map[int32]*TransportLink
+	defaultRouteSequence  []int32
+	networkUpdateCallback *list.Element[tun.NetworkUpdateCallback]
+	updateCallback        func(*TransportLink) error
+	deleteCallback        func(*TransportLink)
 }
 
 type TransportLink struct {
@@ -78,7 +82,7 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 	return inbound, nil
 }
 
-func (i *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+func (i *Service) Start(stage adapter.StartStage) error {
 	switch stage {
 	case adapter.StartStateInitialize:
 		inboundManager := service.FromContext[adapter.ServiceManager](i.ctx)
@@ -87,11 +91,10 @@ func (i *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 				return E.New("multiple resolved service are not supported")
 			}
 		}
-		systemBus, err := dbus.ConnectSystemBus()
+		systemBus, err := dbus.SystemBus()
 		if err != nil {
 			return err
 		}
-		scope.Add(systemBus.Close)
 		i.systemBus = systemBus
 		err = systemBus.Export((*resolve1Manager)(i), "/org/freedesktop/resolve1", "org.freedesktop.resolve1.Manager")
 		if err != nil {
@@ -108,29 +111,42 @@ func (i *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		default:
 			return E.New("unknown request name reply: ", reply)
 		}
-		networkMonitor := i.network.NetworkMonitor()
-		networkUpdateCallback := networkMonitor.RegisterCallback(i.onNetworkUpdate)
-		scope.Add(func() error {
-			networkMonitor.UnregisterCallback(networkUpdateCallback)
-			return nil
-		})
+		i.networkUpdateCallback = i.network.NetworkMonitor().RegisterCallback(i.onNetworkUpdate)
 	case adapter.StartStateStart:
 		err := i.listener.Start()
 		if err != nil {
 			return err
 		}
-		scope.Add(i.listener.Close)
 	}
 	return nil
 }
 
-func (i *Service) NewConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
-	metadata.Inbound = i.Tag()
-	metadata.InboundType = i.Type()
-	N.CloseOnHandshakeFailure(conn, onClose, dnsOutbound.NewDNSConnection(ctx, i.dnsRouter, conn, metadata))
+func (i *Service) Close() error {
+	if i.networkUpdateCallback != nil {
+		i.network.NetworkMonitor().UnregisterCallback(i.networkUpdateCallback)
+	}
+	if i.systemBus != nil {
+		i.systemBus.ReleaseName("org.freedesktop.resolve1")
+		i.systemBus.Close()
+	}
+	return i.listener.Close()
 }
 
-func (i *Service) NewPacket(buffer *buf.Buffer, oob []byte, source M.Socksaddr) {
+func (i *Service) NewConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+	metadata.Inbound = i.Tag()
+	metadata.InboundType = i.Type()
+	metadata.Destination = M.Socksaddr{}
+	for {
+		conn.SetReadDeadline(time.Now().Add(C.DNSTimeout))
+		err := dnsOutbound.HandleStreamDNSRequest(ctx, i.dnsRouter, conn, metadata)
+		if err != nil {
+			N.CloseOnHandshakeFailure(conn, onClose, err)
+			return
+		}
+	}
+}
+
+func (i *Service) NewPacketEx(buffer *buf.Buffer, oob []byte, source M.Socksaddr) {
 	go i.exchangePacket(buffer, oob, source)
 }
 
@@ -157,7 +173,7 @@ func (i *Service) exchangePacket0(ctx context.Context, buffer *buf.Buffer, oob [
 	if err != nil {
 		return err
 	}
-	responseBuffer, err := dns.TruncateDNSMessage(&message, response, 0, 0)
+	responseBuffer, err := dns.TruncateDNSMessage(&message, response, 0)
 	if err != nil {
 		return err
 	}
@@ -169,12 +185,12 @@ func (i *Service) exchangePacket0(ctx context.Context, buffer *buf.Buffer, oob [
 func (i *Service) onNetworkUpdate() {
 	i.linkAccess.Lock()
 	defer i.linkAccess.Unlock()
+	var deleteIfIndex []int
 	for ifIndex, link := range i.links {
-		netInterface, err := net.InterfaceByIndex(int(ifIndex))
-		if err == nil && netInterface.Name == link.iif.Name {
-			continue
+		iif, err := i.network.InterfaceFinder().ByIndex(int(ifIndex))
+		if err != nil || iif != link.iif {
+			deleteIfIndex = append(deleteIfIndex, int(ifIndex))
 		}
-		delete(i.links, ifIndex)
 		i.defaultRouteSequence = common.Filter(i.defaultRouteSequence, func(it int32) bool {
 			return it != ifIndex
 		})
@@ -182,15 +198,16 @@ func (i *Service) onNetworkUpdate() {
 			i.deleteCallback(link)
 		}
 	}
+	for _, ifIndex := range deleteIfIndex {
+		delete(i.links, int32(ifIndex))
+	}
 }
 
 func (conf *TransportLink) nameList(ndots int, name string) []string {
-	search := common.Filter(common.Map(common.Filter(conf.domain, func(it LinkDomain) bool {
+	search := common.Map(common.Filter(conf.domain, func(it LinkDomain) bool {
 		return !it.RoutingOnly
 	}), func(it LinkDomain) string {
-		return mDNS.Fqdn(it.Domain)
-	}), func(it string) bool {
-		return it != "."
+		return it.Domain
 	})
 
 	l := len(name)

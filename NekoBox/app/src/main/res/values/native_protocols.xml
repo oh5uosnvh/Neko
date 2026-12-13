@@ -1,0 +1,12 @@
+<resources>
+    <string name="native_xhttp_gateway">Gateway address</string>
+    <string name="native_xhttp_gateway_port">Gateway port</string>
+    <string name="native_xhttp_password">Password (key1:key2)</string>
+    <string name="native_xhttp_sess">Sess (hex; empty generates a random 68-byte prefix)</string>
+    <string name="native_xhttp_auth">Auth (hex; empty uses key2)</string>
+    <string name="native_xhttp_padding">Padding length (metadata only)</string>
+    <string name="native_xhttp_landing">Landing address (display only)</string>
+    <string name="native_xhttp_landing_server">Landing server</string>
+    <string name="native_xhttp_landing_port">Landing port</string>
+    <string name="native_fastup_mpw">mpw (FastUP)</string>
+</resources>

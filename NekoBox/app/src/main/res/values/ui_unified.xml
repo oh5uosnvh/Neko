@@ -1,0 +1,36 @@
+<resources>
+    <string name="clear">Clear</string>
+    <dimen name="ui_unified_popup_radius">22dp</dimen>
+    <dimen name="ui_unified_card_radius">22dp</dimen>
+    <dimen name="ui_unified_snackbar_radius">28dp</dimen>
+    <dimen name="ui_unified_input_radius">22dp</dimen>
+    <string name="ui_unified_drag_speed">Card drag speed</string>
+    <string name="ui_unified_drag_speed_summary">%1$s / 10 · constant edge scroll speed</string>
+    <string name="ui_unified_drag_speed_error">Enter a number from 1.0 to 10.0</string>
+    <!-- Keep platform task/launcher animations. In-app page content fades over its own opaque canvas. -->
+    <style name="Animation.UiUnified.Activity" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/ui_activity_opaque_handoff</item>
+        <item name="android:activityOpenExitAnimation">@anim/ui_activity_opaque_handoff</item>
+        <item name="android:activityCloseEnterAnimation">@anim/ui_activity_opaque_handoff</item>
+        <item name="android:activityCloseExitAnimation">@anim/ui_activity_opaque_handoff</item>
+    </style>
+    <style name="Animation.UiUnified.DialogActivity" parent="@android:style/Animation.Activity" />
+    <style name="Animation.UiUnified.Dialog" parent="">
+        <item name="android:windowEnterAnimation">@anim/ui_unified_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/ui_unified_dialog_exit</item>
+    </style>
+    <style name="Animation.UiUnified.Preference" parent="">
+        <item name="android:windowEnterAnimation">@anim/ui_preference_enter</item>
+        <item name="android:windowExitAnimation">@anim/ui_preference_exit</item>
+    </style>
+    <style name="Widget.UiUnified.Preference" parent="Preference.Material">
+        <item name="iconSpaceReserved">false</item>
+    </style>
+    <style name="Widget.UiUnified.PreferenceCategory" parent="Preference.Category.Material">
+        <item name="iconSpaceReserved">false</item>
+    </style>
+    <style name="ThemeOverlay.UiUnified.Preferences" parent="PreferenceThemeOverlay.v14.Material">
+        <item name="preferenceStyle">@style/Widget.UiUnified.Preference</item>
+        <item name="preferenceCategoryStyle">@style/Widget.UiUnified.PreferenceCategory</item>
+    </style>
+</resources>

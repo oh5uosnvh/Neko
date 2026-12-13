@@ -21,35 +21,40 @@ class UndoSnackbarManager<in T>(
         fun commit(actions: List<Pair<Int, T>>)
     }
 
-    private val recycleBin = ArrayList<Pair<Int, T>>()
-    private val removedCallback = object : Snackbar.Callback() {
-        override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
-            if (last === transientBottomBar && event != DISMISS_EVENT_ACTION) {
-                callback.commit(recycleBin)
-                recycleBin.clear()
-                last = null
-            }
-        }
-    }
-
     private var last: Snackbar? = null
+    private var staged = emptyList<Pair<Int, T>>()
 
     fun remove(items: Collection<Pair<Int, T>>) {
-        recycleBin.addAll(items)
-        val count = recycleBin.size
-        activity.snackbar(activity.resources.getQuantityString(R.plurals.removed, count, count))
-            .apply {
-                addCallback(removedCallback)
-                setAction(R.string.undo) {
-                    callback.undo(recycleBin.reversed())
-                    recycleBin.clear()
-                }
-                last = this
-                show()
+        flush()
+        staged = items.toList()
+        val count = staged.size
+        val next = activity.snackbar(activity.resources.getQuantityString(R.plurals.removed, count, count))
+        last = next
+        next.setAction(R.string.undo) {
+            if (last !== next) return@setAction
+            last = null
+            val actions = staged
+            staged = emptyList()
+            callback.undo(actions.asReversed())
+        }.addCallback(object : Snackbar.Callback() {
+            override fun onDismissed(bar: Snackbar, event: Int) {
+                if (last === bar) settle()
             }
+        }).show()
     }
 
     fun remove(vararg items: Pair<Int, T>) = remove(items.toList())
 
-    fun flush() = last?.dismiss()
+    private fun settle() {
+        last = null
+        val actions = staged
+        staged = emptyList()
+        if (actions.isNotEmpty()) callback.commit(actions)
+    }
+
+    fun flush() {
+        val previous = last
+        settle()
+        previous?.dismiss()
+    }
 }

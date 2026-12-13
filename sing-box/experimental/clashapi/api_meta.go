@@ -2,13 +2,12 @@ package clashapi
 
 import (
 	"bytes"
-	"context"
 	"net"
 	"net/http"
-	"runtime"
 	"runtime/debug"
 	"time"
 
+	"github.com/sagernet/sing-box/experimental/clashapi/trafficontrol"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/ws"
 	"github.com/sagernet/ws/wsutil"
@@ -28,9 +27,8 @@ func (s *Server) setupMetaAPI(r chi.Router) {
 		})
 		r.Mount("/", middleware.Profiler())
 	}
-	r.Get("/memory", memory(s.ctx))
+	r.Get("/memory", memory(s.trafficManager))
 	r.Mount("/group", groupRouter(s))
-	r.Mount("/groups", groupRouter(s))
 	r.Mount("/upgrade", upgradeRouter(s))
 }
 
@@ -39,26 +37,15 @@ type Memory struct {
 	OSLimit uint64 `json:"oslimit"` // maybe we need it in the future
 }
 
-func inuseMemory() uint64 {
-	var memStats runtime.MemStats
-	runtime.ReadMemStats(&memStats)
-	return memStats.StackInuse + memStats.HeapInuse + memStats.HeapIdle - memStats.HeapReleased
-}
-
-func memory(ctx context.Context) func(w http.ResponseWriter, r *http.Request) {
+func memory(trafficManager *trafficontrol.Manager) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var (
-			conn       net.Conn
-			clientDone <-chan struct{}
-		)
-		if isWebSocketUpgrade(r) {
+		var conn net.Conn
+		if r.Header.Get("Upgrade") == "websocket" {
 			var err error
 			conn, _, _, err = ws.UpgradeHTTP(r, w)
 			if err != nil {
 				return
 			}
-			defer conn.Close()
-			clientDone = monitorWebSocketClient(conn)
 		}
 
 		if conn == nil {
@@ -71,19 +58,10 @@ func memory(ctx context.Context) func(w http.ResponseWriter, r *http.Request) {
 		buf := &bytes.Buffer{}
 		var err error
 		first := true
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-r.Context().Done():
-				return
-			case <-clientDone:
-				return
-			case <-tick.C:
-			}
+		for range tick.C {
 			buf.Reset()
 
-			inuse := inuseMemory()
+			inuse := trafficManager.Snapshot().Memory
 
 			// make chat.js begin with zero
 			// this is shit var,but we need output 0 for first time
@@ -99,9 +77,7 @@ func memory(ctx context.Context) func(w http.ResponseWriter, r *http.Request) {
 			}
 			if conn == nil {
 				_, err = w.Write(buf.Bytes())
-				if flusher, ok := w.(http.Flusher); ok {
-					flusher.Flush()
-				}
+				w.(http.Flusher).Flush()
 			} else {
 				err = wsutil.WriteServerText(conn, buf.Bytes())
 			}

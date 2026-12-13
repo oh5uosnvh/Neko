@@ -13,12 +13,13 @@ import io.nekohasekai.sagernet.aidl.ISagerNetServiceCallback
 import io.nekohasekai.sagernet.aidl.SpeedDisplayData
 import io.nekohasekai.sagernet.aidl.TrafficData
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.runOnMainDispatcher
 
 class SagerConnection(
     private var connectionId: Int,
     private var listenForDeath: Boolean = false
-) : ServiceConnection, IBinder.DeathRecipient {
+) {
 
     companion object {
         val serviceClass
@@ -42,6 +43,7 @@ class SagerConnection(
 
         fun cbSpeedUpdate(stats: SpeedDisplayData) {}
         fun cbTrafficUpdate(data: TrafficData) {}
+        fun cbTrafficBatch(stats: List<TrafficData>) { stats.forEach(::cbTrafficUpdate) }
         fun cbSelectorUpdate(id: Long) {}
 
         fun stateChanged(state: BaseService.State, profileName: String?, msg: String?)
@@ -57,125 +59,126 @@ class SagerConnection(
         fun onBinderDied() {}
     }
 
-    private var connectionActive = false
-    private var callbackRegistered = false
-    private var callback: Callback? = null
-    private val serviceCallback = object : ISagerNetServiceCallback.Stub() {
+    private var active: Binding? = null
+    private inner class Binding(private val callback: Callback?) : ServiceConnection {
+        private var registration: Registration? = null
+        val service get() = registration?.service
 
-        override fun stateChanged(state: Int, profileName: String?, msg: String?) {
-            if (state < 0) return // skip private
-            val s = BaseService.State.values()[state]
-            DataStore.serviceState = s
-            val callback = callback ?: return
-            runOnMainDispatcher {
-                callback.stateChanged(s, profileName, msg)
+        private inner class Registration(val binder: IBinder, val service: ISagerNetService) :
+            ISagerNetServiceCallback.Stub(), IBinder.DeathRecipient {
+            var registered = false
+
+            private fun dispatch(action: () -> Unit) {
+                runOnMainDispatcher {
+                    if (active === this@Binding && registration === this@Registration) action()
+                }
+            }
+
+            override fun stateChanged(state: Int, profileName: String?, msg: String?) {
+                val value = BaseService.State.entries.getOrNull(state) ?: return
+                dispatch {
+                    DataStore.serviceState = value
+                    callback?.stateChanged(value, profileName, msg)
+                }
+            }
+            override fun cbSpeedUpdate(stats: SpeedDisplayData) = dispatch { callback?.cbSpeedUpdate(stats) }
+            override fun cbTrafficUpdate(stats: TrafficData) = dispatch { callback?.cbTrafficUpdate(stats) }
+            override fun cbTrafficBatch(stats: List<TrafficData>) = dispatch { callback?.cbTrafficBatch(stats) }
+            override fun cbSelectorUpdate(id: Long) = dispatch { callback?.cbSelectorUpdate(id) }
+            override fun missingPlugin(profileName: String, pluginName: String) =
+                dispatch { callback?.missingPlugin(profileName, pluginName) }
+
+            override fun binderDied() = dispatch {
+                detach()
+                callback?.onServiceDisconnected()
+                if (!restartingApp) callback?.onBinderDied()
             }
         }
 
-        override fun cbSpeedUpdate(stats: SpeedDisplayData) {
-            val callback = callback ?: return
-            runOnMainDispatcher {
-                callback.cbSpeedUpdate(stats)
+        fun register() {
+            val current = registration ?: return
+            try {
+                current.service.registerCallback(current, connectionId)
+                current.registered = true
+            } catch (_: RemoteException) {
+                // The restart-only binding intentionally exits during registration.
+                if (listenForDeath) {
+                    Logs.w("vpn-ui bind=registration-failed")
+                    current.binderDied()
+                }
             }
         }
 
-        override fun cbTrafficUpdate(stats: TrafficData) {
-            val callback = callback ?: return
-            runOnMainDispatcher {
-                callback.cbTrafficUpdate(stats)
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder) {
+            if (active !== this) return
+            detach()
+            val service = ISagerNetService.Stub.asInterface(binder) ?: return
+            val current = Registration(binder, service)
+            registration = current
+            try {
+                if (listenForDeath) binder.linkToDeath(current, 0)
+            } catch (_: RemoteException) {
+                current.binderDied()
+                return
             }
+            register()
+            if (registration === current) callback?.onServiceConnected(service)
         }
 
-        override fun cbSelectorUpdate(id: Long) {
-            val callback = callback ?: return
-            runOnMainDispatcher {
-                callback.cbSelectorUpdate(id)
-            }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            if (active !== this || registration == null) return
+            detach()
+            callback?.onServiceDisconnected()
         }
 
-        override fun missingPlugin(profileName: String, pluginName: String) {
-            val callback = callback ?: return
-            runOnMainDispatcher {
-                callback.missingPlugin(profileName, pluginName)
-            }
+        override fun onBindingDied(name: ComponentName?) = terminalBinding()
+        override fun onNullBinding(name: ComponentName?) = terminalBinding()
+
+        private fun terminalBinding() {
+            if (active !== this) return
+            detach()
+            Logs.w("vpn-ui bind=terminal")
+            callback?.onServiceDisconnected()
         }
 
+        fun detach() {
+            val current = registration ?: return
+            registration = null
+            if (current.registered) try {
+                current.service.unregisterCallback(current)
+            } catch (_: RemoteException) { }
+            if (listenForDeath) try {
+                current.binder.unlinkToDeath(current, 0)
+            } catch (_: NoSuchElementException) { }
+        }
     }
 
-    private var binder: IBinder? = null
-
-    var service: ISagerNetService? = null
+    val service: ISagerNetService? get() = active?.service
 
     fun updateConnectionId(id: Int) {
         connectionId = id
-        try {
-            service?.registerCallback(serviceCallback, id)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    override fun onServiceConnected(name: ComponentName?, binder: IBinder) {
-        this.binder = binder
-        val service = ISagerNetService.Stub.asInterface(binder)!!
-        this.service = service
-        try {
-            if (listenForDeath) binder.linkToDeath(this, 0)
-            check(!callbackRegistered)
-            service.registerCallback(serviceCallback, connectionId)
-            callbackRegistered = true
-        } catch (e: RemoteException) {
-            e.printStackTrace()
-        }
-        callback?.onServiceConnected(service)
-    }
-
-    override fun onServiceDisconnected(name: ComponentName?) {
-        unregisterCallback()
-        callback?.onServiceDisconnected()
-        service = null
-        binder = null
-    }
-
-    override fun binderDied() {
-        service = null
-        callbackRegistered = false
-        if (!restartingApp) {
-            callback?.also { runOnMainDispatcher { it.onBinderDied() } }
-        }
-    }
-
-    private fun unregisterCallback() {
-        val service = service
-        if (service != null && callbackRegistered) try {
-            service.unregisterCallback(serviceCallback)
-        } catch (_: RemoteException) {
-        }
-        callbackRegistered = false
+        active?.register()
     }
 
     fun connect(context: Context, callback: Callback?) {
-        if (connectionActive) return
-        connectionActive = true
-        check(this.callback == null)
-        this.callback = callback
+        if (active != null) return
+        val binding = Binding(callback)
+        active = binding
         val intent = Intent(context, serviceClass).setAction(Action.SERVICE)
-        context.bindService(intent, this, Context.BIND_AUTO_CREATE)
+        if (!context.bindService(intent, binding, Context.BIND_AUTO_CREATE)) {
+            disconnect(context)
+            Logs.w("vpn-ui bind=rejected")
+            callback?.onServiceDisconnected()
+        }
     }
 
     fun disconnect(context: Context) {
-        unregisterCallback()
-        if (connectionActive) try {
-            context.unbindService(this)
+        val binding = active ?: return
+        active = null
+        binding.detach()
+        try {
+            context.unbindService(binding)
         } catch (_: IllegalArgumentException) {
         }   // ignore
-        connectionActive = false
-        if (listenForDeath) try {
-            binder?.unlinkToDeath(this, 0)
-        } catch (_: NoSuchElementException) {
-        }
-        binder = null
-        service = null
-        callback = null
     }
 }

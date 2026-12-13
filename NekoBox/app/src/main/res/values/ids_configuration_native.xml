@@ -1,0 +1,12 @@
+<resources>
+    <item type="id" name="search_close_btn" />
+    <item type="id" name="search_plate" />
+    <item type="id" name="search_src_text" />
+    <item type="id" name="title_bar_title" />
+    <item type="id" name="latency_test_strip" />
+    <item type="id" name="native_topbar_jump" />
+    <item type="id" name="native_topbar_groups" />
+    <item type="id" name="native_topbar_search" />
+    <item type="id" name="native_topbar_add" />
+    <item type="id" name="native_topbar_more" />
+</resources>

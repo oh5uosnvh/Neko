@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="large_editor_clear_draft">清空草稿</string>
+    <string name="built_in_templates_actions">模板操作</string>
+    <string name="built_in_templates_reset">重置</string>
+</resources>

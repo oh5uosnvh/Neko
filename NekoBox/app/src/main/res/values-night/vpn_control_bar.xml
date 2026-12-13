@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vpn_bar_panel">#323234</color>
+    <color name="vpn_bar_text">#F1F2F5</color>
+    <color name="vpn_bar_muted">#ADB1BC</color>
+    <color name="vpn_bar_green">#50D487</color>
+    <color name="vpn_bar_yellow">#FFD166</color>
+    <color name="vpn_bar_red">#FF7777</color>
+</resources>

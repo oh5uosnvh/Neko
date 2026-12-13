@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_export_yaml">导出为 YAML</string>
+    <string name="group_export_yaml_empty">此分组没有可导出的节点。</string>
+    <string name="group_export_yaml_unsupported">此分组的节点都无法无损导出为 Clash/Mihomo YAML。可导出链接以保留这些节点。</string>
+    <string name="group_export_yaml_partial">有 %1$d 个节点无法无损转换为 Clash/Mihomo YAML。仅导出其余节点？</string>
+    <string name="group_export_yaml_continue">导出支持的节点</string>
+</resources>

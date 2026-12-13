@@ -2,6 +2,7 @@ package io.nekohasekai.sagernet.ui.profile
 
 import android.annotation.SuppressLint
 import android.content.DialogInterface
+import androidx.activity.addCallback
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
@@ -25,6 +26,7 @@ import io.nekohasekai.sagernet.ktx.getColorAttr
 import io.nekohasekai.sagernet.ktx.getColour
 import io.nekohasekai.sagernet.ktx.readableMessage
 import io.nekohasekai.sagernet.ktx.toStringPretty
+import io.nekohasekai.sagernet.ui.ConfigurationEditorMotion
 import io.nekohasekai.sagernet.ui.ThemedActivity
 import io.nekohasekai.sagernet.widget.ListListener
 import moe.matsuri.nb4a.ui.ExtendedKeyboard
@@ -139,6 +141,8 @@ class ConfigEditActivity : ThemedActivity() {
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root, ListListener)
+        ConfigurationEditorMotion.contentReady(this)
+        if (ConfigurationEditorMotion.isEntry(this)) onBackPressedDispatcher.addCallback(this) { closeEditor() }
     }
 
     fun formatText(): String? {
@@ -166,13 +170,17 @@ class ConfigEditActivity : ThemedActivity() {
         }
     }
 
+    private fun closeEditor() {
+        if (dirty) UnsavedChangesDialogFragment().apply { key() }.show(supportFragmentManager, null) else finish()
+    }
+
     override fun onBackPressed() {
         if (dirty) UnsavedChangesDialogFragment().apply { key() }
             .show(supportFragmentManager, null) else super.onBackPressed()
     }
 
     override fun onSupportNavigateUp(): Boolean {
-        if (!super.onSupportNavigateUp()) finish()
+        if (ConfigurationEditorMotion.isEntry(this)) closeEditor() else if (!super.onSupportNavigateUp()) finish()
         return true
     }
 

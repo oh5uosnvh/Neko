@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Kept for ThemedActivity's optional legacy header inset lookups. No drawer is inflated. -->
+    <item name="nav_view" type="id" />
+    <item name="nav_view_black" type="id" />
+    <item name="compact_navigation_anchor" type="id" />
+    <string name="nav_smart_routing">Smart routing</string>
+    <string name="nav_global_proxy">Global proxy</string>
+</resources>

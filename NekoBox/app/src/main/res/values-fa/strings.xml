@@ -468,6 +468,8 @@
     <string name="acquire_wake_lock">به دست آوردن WakeLock</string>
     <string name="release_wake_lock">رها کردن WakeLock</string>
     <string name="acquire_wake_lock_summary">پردازنده را روشن نگه‌می‌دارد.</string>
+    <string name="hide_from_recent_apps">پنهان کردن از کارهای اخیر</string>
+    <string name="hide_from_recent_apps_summary">پنهان کردن برنامه از کارهای اخیر هنگام اجرا در پس‌زمینه</string>
     <string name="action_switch">سوییچ</string>
 
     <string name="tuic_udp_relay_mode">حالت بازپخش UDP</string>
@@ -486,7 +488,6 @@
     <string name="domain_strategy_for_remote">راهبرد دامنه برای ارتباط از راه دور</string>
     <string name="domain_strategy_for_direct">راهبرد دامنه برای ارتباط مستقیم</string>
     <string name="domain_strategy_for_server">راهبرد دامنه برای نشانی‌های سرور</string>
-    <string name="show_bottom_bar">نمایش نوار پایین مانند SagerNet</string>
     <string name="utls_fingerprint">اثر انگشت uTLS</string>
     <string name="custom_outbound_json">خروجی سفارشی JSON</string>
     <string name="custom_config_json">پراکسی سفارشی JSON</string>

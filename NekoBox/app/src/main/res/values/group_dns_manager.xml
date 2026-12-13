@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_custom_dns">Custom DNS</string>
+    <string name="group_custom_server_dns">Custom server DNS</string>
+    <string name="group_custom_direct_dns">Custom direct DNS</string>
+    <string name="group_direct_dns_invalid">Enter a valid direct DNS address.</string>
+    <string name="group_settings_updating">Wait for the subscription update to finish.</string>
+    <string name="group_dns_manager_title">DoH and Hosts</string>
+    <string name="group_dns_manager_current">Current group · %1$s</string>
+    <string name="group_dns_manager_pick">Choose a group</string>
+    <string name="group_dns_manager_searching_groups">Checking local group configurations…</string>
+    <string name="group_dns_manager_no_groups">No groups have a private DNS policy or Hosts mapping that matches a node, or a manual configuration.</string>
+    <string name="group_dns_manager_no_private_policy">No usable nameserver-policy entries were found. General DNS servers and fallback resolvers are not private DNS policies.</string>
+    <string name="group_dns_manager_doh">DoH</string>
+    <string name="group_dns_manager_hosts">Hosts</string>
+    <string name="group_dns_manager_doh_enabled">Enable group DoH</string>
+    <string name="group_dns_manager_manual_priority">Manual DNS in group settings takes priority over this DoH setting.</string>
+    <string name="group_dns_manager_preview">Filled from nameserver-policy. Review the rules and save to apply them to this group.</string>
+    <string name="group_dns_manager_doh_hint">One resolver per line\nhttps://example.com/dns-query</string>
+    <string name="group_dns_manager_hosts_hint">node.example: 192.0.2.1\nalias.example: node.example</string>
+    <string name="group_dns_manager_swap">Swap original and mapped node addresses</string>
+    <string name="group_dns_manager_mapping_on">Mapped node addresses applied</string>
+    <string name="group_dns_manager_mapping_off">Original node addresses restored</string>
+    <string name="group_dns_manager_clear">Clear</string>
+    <string name="group_dns_manager_detect">Detect</string>
+    <string name="group_dns_manager_save_failed">Could not save DoH or Hosts. Check the editor text and try again.</string>
+    <string name="group_dns_manager_saved">Detected settings are now active.</string>
+    <string name="group_dns_manager_invalid_doh">Invalid DNS resolver on line %1$d.</string>
+    <string name="group_dns_manager_invalid_hosts">Enter valid Hosts mappings.</string>
+    <string name="group_dns_manager_swap_failed">Could not switch node addresses. Check the Hosts mappings.</string>
+    <string name="group_dns_manager_hosts_candidates">Hosts candidates</string>
+    <string name="group_dns_manager_empty_candidates">No matching entries found for this group.</string>
+    <string name="group_dns_manager_candidates_help">Inspect the full DNS section in local YAML. Smart selects only valid nameserver-policy entries. The order in each rule is preserved.</string>
+    <string name="group_dns_candidates_matching_policy">Policy: %1$s (matches a node)</string>
+    <string name="group_dns_candidates_display_only">Shown for reference; this rule is not applied by the group DNS editor.</string>
+</resources>

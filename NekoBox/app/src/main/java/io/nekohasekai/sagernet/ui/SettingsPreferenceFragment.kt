@@ -1,12 +1,13 @@
 package io.nekohasekai.sagernet.ui
 
+import io.nekohasekai.sagernet.widget.showWithPreferenceMotion
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.text.InputType
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -15,18 +16,19 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
-import io.nekohasekai.sagernet.SpeedTestSettings
+import io.nekohasekai.sagernet.bg.proto.LatencySettings
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.preference.EditTextPreferenceModifiers
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.utils.Theme
+import io.nekohasekai.sagernet.widget.ReferenceSwitch
 import libcore.Libcore
 import moe.matsuri.nb4a.ui.*
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.security.cert.CertificateFactory
 
-class SettingsPreferenceFragment : PreferenceFragmentCompat() {
+class SettingsPreferenceFragment : Pre26PreferenceFragment() {
 
     private lateinit var isProxyApps: SwitchPreference
 
@@ -91,7 +93,6 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         super.onViewCreated(view, savedInstanceState)
 
         listView.layoutManager = FixedLinearLayoutManager(listView)
-        SurgePreferenceStyler.applyTo(this)
     }
 
     private val reloadListener = Preference.OnPreferenceChangeListener { _, _ ->
@@ -99,29 +100,130 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         true
     }
 
+    private fun configureLatencyPreferences() {
+        val address = findPreference<Preference>(Key.CONNECTION_TEST_URL)!!
+        address.summaryProvider = Preference.SummaryProvider<Preference> { DataStore.connectionTestURL }
+        address.setOnPreferenceClickListener {
+            showLatencyAddressDialog(address)
+            true
+        }
+    }
+
+    private fun showLatencyAddressDialog(preference: Preference) {
+        showLatencyAddressDialog(requireContext(), DataStore.connectionTestAddress, groupOnly = false) { address ->
+            DataStore.saveConnectionTestAddress(requireNotNull(address))
+            preference.summaryProvider = Preference.SummaryProvider<Preference> { DataStore.connectionTestURL }
+        }
+    }
+
+    companion object {
+    internal fun showLatencyAddressDialog(context: android.content.Context, initial: LatencySettings.Address?,
+        groupOnly: Boolean, onSave: (LatencySettings.Address?) -> Unit): androidx.appcompat.app.AlertDialog {
+        val builder = MaterialAlertDialogBuilder(context)
+        val content = android.view.LayoutInflater.from(builder.context).inflate(R.layout.layout_latency_address_dialog, null)
+        fun presetSwitch(rowId: Int, preset: LatencySettings.Preset): ReferenceSwitch {
+            val row = content.findViewById<View>(rowId)
+            val toggle = row.findViewById<ReferenceSwitch>(R.id.latency_preset_switch)
+            toggle.contentDescription = preset.origin
+            row.findViewById<TextView>(R.id.latency_preset_label).apply {
+                text = preset.origin
+                setOnClickListener { toggle.performClick() }
+                isFocusable = false
+            }
+            return toggle
+        }
+        val cloudflare = presetSwitch(R.id.latency_cloudflare, LatencySettings.Preset.CLOUDFLARE)
+        val gstatic = presetSwitch(R.id.latency_gstatic, LatencySettings.Preset.GSTATIC)
+        val custom = content.findViewById<EditText>(R.id.latency_custom_url)
+        val concurrency = content.findViewById<EditText>(R.id.latency_concurrency)
+        val timeout = content.findViewById<EditText>(R.id.latency_timeout)
+        cloudflare.isChecked = initial?.preset == LatencySettings.Preset.CLOUDFLARE
+        gstatic.isChecked = initial?.preset == LatencySettings.Preset.GSTATIC
+        custom.setText(initial?.custom.orEmpty())
+        if (groupOnly) {
+            content.findViewById<View>(R.id.latency_global_separator).visibility = View.GONE
+            (concurrency.parent as View).visibility = View.GONE
+            (timeout.parent as View).visibility = View.GONE
+            custom.setHint(R.string.latency_group_inherit)
+        } else {
+            concurrency.setText(DataStore.connectionTestConcurrent.toString())
+            timeout.setText(DataStore.connectionTestTimeoutMs.toString())
+        }
+        fun updateCustomField() {
+            custom.isEnabled = !cloudflare.isChecked && !gstatic.isChecked
+            custom.error = null
+        }
+        cloudflare.setOnCheckedChangeListener { _, checked ->
+            if (checked) gstatic.isChecked = false
+            updateCustomField()
+        }
+        gstatic.setOnCheckedChangeListener { _, checked ->
+            if (checked) cloudflare.isChecked = false
+            updateCustomField()
+        }
+        updateCustomField()
+
+        val dialog = builder.setTitle(R.string.connection_test_url).setView(content)
+            .setPositiveButton(R.string.save, null).setNegativeButton(android.R.string.cancel, null).showWithPreferenceMotion()
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val preset = when {
+                cloudflare.isChecked -> LatencySettings.Preset.CLOUDFLARE
+                gstatic.isChecked -> LatencySettings.Preset.GSTATIC
+                else -> null
+            }
+            val text = custom.text.toString()
+            val selected = if (groupOnly) LatencySettings.groupAddressOnSave(preset, text)
+                else LatencySettings.addressOnSave(preset, text)
+            if (selected == null && !(groupOnly && preset == null && text.isBlank())) {
+                custom.requestFocus()
+                custom.error = context.getString(R.string.latency_custom_url_invalid)
+                return@setOnClickListener
+            }
+            if (groupOnly) {
+                onSave(selected)
+                dialog.dismiss()
+                return@setOnClickListener
+            }
+            val timeoutMs = timeout.text.toString().trim().toIntOrNull()
+            if (timeoutMs == null || timeoutMs !in 1..LatencySettings.MAX_TIMEOUT_MS) {
+                timeout.requestFocus()
+                timeout.error = context.getString(R.string.latency_timeout_invalid, LatencySettings.MAX_TIMEOUT_MS)
+                return@setOnClickListener
+            }
+            DataStore.connectionTestTimeoutMs = timeoutMs
+            DataStore.connectionTestConcurrent = concurrency.text.toString().trim().toIntOrNull()
+                ?: LatencySettings.DEFAULT_CONCURRENCY
+            onSave(selected)
+            dialog.dismiss()
+        }
+        return dialog
+    }
+    }
+
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceManager.preferenceDataStore = DataStore.configurationStore
         DataStore.initGlobal()
         addPreferencesFromResource(R.xml.global_preferences)
+        configureLatencyPreferences()
+        SubscriptionUserAgentDialog.bind(
+            host = this,
+            group = false,
+            globalMask = { DataStore.subscriptionUaMask },
+            mask = { DataStore.subscriptionUaMask },
+            custom = { DataStore.subscriptionUaCustom },
+        ) { mask, custom ->
+            if (DataStore.subscriptionUaMask != mask) DataStore.subscriptionUaMask = mask
+            if (DataStore.subscriptionUaCustom != custom) DataStore.subscriptionUaCustom = custom
+        }
 
-        val appTheme = findPreference<ColorPickerPreference>(Key.APP_THEME)!!
-        appTheme.setOnPreferenceChangeListener { _, newTheme ->
-            if (DataStore.serviceState.started) {
-                SagerNet.reloadService()
-            }
-            val theme = Theme.getTheme(newTheme as Int)
-            app.setTheme(theme)
-            requireActivity().apply {
-                setTheme(theme)
-                ActivityCompat.recreate(this)
-            }
-            true
+        findPreference<ColorPickerPreference>(Key.APP_THEME)!!.onThemeSaved = {
+            Theme.apply(app)
+            ActivityCompat.recreate(requireActivity())
         }
 
         val nightTheme = findPreference<SimpleMenuPreference>(Key.NIGHT_THEME)!!
         nightTheme.setOnPreferenceChangeListener { _, newTheme ->
-            Theme.currentNightMode = (newTheme as String).toInt()
-            Theme.applyNightTheme()
+            (requireActivity() as ThemedActivity).changeNightMode((newTheme as String).toInt())
             true
         }
         val mixedPort = findPreference<EditTextPreference>(Key.MIXED_PORT)!!
@@ -169,7 +271,7 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
                     needRestart()
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .show()
+                .showWithPreferenceMotion()
             true
         }
 
@@ -270,37 +372,6 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
                 builder.show()
                 true
             }
-        }
-
-        val speedTestMode = findPreference<SimpleMenuPreference>(Key.SPEED_TEST_MODE)
-        val speedTestTimeout = findPreference<EditTextPreference>(Key.SPEED_TEST_TIMEOUT_MS)
-        val simpleDownloadURL = findPreference<EditTextPreference>(Key.SIMPLE_DOWNLOAD_URL)
-
-        speedTestMode?.setOnPreferenceChangeListener { _, newValue ->
-            SpeedTestSettings.isValidMode(newValue.toString())
-        }
-        speedTestTimeout?.setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
-        speedTestTimeout?.setOnPreferenceChangeListener { _, newValue ->
-            val valid = SpeedTestSettings.isValidTimeout(newValue.toString())
-            if (!valid) {
-                Toast.makeText(requireContext(), R.string.speed_test_timeout_invalid, Toast.LENGTH_SHORT).show()
-            }
-            valid
-        }
-        simpleDownloadURL?.setOnBindEditTextListener { editText ->
-            editText.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            editText.setSingleLine()
-        }
-        simpleDownloadURL?.setOnPreferenceChangeListener { preference, newValue ->
-            val value = newValue.toString().trim()
-            val valid = SpeedTestSettings.isValidHttpUrl(value)
-            if (!valid) {
-                Toast.makeText(requireContext(), R.string.speed_test_url_invalid, Toast.LENGTH_SHORT).show()
-            } else if (value != newValue) {
-                (preference as EditTextPreference).text = value
-                return@setOnPreferenceChangeListener false
-            }
-            valid
         }
     }
 

@@ -17,13 +17,10 @@ import (
 	mDNS "github.com/miekg/dns"
 )
 
-// A private DoH mirror should answer quickly; a stalled one must not consume the
-// whole caller deadline. 1.8s leaves room for the next mirror plus the handshake
-// that follows resolution while accommodating cold proxy TLS/QUIC handshakes.
-const fallbackAttemptTimeout = 1800 * time.Millisecond
-
-// Reported instead of a sub-millisecond budget when the caller's deadline is nearly spent.
-const fallbackMinimumAttempt = 250 * time.Millisecond
+const (
+	fallbackAttemptTimeout = 1800 * time.Millisecond
+	fallbackMinimumAttempt = 250 * time.Millisecond
+)
 
 type fallbackTransport struct {
 	TransportAdapter
@@ -46,16 +43,30 @@ func newFallbackTransport(ctx context.Context, _ log.ContextLogger, tag string, 
 	if manager == nil {
 		return nil, E.New("missing DNS transport manager")
 	}
-	return &fallbackTransport{
-		TransportAdapter: NewTransportAdapter(C.DNSTypeFallback, tag, slices.Clone(options.Servers)),
-		manager:          manager,
-	}, nil
+	t := &fallbackTransport{TransportAdapter: NewTransportAdapter(C.DNSTypeFallback, tag, slices.Clone(options.Servers)), manager: manager}
+	// A running rev24 manager calls Start under its write lock on hot creation.
+	// Bind here in that case; on normal startup allow forward references.
+	if m, ok := manager.(*TransportManager); ok {
+		m.access.RLock()
+		started := m.started
+		m.access.RUnlock()
+		if started {
+			if err := t.bind(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return t, nil
 }
 
-func (t *fallbackTransport) Start(stage adapter.StartStage, _ *adapter.Scope) error {
-	if stage != adapter.StartStateStart {
+func (t *fallbackTransport) Start(stage adapter.StartStage) error {
+	if stage != adapter.StartStateStart || t.members.Load() != nil {
 		return nil
 	}
+	return t.bind()
+}
+
+func (t *fallbackTransport) bind() error {
 	members := make([]adapter.DNSTransport, 0, len(t.Dependencies()))
 	for _, tag := range t.Dependencies() {
 		member, found := t.manager.Transport(tag)
@@ -71,8 +82,27 @@ func (t *fallbackTransport) Start(stage adapter.StartStage, _ *adapter.Scope) er
 	return nil
 }
 
-// Members own connections and are reset by the transport manager's caller.
-func (t *fallbackTransport) Reset() {}
+func (t *fallbackTransport) Close() error {
+	// Member connections belong to the manager.
+	t.members.Store(nil)
+	return nil
+}
+
+func fallbackAttemptContext(ctx context.Context, left int) (context.Context, context.CancelFunc) {
+	if left == 1 {
+		return context.WithCancel(ctx) // Final member inherits the entire remaining deadline, if any.
+	}
+	budget := fallbackAttemptTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		share := remaining / time.Duration(left)
+		if remaining >= fallbackMinimumAttempt {
+			share = max(share, fallbackMinimumAttempt)
+		}
+		budget = min(budget, share)
+	}
+	return context.WithTimeout(ctx, budget)
+}
 
 func (t *fallbackTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
 	members := t.members.Load()
@@ -85,30 +115,7 @@ func (t *fallbackTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*m
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		// Reserve time for every remaining member without extending the caller's deadline.
-		remainingMembers := len(*members) - index
-		var (
-			attempt context.Context
-			cancel  context.CancelFunc
-		)
-		if deadline, ok := ctx.Deadline(); ok {
-			remaining := time.Until(deadline)
-			share := remaining / time.Duration(remainingMembers)
-			// Keep a floor only while the caller still has that much time left;
-			// otherwise fail fast instead of starting a query that cannot finish.
-			if remaining >= fallbackMinimumAttempt {
-				share = max(share, fallbackMinimumAttempt)
-			}
-			budget := share
-			if remainingMembers > 1 {
-				budget = min(budget, fallbackAttemptTimeout)
-			}
-			attempt, cancel = context.WithTimeout(ctx, budget)
-		} else if remainingMembers > 1 {
-			attempt, cancel = context.WithTimeout(ctx, fallbackAttemptTimeout)
-		} else {
-			attempt, cancel = context.WithCancel(ctx)
-		}
+		attempt, cancel := fallbackAttemptContext(adapter.OverrideContext(ctx), len(*members)-index)
 		response, err = exchangeFallbackMember(attempt, member, message.Copy())
 		attemptErr := attempt.Err()
 		cancel()
@@ -117,6 +124,7 @@ func (t *fallbackTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*m
 		}
 		if attemptErr != nil {
 			response, err = nil, attemptErr
+			continue
 		}
 		var rcode RcodeError
 		if errors.As(err, &rcode) {
@@ -124,13 +132,9 @@ func (t *fallbackTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*m
 		}
 		if err != nil || response == nil {
 			// Transport errors can contain credential-bearing endpoint URLs.
-			if attemptErr == nil {
-				err = E.New("fallback DNS exchange failed at server ", member.Tag())
-			}
-			response = nil
+			response, err = nil, E.New("fallback DNS exchange failed at server ", member.Tag())
 			continue
 		}
-		// NOERROR (including NODATA) and NXDOMAIN are terminal DNS answers.
 		if response.Rcode == mDNS.RcodeSuccess || response.Rcode == mDNS.RcodeNameError {
 			return response, nil
 		}
@@ -143,25 +147,19 @@ func exchangeFallbackMember(ctx context.Context, member adapter.DNSTransport, me
 		response *mDNS.Msg
 		err      error
 	}
+	// Some synchronous transports can block past cancellation. A late result
+	// must neither delay the next attempt nor block its sender.
 	results := make(chan result, 1)
-	// Some transports can block before returning from ExchangeAsync. A timed-out
-	// member must not delay the remaining ones or block when its callback arrives.
 	go func() {
-		if ctx.Err() != nil {
-			return
-		}
-		member.ExchangeAsync(ctx, message, func(response *mDNS.Msg, err error) {
+		if ctx.Err() == nil {
+			response, err := member.Exchange(ctx, message)
 			results <- result{response, err}
-		})
+		}
 	}()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case value := <-results:
-		return value.response, value.err
+	case r := <-results:
+		return r.response, r.err
 	}
-}
-
-func (t *fallbackTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(*mDNS.Msg, error)) {
-	go func() { callback(t.Exchange(ctx, message)) }()
 }

@@ -74,14 +74,32 @@ class AppUpdatePolicyTest {
         )
     }
 
+    @Test(expected = IllegalStateException::class)
+    fun parseLatestReleaseRejectsPreview() {
+        AppUpdatePolicy.parseLatestRelease("""{"tag_name":"1.15.0-mg.5","prerelease":true}""")
+    }
+
     @Test
     fun allowedReleaseUrlRejectsSchemesAndForeignRepos() {
+        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/other-fork/NekoPro/releases/tag/v1.5.0"))
         assertTrue(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/Siu-Leung/NekoPro/releases/tag/v1.2.2"))
         assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("http://github.com/Siu-Leung/NekoPro/releases/tag/v1.2.2"))
         assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://evil.example/Siu-Leung/NekoPro/releases/tag/v1.2.2"))
         assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("intent://github.com/Siu-Leung/NekoPro/releases/tag/v1.2.2"))
         assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/Siu-Leung/NekoPro/releases/../../../attacker/evil/releases/tag/v1"))
         assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/Siu-Leung/NekoPro/releases/%2e%2e/%2e%2e/attacker/evil"))
+    }
+
+    @Test
+    fun officialProjectAndUpdateCheckUseUpstreamStableVersion() {
+        assertEquals("https://github.com/Siu-Leung/NekoPro", AppUpdatePolicy.REPOSITORY_URL)
+        assertEquals("https://api.github.com/repos/Siu-Leung/NekoPro/releases/latest", AppUpdatePolicy.LATEST_RELEASE_API_URL)
+        val current = "Neko-Pro-1.5.0-mg-starifly.4"
+        val stable = AppUpdatePolicy.parseLatestRelease("""{"tag_name":"v1.5.0"}""")
+        assertEquals("1.5.0", AppUpdatePolicy.projectVersion(current))
+        assertFalse(AppUpdatePolicy.isUpdateAvailable(current, stable))
+        assertTrue(AppUpdatePolicy.isUpdateAvailable(current, stable.copy(version = SemVer(1, 5, 1))))
+        assertFalse(AppUpdatePolicy.isUpdateAvailable(current, stable.copy(version = SemVer(1, 4, 9))))
     }
 
     @Test

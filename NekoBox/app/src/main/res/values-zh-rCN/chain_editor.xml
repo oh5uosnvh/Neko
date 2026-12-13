@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chain_add_server">添加服务器配置</string>
+    <string name="chain_test_exit">测试落地延迟</string>
+    <string name="chain_slot_front">添加前置节点</string>
+    <string name="chain_slot_exit">添加落地节点</string>
+    <string name="chain_edit_hop">编辑节点</string>
+    <string name="chain_remove_hop">从草稿移除此代理</string>
+    <string name="chain_missing_profile">配置 #%1$d 不可用</string>
+    <string name="chain_missing_protocol">不可用</string>
+    <string name="chain_latency_empty">请先添加前置和落地节点。</string>
+    <string name="chain_latency_unavailable">请先更换或移除不可用的代理。</string>
+    <string name="chain_latency_result">落地延迟：%1$d ms</string>
+</resources>

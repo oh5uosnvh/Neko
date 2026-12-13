@@ -3,21 +3,19 @@ package route
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"net/netip"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/interrupt"
+	"github.com/sagernet/sing-box/common/conntrack"
+	"github.com/sagernet/sing-box/common/process"
 	"github.com/sagernet/sing-box/common/sniff"
 	C "github.com/sagernet/sing-box/constant"
-	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
 	R "github.com/sagernet/sing-box/route/rule"
 	"github.com/sagernet/sing-mux"
-	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing-vmess"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
@@ -28,24 +26,19 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/uot"
-)
 
-var defaultPacketSniffers = []sniff.PacketSniffer{
-	sniff.DomainNameQuery,
-	sniff.QUICClientHello,
-	sniff.STUNMessage,
-	sniff.UTP,
-	sniff.UDPTracker,
-	sniff.DTLSRecord,
-	sniff.NTP,
-}
+	"golang.org/x/exp/slices"
+)
 
 // Deprecated: use RouteConnectionEx instead.
 func (r *Router) RouteConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext) error {
-	done := make(chan any)
-	r.RouteConnectionEx(ctx, conn, metadata, N.OnceClose(func(it error) {
+	done := make(chan interface{})
+	err := r.routeConnection(ctx, conn, metadata, N.OnceClose(func(it error) {
 		close(done)
 	}))
+	if err != nil {
+		return err
+	}
 	select {
 	case <-done:
 	case <-r.ctx.Done():
@@ -82,9 +75,10 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		metadata.LastInbound = metadata.Inbound
 		metadata.Inbound = metadata.InboundDetour
 		metadata.InboundDetour = ""
-		injectable.NewConnection(ctx, conn, metadata, onClose)
+		injectable.NewConnectionEx(ctx, conn, metadata, onClose)
 		return nil
 	}
+	conntrack.KillerCheck()
 	metadata.Network = N.NetworkTCP
 	switch metadata.Destination.Fqdn {
 	case mux.Destination.Fqdn:
@@ -96,16 +90,11 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 	case uot.LegacyMagicAddress:
 		return E.New("global UoT (legacy) not supported since sing-box v1.7.0.")
 	}
-	if metadata.InboundType == C.TypeTun && metadata.Protocol == C.ProtocolDNS {
-		N.CloseOnHandshakeFailure(conn, onClose, r.hijackDNSStream(ctx, conn, metadata))
-		return nil
-	}
 	if deadline.NeedAdditionalReadDeadline(conn) {
 		conn = deadline.NewConn(conn)
 	}
-	selectedRule, _, buffers, _, err := r.matchRule(ctx, &metadata, conn, nil)
+	selectedRule, _, buffers, _, err := r.matchRule(ctx, &metadata, false, conn, nil)
 	if err != nil {
-		buf.ReleaseMulti(buffers)
 		return err
 	}
 	var selectedOutbound adapter.Outbound
@@ -118,24 +107,15 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 				buf.ReleaseMulti(buffers)
 				return E.New("outbound not found: ", action.Outbound)
 			}
-		case *R.RuleActionBypass:
-			if action.Outbound == "" {
-				break
-			}
-			var loaded bool
-			selectedOutbound, loaded = r.outbound.Outbound(action.Outbound)
-			if !loaded {
+			if !common.Contains(selectedOutbound.Network(), N.NetworkTCP) {
 				buf.ReleaseMulti(buffers)
-				return E.New("outbound not found: ", action.Outbound)
+				return E.New("TCP is not supported by outbound: ", selectedOutbound.Tag())
 			}
 		case *R.RuleActionReject:
 			buf.ReleaseMulti(buffers)
-			if action.Method == C.RuleActionRejectMethodReply {
-				return E.New("reject method `reply` is not supported for TCP connections")
-			}
 			return action.Error(ctx)
 		case *R.RuleActionHijackDNS:
-			for _, buffer := range slices.Backward(buffers) {
+			for _, buffer := range buffers {
 				conn = bufio.NewCachedConn(conn, buffer)
 			}
 			N.CloseOnHandshakeFailure(conn, onClose, r.hijackDNSStream(ctx, conn, metadata))
@@ -143,78 +123,44 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		}
 	}
 	if selectedRule == nil {
-		selectedOutbound = r.outbound.Default()
+		defaultOutbound := r.outbound.Default()
+		if !common.Contains(defaultOutbound.Network(), N.NetworkTCP) {
+			buf.ReleaseMulti(buffers)
+			return E.New("TCP is not supported by default outbound: ", defaultOutbound.Tag())
+		}
+		selectedOutbound = defaultOutbound
 	}
-	chain, err := resolveOutbound(selectedOutbound, N.NetworkTCP)
-	if err != nil {
-		buf.ReleaseMulti(buffers)
-		return err
-	}
-	for _, buffer := range slices.Backward(buffers) {
+
+	for _, buffer := range buffers {
 		conn = bufio.NewCachedConn(conn, buffer)
 	}
-	if selectedRule != nil {
-		metadata.RouteRule = selectedRule.String()
-	}
-	metadata.RouteOutbound = selectedOutbound.Tag()
-	metadata.OutboundChain = chain
 	for _, tracker := range r.trackers {
 		conn = tracker.RoutedConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
 	}
-	ctx = interrupt.ContextWithIsExternalConnection(ctx, true)
-	onClose = registerInterrupt(chain, conn, onClose)
-	outbound := chain[len(chain)-1]
-	if outboundHandler, isHandler := outbound.(adapter.ConnectionHandler); isHandler {
-		outboundHandler.NewConnection(ctx, conn, metadata, onClose)
+	if r.nekoTracker != nil {
+		conn = r.nekoTracker.RoutedConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
+	}
+	if outboundHandler, isHandler := selectedOutbound.(adapter.ConnectionHandlerEx); isHandler {
+		outboundHandler.NewConnectionEx(ctx, conn, metadata, onClose)
 	} else {
-		r.connection.NewConnection(ctx, outbound, conn, metadata, onClose)
+		r.connection.NewConnection(ctx, selectedOutbound, conn, metadata, onClose)
 	}
 	return nil
 }
 
-func resolveOutbound(outbound adapter.Outbound, network string) ([]adapter.Outbound, error) {
-	chain := []adapter.Outbound{outbound}
-	for {
-		group, isGroup := outbound.(adapter.OutboundGroup)
-		if !isGroup {
-			break
-		}
-		outbound = group.Selected(network)
-		if outbound == nil {
-			return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", group.Tag())
-		}
-		chain = append(chain, outbound)
-	}
-	if !common.Contains(outbound.Network(), network) {
-		return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", outbound.Tag())
-	}
-	return chain, nil
-}
-
-func registerInterrupt(chain []adapter.Outbound, closer io.Closer, onClose N.CloseHandlerFunc) N.CloseHandlerFunc {
-	var removers []func()
-	for _, outbound := range chain {
-		group, isGroup := outbound.(adapter.OutboundGroup)
-		if !isGroup {
-			continue
-		}
-		removers = append(removers, group.AttachConnection(closer))
-	}
-	if len(removers) == 0 {
-		return onClose
-	}
-	return N.AppendClose(onClose, func(it error) {
-		for _, remove := range removers {
-			remove()
-		}
-	})
-}
-
 func (r *Router) RoutePacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext) error {
-	done := make(chan any)
-	r.RoutePacketConnectionEx(ctx, conn, metadata, N.OnceClose(func(it error) {
+	done := make(chan interface{})
+	err := r.routePacketConnection(ctx, conn, metadata, N.OnceClose(func(it error) {
 		close(done)
 	}))
+	if err != nil {
+		conn.Close()
+		if E.IsClosedOrCanceled(err) || R.IsRejected(err) {
+			r.logger.DebugContext(ctx, "connection closed: ", err)
+		} else {
+			r.logger.ErrorContext(ctx, err)
+		}
+	}
 	select {
 	case <-done:
 	case <-r.ctx.Done():
@@ -251,9 +197,11 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		metadata.LastInbound = metadata.Inbound
 		metadata.Inbound = metadata.InboundDetour
 		metadata.InboundDetour = ""
-		injectable.NewPacketConnection(ctx, conn, metadata, onClose)
+		injectable.NewPacketConnectionEx(ctx, conn, metadata, onClose)
 		return nil
 	}
+	conntrack.KillerCheck()
+
 	// TODO: move to UoT
 	metadata.Network = N.NetworkUDP
 
@@ -261,12 +209,9 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	/*if deadline.NeedAdditionalReadDeadline(conn) {
 		conn = deadline.NewPacketConn(bufio.NewNetPacketConn(conn))
 	}*/
-	if metadata.InboundType == C.TypeTun && metadata.Protocol == C.ProtocolDNS {
-		return r.hijackDNSPacket(ctx, conn, nil, metadata, onClose)
-	}
-	selectedRule, _, _, packetBuffers, err := r.matchRule(ctx, &metadata, nil, conn)
+
+	selectedRule, _, _, packetBuffers, err := r.matchRule(ctx, &metadata, false, nil, conn)
 	if err != nil {
-		N.ReleaseMultiPacketBuffer(packetBuffers)
 		return err
 	}
 	var selectedOutbound adapter.Outbound
@@ -280,307 +225,104 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 				N.ReleaseMultiPacketBuffer(packetBuffers)
 				return E.New("outbound not found: ", action.Outbound)
 			}
-		case *R.RuleActionBypass:
-			if action.Outbound == "" {
-				break
-			}
-			var loaded bool
-			selectedOutbound, loaded = r.outbound.Outbound(action.Outbound)
-			if !loaded {
+			if !common.Contains(selectedOutbound.Network(), N.NetworkUDP) {
 				N.ReleaseMultiPacketBuffer(packetBuffers)
-				return E.New("outbound not found: ", action.Outbound)
+				return E.New("UDP is not supported by outbound: ", selectedOutbound.Tag())
 			}
 		case *R.RuleActionReject:
 			N.ReleaseMultiPacketBuffer(packetBuffers)
-			if action.Method == C.RuleActionRejectMethodReply {
-				return E.New("reject method `reply` is not supported for UDP connections")
-			}
 			return action.Error(ctx)
 		case *R.RuleActionHijackDNS:
 			return r.hijackDNSPacket(ctx, conn, packetBuffers, metadata, onClose)
 		}
 	}
 	if selectedRule == nil || selectReturn {
-		selectedOutbound = r.outbound.Default()
+		defaultOutbound := r.outbound.Default()
+		if !common.Contains(defaultOutbound.Network(), N.NetworkUDP) {
+			N.ReleaseMultiPacketBuffer(packetBuffers)
+			return E.New("UDP is not supported by outbound: ", defaultOutbound.Tag())
+		}
+		selectedOutbound = defaultOutbound
 	}
-	chain, err := resolveOutbound(selectedOutbound, N.NetworkUDP)
-	if err != nil {
-		N.ReleaseMultiPacketBuffer(packetBuffers)
-		return err
-	}
-	for _, buffer := range slices.Backward(packetBuffers) {
+	for _, buffer := range packetBuffers {
 		conn = bufio.NewCachedPacketConn(conn, buffer.Buffer, buffer.Destination)
 		N.PutPacketBuffer(buffer)
 	}
-	if selectedRule != nil {
-		metadata.RouteRule = selectedRule.String()
-	}
-	metadata.RouteOutbound = selectedOutbound.Tag()
-	metadata.OutboundChain = chain
 	for _, tracker := range r.trackers {
 		conn = tracker.RoutedPacketConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
 	}
-	if metadata.FakeIP {
-		conn = newFakeIPNATPacketConn(bufio.NewNetPacketConn(conn), metadata.OriginDestination, metadata.Destination)
+	if r.nekoTracker != nil {
+		conn = r.nekoTracker.RoutedPacketConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
 	}
-	ctx = interrupt.ContextWithIsExternalConnection(ctx, true)
-	onClose = registerInterrupt(chain, conn, onClose)
-	outbound := chain[len(chain)-1]
-	if outboundHandler, isHandler := outbound.(adapter.PacketConnectionHandler); isHandler {
-		outboundHandler.NewPacketConnection(ctx, conn, metadata, onClose)
+	if metadata.FakeIP {
+		conn = bufio.NewNATPacketConn(bufio.NewNetPacketConn(conn), metadata.OriginDestination, metadata.Destination)
+	}
+	if outboundHandler, isHandler := selectedOutbound.(adapter.PacketConnectionHandlerEx); isHandler {
+		outboundHandler.NewPacketConnectionEx(ctx, conn, metadata, onClose)
 	} else {
-		r.connection.NewPacketConnection(ctx, outbound, conn, metadata, onClose)
+		r.connection.NewPacketConnection(ctx, selectedOutbound, conn, metadata, onClose)
 	}
 	return nil
 }
 
-func (r *Router) PreMatch(metadata adapter.InboundContext, firstPacket []byte) adapter.PreMatchResult {
-	ctx := log.ContextWithNewID(r.ctx)
-	metadata.PreMatch = true
-	continueResult := adapter.PreMatchResult{Action: adapter.PreMatchContinue}
-	packetDestination := metadata.Destination
-	err := r.prepareMatchMetadata(ctx, &metadata)
+func (r *Router) PreMatch(metadata adapter.InboundContext) error {
+	selectedRule, _, _, _, err := r.matchRule(r.ctx, &metadata, true, nil, nil)
 	if err != nil {
-		return continueResult
+		return err
 	}
-	for currentRuleIndex, currentRule := range r.rules {
-		metadata.ResetRuleCache()
-		if !currentRule.Match(&metadata) {
-			continue
+	if selectedRule == nil {
+		return nil
+	}
+	rejectAction, isReject := selectedRule.Action().(*R.RuleActionReject)
+	if !isReject {
+		return nil
+	}
+	return rejectAction.Error(context.Background())
+}
+
+func (r *Router) matchRule(
+	ctx context.Context, metadata *adapter.InboundContext, preMatch bool,
+	inputConn net.Conn, inputPacketConn N.PacketConn,
+) (
+	selectedRule adapter.Rule, selectedRuleIndex int,
+	buffers []*buf.Buffer, packetBuffers []*N.PacketBuffer, fatalErr error,
+) {
+	if r.processSearcher != nil && metadata.ProcessInfo == nil {
+		var originDestination netip.AddrPort
+		if metadata.OriginDestination.IsValid() {
+			originDestination = metadata.OriginDestination.AddrPort()
+		} else if metadata.Destination.IsIP() {
+			originDestination = metadata.Destination.AddrPort()
 		}
-		ruleDescription := currentRule.String()
-		if ruleDescription != "" {
-			r.logger.DebugContext(ctx, "pre-match[", currentRuleIndex, "] ", currentRule, " => ", currentRule.Action())
+		processInfo, fErr := process.FindProcessInfo(r.processSearcher, ctx, metadata.Network, metadata.Source.AddrPort(), originDestination)
+		if fErr != nil {
+			r.logger.InfoContext(ctx, "failed to search process: ", fErr)
 		} else {
-			r.logger.DebugContext(ctx, "pre-match[", currentRuleIndex, "] => ", currentRule.Action())
-		}
-		switch action := currentRule.Action().(type) {
-		case *R.RuleActionSniff:
-			if metadata.Network == N.NetworkICMP {
-				continue
-			}
-			if metadata.Network != N.NetworkUDP || len(firstPacket) == 0 {
-				return continueResult
-			}
-			if sniff.Skip(&metadata) || metadata.Protocol != "" {
-				continue
-			}
-			if len(action.PacketSniffers) == 0 && len(action.StreamSniffers) > 0 {
-				continue
-			}
-			if slices.Equal(metadata.SnifferNames, action.SnifferNames) && metadata.SniffError != nil {
-				continue
-			}
-			packetSniffers := action.PacketSniffers
-			if len(packetSniffers) == 0 {
-				packetSniffers = defaultPacketSniffers
-			}
-			sniffErr := sniff.PeekPacket(ctx, &metadata, firstPacket, packetSniffers...)
-			metadata.SnifferNames = action.SnifferNames
-			metadata.SniffError = sniffErr
-			if sniffErr != nil {
-				if errors.Is(sniffErr, sniff.ErrNeedMoreData) {
-					return continueResult
+			if processInfo.ProcessPath != "" {
+				if processInfo.User != "" {
+					r.logger.InfoContext(ctx, "found process path: ", processInfo.ProcessPath, ", user: ", processInfo.User)
+				} else if processInfo.UserId != -1 {
+					r.logger.InfoContext(ctx, "found process path: ", processInfo.ProcessPath, ", user id: ", processInfo.UserId)
+				} else {
+					r.logger.InfoContext(ctx, "found process path: ", processInfo.ProcessPath)
 				}
-				continue
-			}
-			if action.OverrideDestination && M.IsDomainName(metadata.Domain) {
-				metadata.Destination = M.Socksaddr{
-					Fqdn: metadata.Domain,
-					Port: metadata.Destination.Port,
+			} else if processInfo.PackageName != "" {
+				r.logger.InfoContext(ctx, "found package name: ", processInfo.PackageName)
+			} else if processInfo.UserId != -1 {
+				if processInfo.User != "" {
+					r.logger.InfoContext(ctx, "found user: ", processInfo.User)
+				} else {
+					r.logger.InfoContext(ctx, "found user id: ", processInfo.UserId)
 				}
 			}
-			if metadata.Domain != "" && metadata.Client != "" {
-				r.logger.DebugContext(ctx, "sniffed packet protocol: ", metadata.Protocol, ", domain: ", metadata.Domain, ", client: ", metadata.Client)
-			} else if metadata.Domain != "" {
-				r.logger.DebugContext(ctx, "sniffed packet protocol: ", metadata.Protocol, ", domain: ", metadata.Domain)
-			} else if metadata.Client != "" {
-				r.logger.DebugContext(ctx, "sniffed packet protocol: ", metadata.Protocol, ", client: ", metadata.Client)
-			} else {
-				r.logger.DebugContext(ctx, "sniffed packet protocol: ", metadata.Protocol)
-			}
-		case *R.RuleActionRouteOptions:
-			applyRouteOptionsOverride(&metadata, action)
-		case *R.RuleActionRoute:
-			applyRouteOptionsOverride(&metadata, &action.RuleActionRouteOptions)
-			return r.preMatchFlow(ctx, &metadata, packetDestination, currentRule, action.Outbound)
-		case *R.RuleActionBypass:
-			applyRouteOptionsOverride(&metadata, &action.RuleActionRouteOptions)
-			if action.Outbound == "" {
-				if metadata.Destination.IsDomain() || metadata.Destination != packetDestination {
-					return continueResult
-				}
-				return adapter.PreMatchResult{Action: adapter.PreMatchBypass}
-			}
-			if metadata.Destination.IsDomain() || metadata.Destination != packetDestination {
-				return r.preMatchFlow(ctx, &metadata, packetDestination, currentRule, action.Outbound)
-			}
-			result := r.preMatchFlow(ctx, &metadata, packetDestination, currentRule, action.Outbound)
-			if result.Action != adapter.PreMatchFlow {
-				return adapter.PreMatchResult{Action: adapter.PreMatchBypass}
-			}
-			result.Action = adapter.PreMatchBypass
-			return result
-		case *R.RuleActionReject:
-			rejectErr := action.Error(r.ctx)
-			if rejectErr == nil && metadata.Network == N.NetworkICMP {
-				return continueResult
-			}
-			if errors.Is(rejectErr, R.ErrDrop) {
-				return adapter.PreMatchResult{Action: adapter.PreMatchDrop}
-			}
-			return adapter.PreMatchResult{Action: adapter.PreMatchReject}
-		case *R.RuleActionHijackDNS:
-			if metadata.Network != N.NetworkUDP {
-				return continueResult
-			}
-			return adapter.PreMatchResult{Action: adapter.PreMatchHijackDNS}
-		case *R.RuleActionResolve:
-			resolveErr := r.actionResolve(adapter.WithContext(ctx, &metadata), &metadata, action)
-			if resolveErr != nil {
-				r.logger.DebugContext(ctx, "pre-match[", currentRuleIndex, "] ", currentRule, " => ", action, ": ", resolveErr)
-				return adapter.PreMatchResult{Action: adapter.PreMatchReject}
-			}
-		default:
-			return continueResult
-		}
-	}
-	return r.preMatchFlow(ctx, &metadata, packetDestination, nil, "")
-}
-
-func applyRouteOptionsOverride(metadata *adapter.InboundContext, routeOptions *R.RuleActionRouteOptions) {
-	if routeOptions.OverrideAddress.IsValid() {
-		metadata.Destination = M.Socksaddr{
-			Addr: routeOptions.OverrideAddress.Addr,
-			Port: metadata.Destination.Port,
-			Fqdn: routeOptions.OverrideAddress.Fqdn,
-		}
-	}
-	if routeOptions.OverridePort > 0 {
-		metadata.Destination = M.Socksaddr{
-			Addr: metadata.Destination.Addr,
-			Port: routeOptions.OverridePort,
-			Fqdn: metadata.Destination.Fqdn,
-		}
-	}
-	if routeOptions.UDPTimeout > 0 {
-		metadata.UDPTimeout = routeOptions.UDPTimeout
-	}
-}
-
-func (r *Router) preMatchFlow(ctx context.Context, metadata *adapter.InboundContext, packetDestination M.Socksaddr, matchedRule adapter.Rule, outboundTag string) adapter.PreMatchResult {
-	continueResult := adapter.PreMatchResult{Action: adapter.PreMatchContinue}
-	var outbound adapter.Outbound
-	if outboundTag == "" {
-		outbound = r.outbound.Default()
-	} else {
-		var loaded bool
-		outbound, loaded = r.outbound.Outbound(outboundTag)
-		if !loaded {
-			return continueResult
-		}
-	}
-	chain, err := resolveOutbound(outbound, metadata.Network)
-	if err != nil {
-		return continueResult
-	}
-	outbound = chain[len(chain)-1]
-	flowOutbound, isFlowOutbound := outbound.(adapter.FlowOutbound)
-	if !isFlowOutbound {
-		return continueResult
-	}
-	flowAction := flowOutbound.PreMatchFlow(metadata.Network, metadata.Destination.Addr)
-	if flowAction != adapter.PreMatchFlow {
-		return adapter.PreMatchResult{Action: flowAction, Outbound: outbound}
-	}
-	result := adapter.PreMatchResult{Action: adapter.PreMatchFlow, Outbound: outbound}
-	if metadata.Network == N.NetworkUDP {
-		if metadata.UDPTimeout > 0 {
-			result.UDPTimeout = metadata.UDPTimeout
-		} else {
-			protocol := metadata.Protocol
-			if protocol == "" {
-				protocol = C.PortProtocols[metadata.Destination.Port]
-			}
-			if protocol != "" {
-				result.UDPTimeout = C.ProtocolTimeouts[protocol]
-			}
-		}
-	}
-	if metadata.Destination.IsDomain() {
-		if !metadata.FakeIP {
-			return continueResult
-		}
-		var newDestination netip.Addr
-		for _, address := range metadata.DestinationAddresses {
-			if address.Is4() == packetDestination.IsIPv4() {
-				newDestination = address
-				break
-			}
-		}
-		if !newDestination.IsValid() {
-			if len(metadata.DestinationAddresses) == 0 {
-				r.logger.WarnContext(ctx, "pre-match: reject ", metadata.Network, " connection from ", metadata.Source.AddrString(), " to fake destination ", metadata.Destination.Fqdn, ": a resolve action is required before routing to outbound/", outbound.Type(), "[", outbound.Tag(), "]")
-			} else {
-				r.logger.DebugContext(ctx, "pre-match: reject ", metadata.Network, " connection from ", metadata.Source.AddrString(), " to fake destination ", metadata.Destination.Fqdn, ": no resolved address for this address family")
-			}
-			return adapter.PreMatchResult{Action: adapter.PreMatchReject}
-		}
-		flowAction = flowOutbound.PreMatchFlow(metadata.Network, newDestination)
-		if flowAction != adapter.PreMatchFlow {
-			return adapter.PreMatchResult{Action: flowAction, Outbound: outbound}
-		}
-		result.Destination = netip.AddrPortFrom(newDestination, metadata.Destination.Port)
-	} else if metadata.Destination != packetDestination {
-		result.Destination = metadata.Destination.AddrPort()
-	}
-	metadata.OutboundChain = chain
-	metadataCopy := *metadata
-	result.NewTracker = func() tun.FlowTracker {
-		r.logger.InfoContext(ctx, "pre-match: forward ", metadataCopy.Network, " connection from ", metadataCopy.Source.AddrString(), " to ", metadataCopy.Destination.AddrString(), " via outbound/", outbound.Type(), "[", outbound.Tag(), "]")
-		flowTrackers := make([]tun.FlowTracker, 0, len(r.trackers)+2)
-		flowTrackers = append(flowTrackers, newFlowLogger(ctx, r.logger, metadataCopy, outbound))
-		flowInterrupter := newFlowInterrupter(chain)
-		if flowInterrupter != nil {
-			flowTrackers = append(flowTrackers, flowInterrupter)
-		}
-		for _, tracker := range r.trackers {
-			flowTracker := tracker.RoutedFlow(ctx, metadataCopy, matchedRule, outbound)
-			if flowTracker != nil {
-				flowTrackers = append(flowTrackers, flowTracker)
-			}
-		}
-		if len(flowTrackers) == 1 {
-			return flowTrackers[0]
-		}
-		return &multiFlowTracker{trackers: flowTrackers}
-	}
-	return result
-}
-
-func (r *Router) prepareMatchMetadata(ctx context.Context, metadata *adapter.InboundContext) error {
-	r.searchProcessInfo(ctx, metadata)
-	if r.neighborResolver != nil && metadata.SourceMACAddress == nil && metadata.Source.Addr.IsValid() {
-		mac, macFound := r.neighborResolver.LookupMAC(metadata.Source.Addr)
-		if macFound {
-			metadata.SourceMACAddress = mac
-		}
-		hostname, hostnameFound := r.neighborResolver.LookupHostname(metadata.Source.Addr)
-		if hostnameFound {
-			metadata.SourceHostname = hostname
-			if macFound {
-				r.logger.InfoContext(ctx, "found neighbor: ", mac, ", hostname: ", hostname)
-			} else {
-				r.logger.InfoContext(ctx, "found neighbor hostname: ", hostname)
-			}
-		} else if macFound {
-			r.logger.InfoContext(ctx, "found neighbor: ", mac)
+			metadata.ProcessInfo = processInfo
 		}
 	}
 	if metadata.Destination.Addr.IsValid() && r.dnsTransport.FakeIP() != nil && r.dnsTransport.FakeIP().Store().Contains(metadata.Destination.Addr) {
 		domain, loaded := r.dnsTransport.FakeIP().Store().Lookup(metadata.Destination.Addr)
 		if !loaded {
-			return E.New("missing fakeip record, try enable `experimental.cache_file`")
+			fatalErr = E.New("missing fakeip record, try enable `experimental.cache_file`")
+			return
 		}
 		if domain != "" {
 			metadata.OriginDestination = metadata.Destination
@@ -589,15 +331,13 @@ func (r *Router) prepareMatchMetadata(ctx context.Context, metadata *adapter.Inb
 				Port: metadata.Destination.Port,
 			}
 			metadata.FakeIP = true
-			metadata.ECHPublicName = r.dns.LookupECHPublicName(domain)
 			r.logger.DebugContext(ctx, "found fakeip domain: ", domain)
 		}
 	} else if metadata.Domain == "" {
 		domain, loaded := r.dns.LookupReverseMapping(metadata.Destination.Addr)
 		if loaded {
 			metadata.Domain = domain
-			metadata.ECHPublicName = r.dns.LookupECHPublicName(domain)
-			r.logger.DebugContext(ctx, "found reverse mapped domain: ", metadata.Domain)
+			r.logger.DebugContext(ctx, "found reserve mapped domain: ", metadata.Domain)
 		}
 	}
 	if metadata.Destination.IsIPv4() {
@@ -605,19 +345,36 @@ func (r *Router) prepareMatchMetadata(ctx context.Context, metadata *adapter.Inb
 	} else if metadata.Destination.IsIPv6() {
 		metadata.IPVersion = 6
 	}
-	return nil
-}
 
-func (r *Router) matchRule(
-	ctx context.Context, metadata *adapter.InboundContext,
-	inputConn net.Conn, inputPacketConn N.PacketConn,
-) (
-	selectedRule adapter.Rule, selectedRuleIndex int,
-	buffers []*buf.Buffer, packetBuffers []*N.PacketBuffer, fatalErr error,
-) {
-	fatalErr = r.prepareMatchMetadata(ctx, metadata)
-	if fatalErr != nil {
-		return
+	//nolint:staticcheck
+	if metadata.InboundOptions != common.DefaultValue[option.InboundOptions]() {
+		if !preMatch && metadata.InboundOptions.SniffEnabled {
+			newBuffer, newPackerBuffers, newErr := r.actionSniff(ctx, metadata, &R.RuleActionSniff{
+				OverrideDestination: metadata.InboundOptions.SniffOverrideDestination,
+				Timeout:             time.Duration(metadata.InboundOptions.SniffTimeout),
+			}, inputConn, inputPacketConn, nil, nil)
+			if newBuffer != nil {
+				buffers = []*buf.Buffer{newBuffer}
+			} else if len(newPackerBuffers) > 0 {
+				packetBuffers = newPackerBuffers
+			}
+			if newErr != nil {
+				fatalErr = newErr
+				return
+			}
+		}
+		if C.DomainStrategy(metadata.InboundOptions.DomainStrategy) != C.DomainStrategyAsIS {
+			fatalErr = r.actionResolve(ctx, metadata, &R.RuleActionResolve{
+				Strategy: C.DomainStrategy(metadata.InboundOptions.DomainStrategy),
+			})
+			if fatalErr != nil {
+				return
+			}
+		}
+		if metadata.InboundOptions.UDPDisableDomainUnmapping {
+			metadata.UDPDisableDomainUnmapping = true
+		}
+		metadata.InboundOptions = option.InboundOptions{}
 	}
 
 match:
@@ -626,11 +383,23 @@ match:
 		if !currentRule.Match(metadata) {
 			continue
 		}
-		ruleDescription := currentRule.String()
-		if ruleDescription != "" {
-			r.logger.DebugContext(ctx, "match[", currentRuleIndex, "] ", currentRule, " => ", currentRule.Action())
+		if !preMatch {
+			ruleDescription := currentRule.String()
+			if ruleDescription != "" {
+				r.logger.DebugContext(ctx, "match[", currentRuleIndex, "] ", currentRule, " => ", currentRule.Action())
+			} else {
+				r.logger.DebugContext(ctx, "match[", currentRuleIndex, "] => ", currentRule.Action())
+			}
 		} else {
-			r.logger.DebugContext(ctx, "match[", currentRuleIndex, "] => ", currentRule.Action())
+			switch currentRule.Action().Type() {
+			case C.RuleActionTypeReject:
+				ruleDescription := currentRule.String()
+				if ruleDescription != "" {
+					r.logger.DebugContext(ctx, "pre-match[", currentRuleIndex, "] ", currentRule, " => ", currentRule.Action())
+				} else {
+					r.logger.DebugContext(ctx, "pre-match[", currentRuleIndex, "] => ", currentRule.Action())
+				}
+			}
 		}
 		var routeOptions *R.RuleActionRouteOptions
 		switch action := currentRule.Action().(type) {
@@ -638,10 +407,6 @@ match:
 			routeOptions = &action.RuleActionRouteOptions
 		case *R.RuleActionRouteOptions:
 			routeOptions = action
-		case *R.RuleActionBypass:
-			if action.Outbound != "" {
-				routeOptions = &action.RuleActionRouteOptions
-			}
 		}
 		if routeOptions != nil {
 			// TODO: add nat
@@ -649,11 +414,28 @@ match:
 				metadata.RouteOriginalDestination = metadata.Destination
 			}
 			if routeOptions.OverrideAddress.IsValid() {
+				metadata.Destination = M.Socksaddr{
+					Addr: routeOptions.OverrideAddress.Addr,
+					Port: metadata.Destination.Port,
+					Fqdn: routeOptions.OverrideAddress.Fqdn,
+				}
 				metadata.DestinationAddresses = nil
 			}
-			applyRouteOptionsOverride(metadata, routeOptions)
+			if routeOptions.OverridePort > 0 {
+				metadata.Destination = M.Socksaddr{
+					Addr: metadata.Destination.Addr,
+					Port: routeOptions.OverridePort,
+					Fqdn: metadata.Destination.Fqdn,
+				}
+			}
 			if routeOptions.NetworkStrategy != nil {
 				metadata.NetworkStrategy = routeOptions.NetworkStrategy
+			}
+			if len(routeOptions.NetworkType) > 0 {
+				metadata.NetworkType = routeOptions.NetworkType
+			}
+			if len(routeOptions.FallbackNetworkType) > 0 {
+				metadata.FallbackNetworkType = routeOptions.FallbackNetworkType
 			}
 			if routeOptions.FallbackDelay != 0 {
 				metadata.FallbackDelay = routeOptions.FallbackDelay
@@ -674,22 +456,24 @@ match:
 			if routeOptions.TLSRecordFragment {
 				metadata.TLSRecordFragment = true
 			}
-			if routeOptions.TLSSpoof != "" {
-				metadata.TLSSpoof = routeOptions.TLSSpoof
-				metadata.TLSSpoofMethod = routeOptions.TLSSpoofMethod
-			}
 		}
 		switch action := currentRule.Action().(type) {
 		case *R.RuleActionSniff:
-			newBuffer, newPacketBuffers, newErr := r.actionSniff(ctx, metadata, action, inputConn, inputPacketConn, buffers, packetBuffers)
-			if newBuffer != nil {
-				buffers = append(buffers, newBuffer)
-			} else if len(newPacketBuffers) > 0 {
-				packetBuffers = append(packetBuffers, newPacketBuffers...)
-			}
-			if newErr != nil {
-				fatalErr = newErr
-				return
+			if !preMatch {
+				newBuffer, newPacketBuffers, newErr := r.actionSniff(ctx, metadata, action, inputConn, inputPacketConn, buffers, packetBuffers)
+				if newBuffer != nil {
+					buffers = append(buffers, newBuffer)
+				} else if len(newPacketBuffers) > 0 {
+					packetBuffers = append(packetBuffers, newPacketBuffers...)
+				}
+				if newErr != nil {
+					fatalErr = newErr
+					return
+				}
+			} else {
+				selectedRule = currentRule
+				selectedRuleIndex = currentRuleIndex
+				break match
 			}
 		case *R.RuleActionResolve:
 			fatalErr = r.actionResolve(ctx, metadata, action)
@@ -700,16 +484,8 @@ match:
 		actionType := currentRule.Action().Type()
 		if actionType == C.RuleActionTypeRoute ||
 			actionType == C.RuleActionTypeReject ||
-			actionType == C.RuleActionTypeHijackDNS {
-			selectedRule = currentRule
-			selectedRuleIndex = currentRuleIndex
-			break match
-		}
-		if actionType == C.RuleActionTypeBypass {
-			bypassAction := currentRule.Action().(*R.RuleActionBypass)
-			if bypassAction.Outbound == "" {
-				continue match
-			}
+			actionType == C.RuleActionTypeHijackDNS ||
+			(actionType == C.RuleActionTypeSniff && preMatch) {
 			selectedRule = currentRule
 			selectedRuleIndex = currentRuleIndex
 			break match
@@ -762,6 +538,7 @@ func (r *Router) actionSniff(
 		metadata.SnifferNames = action.SnifferNames
 		metadata.SniffError = err
 		if err == nil {
+			//goland:noinspection GoDeprecation
 			if action.OverrideDestination && M.IsDomainName(metadata.Domain) {
 				metadata.Destination = M.Socksaddr{
 					Fqdn: metadata.Domain,
@@ -795,7 +572,15 @@ func (r *Router) actionSniff(
 		if len(action.PacketSniffers) > 0 {
 			packetSniffers = action.PacketSniffers
 		} else {
-			packetSniffers = defaultPacketSniffers
+			packetSniffers = []sniff.PacketSniffer{
+				sniff.DomainNameQuery,
+				sniff.QUICClientHello,
+				sniff.STUNMessage,
+				sniff.UTP,
+				sniff.UDPTracker,
+				sniff.DTLSRecord,
+				sniff.NTP,
+			}
 		}
 		var err error
 		for _, packetBuffer := range inputPacketBuffers {
@@ -822,6 +607,7 @@ func (r *Router) actionSniff(
 			}
 			goto finally
 		}
+		packetBuffers = inputPacketBuffers
 		for {
 			var (
 				sniffBuffer = buf.NewPacket()
@@ -847,7 +633,7 @@ func (r *Router) actionSniff(
 			}
 			if err != nil {
 				sniffBuffer.Release()
-				if !E.IsTimeout(err) {
+				if !errors.Is(err, context.DeadlineExceeded) {
 					fatalErr = err
 					return
 				}
@@ -884,6 +670,7 @@ func (r *Router) actionSniff(
 		}
 	finally:
 		if err == nil {
+			//goland:noinspection GoDeprecation
 			if action.OverrideDestination && M.IsDomainName(metadata.Domain) {
 				metadata.Destination = M.Socksaddr{
 					Fqdn: metadata.Domain,
@@ -905,7 +692,7 @@ func (r *Router) actionSniff(
 }
 
 func (r *Router) actionResolve(ctx context.Context, metadata *adapter.InboundContext, action *R.RuleActionResolve) error {
-	if metadata.Destination.IsDomain() {
+	if metadata.Destination.IsFqdn() {
 		var transport adapter.DNSTransport
 		if action.Server != "" {
 			var loaded bool
@@ -915,13 +702,11 @@ func (r *Router) actionResolve(ctx context.Context, metadata *adapter.InboundCon
 			}
 		}
 		addresses, err := r.dns.Lookup(adapter.WithContext(ctx, metadata), metadata.Destination.Fqdn, adapter.DNSQueryOptions{
-			Transport:              transport,
-			Strategy:               action.Strategy,
-			DisableCache:           action.DisableCache,
-			DisableOptimisticCache: action.DisableOptimisticCache,
-			RewriteTTL:             action.RewriteTTL,
-			Timeout:                action.Timeout,
-			ClientSubnet:           action.ClientSubnet,
+			Transport:    transport,
+			Strategy:     action.Strategy,
+			DisableCache: action.DisableCache,
+			RewriteTTL:   action.RewriteTTL,
+			ClientSubnet: action.ClientSubnet,
 		})
 		if err != nil {
 			return err

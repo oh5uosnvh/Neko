@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="switch_track_off">#CBD5E1</color>
+    <color name="switch_checked_green">#34D399</color>
+</resources>

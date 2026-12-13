@@ -1,11 +1,19 @@
 package io.nekohasekai.sagernet.ipinfo
 
+import android.net.DnsResolver
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import com.google.common.net.InetAddresses
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.bg.proto.LatencySettings
+import io.nekohasekai.sagernet.bg.proto.awaitLatencyCallback
+import io.nekohasekai.sagernet.bg.proto.latencyBlocking
 import io.nekohasekai.sagernet.database.DataStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +25,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Credentials
 import okhttp3.Dns
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -37,6 +46,7 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -97,6 +107,13 @@ object IpInfoStore {
     private const val MAX_OWNER_CACHE_SIZE = 512
 
     private val ownerCache = ConcurrentHashMap<String, Pair<Long, IpOwner>>()
+
+    // Group DoH may use the same host for every worker. OkHttp's default async
+    // limit of five calls per host would serialize most of the batch.
+    private val latencyDnsDispatcher = Dispatcher().apply {
+        maxRequests = LatencySettings.MAX_CONCURRENCY
+        maxRequestsPerHost = LatencySettings.MAX_CONCURRENCY
+    }
 
     private val client = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
@@ -474,9 +491,13 @@ object IpInfoStore {
      * send the node hostname to system DNS. With no group DNS, prefer [SagerNet.underlyingNetwork]
      * to bypass TUN FakeDNS poisoning and reject non-usable/FakeIP answers.
      */
-    suspend fun resolveEntry(host: String, groupDns: List<String>): String? {
+    suspend fun resolveEntry(host: String, groupDns: List<String>, timeoutMs: Int? = null): String? {
         literal(host)?.let { return it }
         val name = dnsName(host) ?: return null
+        if (groupDns.isEmpty() && timeoutMs != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return lookupEntryAsync(name).orEmpty().asSequence().mapNotNull { it.hostAddress?.let(::literal) }
+                .firstOrNull(::isUsableEntryIp)
+        }
         if (groupDns.isEmpty()) return withContext(Dispatchers.IO) {
             // Prefer the physical underlying network so active TUN FakeDNS cannot return 198.18.x.x.
             val addresses = runCatching {
@@ -488,11 +509,15 @@ object IpInfoStore {
                 .mapNotNull { it.hostAddress?.let(::literal) }
                 .firstOrNull(::isUsableEntryIp)
         }
-        val (dohClient, boundUnderlying) = directDohClient()
+        fun OkHttpClient.forLatency(): OkHttpClient = if (timeoutMs == null) this else newBuilder()
+            .dispatcher(latencyDnsDispatcher).callTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build()
+        val (primaryClient, boundUnderlying) = directDohClient()
+        val dohClient = primaryClient.forLatency()
         // WHY: Some Android OEM ROMs or Always-On VPN policies reject direct physical socketFactory
         // calls from the UI process; fall back to default routing (still rejecting FakeIP/bogons).
-        val fallbackDohClient by lazy { customCaClient(timeoutSeconds = 6L) }
-        return withTimeoutOrNull(14000L) {
+        val fallbackDohClient by lazy { customCaClient(timeoutSeconds = 6L).forLatency() }
+        val deadline = timeoutMs?.let { SystemClock.elapsedRealtime() + it }
+        return withTimeoutOrNull(timeoutMs?.toLong() ?: 14000L) {
             for (endpoint in groupDns.distinct()) {
                 val url = groupDohUrl(endpoint)
                 if (url != null) {
@@ -511,7 +536,9 @@ object IpInfoStore {
                         }
                     }
                 } else {
-                    resolveEntryViaSingBoxDns(name, endpoint)?.let {
+                    val remaining = deadline?.let { (it - SystemClock.elapsedRealtime()).toInt() }
+                    if (remaining != null && remaining <= 0) return@withTimeoutOrNull null
+                    resolveEntryViaSingBoxDns(name, endpoint, remaining)?.let {
                         return@withTimeoutOrNull it
                     }
                 }
@@ -520,11 +547,29 @@ object IpInfoStore {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
+    internal suspend fun lookupEntryAsync(name: String): List<InetAddress>? {
+        val signal = CancellationSignal()
+        return awaitLatencyCallback(signal::cancel) { complete ->
+            DnsResolver.getInstance().query(
+                moe.matsuri.nb4a.net.LocalResolverImpl.resolvePhysicalNetwork(), name,
+                DnsResolver.FLAG_NO_RETRY, Executor { it.run() }, signal,
+                object : DnsResolver.Callback<List<InetAddress>> {
+                    override fun onAnswer(answer: List<InetAddress>, rcode: Int) {
+                        complete(answer.takeIf { rcode == 0 })
+                    }
+
+                    override fun onError(error: DnsResolver.DnsException) { complete(null) }
+                },
+            )
+        }
+    }
+
     /**
      * Resolves [name] through non-HTTPS group DNS schemes (`h3://`, `tls://`, `quic://`, `tcp://`,
      * `udp://`) using an ephemeral `sing-box` test DNS instance.
      */
-    private suspend fun resolveEntryViaSingBoxDns(name: String, endpoint: String): String? =
+    private suspend fun resolveEntryViaSingBoxDns(name: String, endpoint: String, timeoutMs: Int?): String? =
         withContext(Dispatchers.IO) {
             val parsedGroupServer = runCatching {
                 moe.matsuri.nb4a.SingBoxDnsServerParser.parseGroupNodeDns(endpoint, "dns-group")
@@ -548,7 +593,12 @@ object IpInfoStore {
                     }
                 )
             }
-            val configJson = moe.matsuri.nb4a.utils.JavaUtil.gson.toJson(options.asMap())
+            resolveScopedEntry(name, moe.matsuri.nb4a.utils.JavaUtil.gson.toJson(options.asMap()), "dns-group", timeoutMs)
+        }
+
+    internal suspend fun resolveScopedEntry(host: String, configJson: String, tag: String, timeoutMs: Int?): String? =
+        withContext(Dispatchers.IO) {
+            val name = dnsName(host) ?: return@withContext null
             var testBox: libcore.BoxInstance? = null
             try {
                 testBox = libcore.Libcore.newTestSingBoxInstance(
@@ -556,9 +606,17 @@ object IpInfoStore {
                     moe.matsuri.nb4a.net.LocalResolverImpl,
                 )
                 testBox.start()
-                val resolved = testBox.lookupDomainWithTag(name, "dns-group", 6000)
+                val box = testBox
+                val resolved = if (timeoutMs == null) box.lookupDomainWithTag(name, tag, 6000) else {
+                    val cancel = libcore.Libcore.newLatencyCancellation()
+                    latencyBlocking(cancel::cancel) {
+                        box.lookupDomainWithTagCancellable(name, tag, timeoutMs, cancel)
+                    }
+                }
                 literal(resolved)?.takeIf(::isUsableEntryIp)
-            } catch (_: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 null
             } finally {
                 runCatching { testBox?.close() }

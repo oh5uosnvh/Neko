@@ -1,16 +1,21 @@
 package io.nekohasekai.sagernet
 
-const val CONNECTION_TEST_URL = "http://cp.cloudflare.com/"
 
 object Key {
 
     const val DB_PUBLIC = "configuration.db"
     const val DB_PROFILE = "sager_net.db"
 
+    const val WEBDAV_SERVER = "webdavServer"
+    const val WEBDAV_USERNAME = "webdavUsername"
+    const val WEBDAV_PASSWORD = "webdavPassword"
+    const val WEBDAV_PATH = "webdavPath"
+
     const val PERSIST_ACROSS_REBOOT = "isAutoConnect"
 
     const val APP_EXPERT = "isExpert"
     const val APP_THEME = "appTheme"
+    const val APP_THEME_PALETTE = "appThemePalette"
     const val NIGHT_THEME = "nightTheme"
     const val SERVICE_MODE = "serviceMode"
     const val MODE_VPN = "vpn"
@@ -44,12 +49,9 @@ object Key {
     const val APPEND_HTTP_PROXY = "appendHttpProxy"
 
     const val CONNECTION_TEST_URL = "connectionTestURL"
-
-    const val SPEED_TEST_MODE = "speedTestMode"
-    const val SPEED_TEST_TIMEOUT_MS = "speedTestTimeoutMs"
-    const val SPEED_TEST_SERVER_LIST_URL = "speedTestServerListURL"
-    const val SPEED_TEST_FALLBACK_SERVER_LIST_URL = "speedTestFallbackServerListURL"
-    const val SIMPLE_DOWNLOAD_URL = "simpleDownloadURL"
+    const val GROUP_CONNECTION_TEST_URL = "groupConnectionTestURL"
+    const val CONNECTION_TEST_CUSTOM_URL = "connectionTestExplicitCustomURL"
+    const val CONNECTION_TEST_TIMEOUT = "connectionTestTimeoutMs"
 
     const val NETWORK_CHANGE_RESET_CONNECTIONS = "networkChangeResetConnections"
     const val WAKE_RESET_CONNECTIONS = "wakeResetConnections"
@@ -59,13 +61,14 @@ object Key {
     const val MTU = "mtu"
     const val ALWAYS_SHOW_ADDRESS = "alwaysShowAddress"
     const val HIDE_NODE_ADDRESS = "hideNodeAddress"
+    const val HIDE_TOPOLOGY_INFORMATION = "hideTopologyInformation"
     const val SHOW_NODE_IP_OWNER = "showNodeIpOwner"
 
     // Protocol Settings
     const val GLOBAL_ALLOW_INSECURE = "globalAllowInsecure"
 
     const val ACQUIRE_WAKE_LOCK = "acquireWakeLock"
-    const val SHOW_BOTTOM_BAR = "showBottomBar"
+    const val HIDE_FROM_RECENT_APPS = "hideFromRecentApps"
 
     const val ALLOW_INSECURE_ON_REQUEST = "allowInsecureOnRequest"
     const val ALLOW_FAKETCP_ROOT = "allowFakeTcpRoot"
@@ -164,6 +167,7 @@ object Key {
     const val SUBSCRIPTION_AUTO_UPDATE = "subscriptionAutoUpdate"
     const val SUBSCRIPTION_AUTO_UPDATE_DELAY = "subscriptionAutoUpdateDelay"
     const val SUBSCRIPTION_NODE_DNS = "subscriptionNodeDns"
+    const val GROUP_DIRECT_DNS = "groupDirectDns"
     const val SUBSCRIPTION_AUTO_ADOPT_NODE_DNS = "subscriptionAutoAdoptNodeDns"
 
     //
@@ -195,8 +199,9 @@ object GroupOrder {
     const val ORIGIN = 0
     const val BY_NAME = 1
     const val BY_DELAY = 2
-    const val BY_DOWNLOAD_SPEED = 3
-    const val BY_UPLOAD_SPEED = 4
+    const val CUSTOM = 3
+    // A user drag overrides template order until Custom order is selected again.
+    const val CUSTOM_MANUAL = 4
 }
 
 object Action {

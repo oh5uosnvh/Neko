@@ -254,6 +254,7 @@
     <string name="insecure">不安全</string>
     <string name="deprecated">已被取代</string>
     <string name="no_proxies_found_in_subscription">未在此訂閱中找到代理</string>
+    <string name="node_file_import_summary">已匯入 %1$d 個檔案、%2$d 個節點；略過 %3$d 個檔案</string>
     <string name="no_proxies_found_in_file">未在此檔案中找到代理</string>
     <string name="no_proxies_found_in_clipboard">未在剪貼簿中找到代理</string>
     <string name="deduplication">重複資料刪除</string>
@@ -417,4 +418,6 @@
     <string name="backup_summary">如果路由規則不與設定檔一起備份，則自訂出站將丟失。</string>
     <string name="backup_not_file">不是一個備份檔案，預計 .json，但 %s</string>
     <string name="packet_encoding">封包編碼</string>
+    <string name="hide_from_recent_apps">從最近任務中隱藏</string>
+    <string name="hide_from_recent_apps_summary">應用在後臺執行時，在最近任務中隱藏</string>
 </resources>

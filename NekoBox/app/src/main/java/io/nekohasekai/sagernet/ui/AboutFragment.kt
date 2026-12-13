@@ -30,7 +30,6 @@ import libcore.Libcore
 import moe.matsuri.nb4a.plugin.Plugins
 import androidx.core.net.toUri
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.database.DataStore
 import moe.matsuri.nb4a.utils.Util
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,17 +41,18 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
 
         ViewCompat.setOnApplyWindowInsetsListener(view, ListListener)
         toolbar.setTitle(R.string.menu_about)
-
-        childFragmentManager.beginTransaction()
-            .replace(R.id.about_fragment_holder, AboutContent())
-            .commitAllowingStateLoss()
-
-
+        if (childFragmentManager.findFragmentById(R.id.about_fragment_holder) == null) {
+            childFragmentManager.beginTransaction()
+                .add(R.id.about_fragment_holder, AboutContent())
+                .commit()
+        }
     }
 
     class AboutContent : MaterialAboutFragment() {
 
         private val checkingUpdate = AtomicBoolean(false)
+
+        override fun shouldAnimate() = false
 
         val requestIgnoreBatteryOptimizations = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -73,15 +73,16 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                             MaterialAboutActionItem.Builder()
                                 .icon(R.drawable.ic_baseline_update_24)
                                 .text(R.string.app_version)
-                                .subText(SagerNet.appVersionNameForDisplay)
+                                .subText(AppUpdatePolicy.projectVersion(BuildConfig.VERSION_NAME))
                                 .setOnClickAction {
-                                    openReleaseUrl(context ?: activityContext, AppUpdatePolicy.RELEASES_PAGE_URL)
+                                    openBrowser(context ?: activityContext, AppUpdatePolicy.REPOSITORY_URL)
                                 }
                                 .build())
                         .addItem(
                             MaterialAboutActionItem.Builder()
                                 .icon(R.drawable.ic_baseline_update_24)
                                 .text(R.string.check_update_release)
+                                .subText(R.string.about_project_name)
                                 .setOnClickAction {
                                     checkUpdate()
                                 }
@@ -91,12 +92,6 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                                 .icon(R.drawable.ic_baseline_layers_24)
                                 .text(activityContext.getString(R.string.version_x, "sing-box"))
                                 .subText(Libcore.versionBox())
-                                .build())
-                        .addItem(
-                            MaterialAboutActionItem.Builder()
-                                .icon(R.drawable.ic_baseline_layers_24)
-                                .text(activityContext.getString(R.string.version_x, "mihomo"))
-                                .subText(Libcore.mihomoVersion())
                                 .build())
                         .apply {
                             PackageCache.awaitLoadSync()
@@ -159,8 +154,9 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                         .addItem(
                             MaterialAboutActionItem.Builder()
                                 .icon(R.drawable.ic_action_dns)
-                                .text(R.string.branch_desc)
+                                .text(R.string.about_project_name)
                                 .subText(R.string.branch_desc_detail)
+                                .setOnClickAction { openBrowser(context ?: activityContext, AppUpdatePolicy.REPOSITORY_URL) }
                                 .build())
                         .addItem(
                             MaterialAboutActionItem.Builder()
@@ -176,7 +172,11 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
         override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
             super.onViewCreated(view, savedInstanceState)
 
+            // The parent measures all three cards and owns their shared scroll offset.
+            view.layoutParams.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
             view.findViewById<RecyclerView>(R.id.mal_recyclerview).apply {
+                layoutParams.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                isNestedScrollingEnabled = false
                 overScrollMode = RecyclerView.OVER_SCROLL_NEVER
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 // WHY: material-about-library inflates its own CardView items internally with a
@@ -185,22 +185,19 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                     override fun onChildViewAttachedToWindow(child: View) {
                         val card = child as? androidx.cardview.widget.CardView ?: return
                         val ctx = child.context
-                        val density = ctx.resources.displayMetrics.density
-                        card.cardElevation = 0f
-                        card.maxCardElevation = 0f
-                        card.radius = 14f * density
+                        val elevation = ctx.resources.getDimension(R.dimen.day_card_elevation)
+                        card.maxCardElevation = elevation
+                        card.cardElevation = elevation
+                        card.radius = ctx.resources.getDimension(R.dimen.ui_unified_card_radius)
                         card.setCardBackgroundColor(
-                            androidx.core.content.ContextCompat.getColor(ctx, R.color.surge_surface)
+                            androidx.core.content.ContextCompat.getColor(ctx, R.color.pre26_card_surface)
                         )
-                        (card.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.apply {
-                            val horizontal = (12f * density).toInt()
-                            marginStart = horizontal
-                            marginEnd = horizontal
-                        }
-                        if (card is com.google.android.material.card.MaterialCardView) {
-                            card.strokeWidth = (1f * density).toInt().coerceAtLeast(1)
-                            card.strokeColor =
-                                androidx.core.content.ContextCompat.getColor(ctx, R.color.card_stroke)
+                        val params = card.layoutParams as? android.view.ViewGroup.MarginLayoutParams ?: return
+                        val inset = ctx.resources.getDimensionPixelSize(R.dimen.settings_card_inset)
+                        if (params.marginStart != inset || params.marginEnd != inset) {
+                            params.marginStart = inset
+                            params.marginEnd = inset
+                            card.layoutParams = params
                         }
                     }
 
@@ -218,8 +215,12 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
             } else {
                 AppUpdatePolicy.RELEASES_PAGE_URL
             }
+            openBrowser(context, safeUrl)
+        }
+
+        private fun openBrowser(context: Context, url: String) {
             runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, safeUrl.toUri()))
+                context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
             }.onFailure {
                 Logs.w(it)
                 Toast.makeText(app, it.readableMessage, Toast.LENGTH_SHORT).show()
@@ -248,7 +249,7 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                     )
                     val haveUpdate = AppUpdatePolicy.isUpdateAvailable(
                         BuildConfig.VERSION_NAME,
-                        release.version,
+                        release,
                     )
                     runOnMainDispatcher {
                         if (!isAdded) return@runOnMainDispatcher
@@ -259,7 +260,7 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                                 .setMessage(
                                     context.getString(
                                         R.string.update_dialog_message,
-                                        SagerNet.appVersionNameForDisplay,
+                                        AppUpdatePolicy.projectVersion(BuildConfig.VERSION_NAME),
                                         release.displayName,
                                     )
                                 )
@@ -275,7 +276,7 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                 } catch (e: Exception) {
                     Logs.w(e)
                     runOnMainDispatcher {
-                        Toast.makeText(app, e.readableMessage, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(app, R.string.about_project_error, Toast.LENGTH_SHORT).show()
                     }
                 } finally {
                     client.close()

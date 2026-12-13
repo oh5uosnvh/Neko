@@ -1,0 +1,7 @@
+<resources>
+    <color name="pre26_card_surface">#252628</color>
+    <color name="pre26_inset_surface">#18191B</color>
+    <color name="pre26_card_outline">#29FFFFFF</color>
+    <color name="pre26_card_canvas">#121315</color>
+    <color name="pre26_route_profile_text">#FFFFFF</color>
+</resources>

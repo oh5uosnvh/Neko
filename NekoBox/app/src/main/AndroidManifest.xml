@@ -11,6 +11,8 @@
 
     <uses-permission android:name="${applicationId}.SERVICE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
@@ -67,7 +69,11 @@
         android:theme="@style/Theme.Start">
         <activity
             android:name="io.nekohasekai.sagernet.ui.BlankActivity"
-            android:configChanges="uiMode" />
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":crash_report"
+            android:taskAffinity="${applicationId}.crash_report"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name="io.nekohasekai.sagernet.ui.MainActivity"
@@ -126,6 +132,10 @@
                 <data android:scheme="socks4a" />
                 <data android:scheme="socks5" />
                 <data android:scheme="vmess" />
+                <data android:scheme="xhttp" />
+                <data android:scheme="heysocks" />
+                <data android:scheme="x365" />
+                <data android:scheme="fastup" />
                 <data android:scheme="vless" />
                 <data android:scheme="trojan" />
                 <data android:scheme="trojan-go" />
@@ -160,6 +170,10 @@
         <activity
             android:name="io.nekohasekai.sagernet.ui.profile.HttpSettingsActivity"
             android:configChanges="uiMode" />
+        <activity
+            android:name="io.nekohasekai.sagernet.ui.profile.ShadowsocksRSettingsActivity"
+            android:exported="false" />
+
         <activity
             android:name="io.nekohasekai.sagernet.ui.profile.ShadowsocksSettingsActivity"
             android:configChanges="uiMode" />
@@ -209,14 +223,23 @@
             android:name="moe.matsuri.nb4a.proxy.snell.SnellSettingsActivity"
             android:configChanges="uiMode" />
         <activity
+            android:name="moe.matsuri.nb4a.proxy.xhttp.XhttpSettingsActivity"
+            android:configChanges="uiMode" />
+        <activity
             android:name="moe.matsuri.nb4a.proxy.config.ConfigSettingActivity"
+            android:configChanges="uiMode" />
+        <activity
+            android:name="io.nekohasekai.sagernet.ui.WebDAVSettingsActivity"
+            android:exported="false"
             android:configChanges="uiMode" />
         <activity
             android:name="io.nekohasekai.sagernet.ui.GroupSettingsActivity"
             android:configChanges="uiMode" />
         <activity
             android:name="io.nekohasekai.sagernet.ui.SubscriptionConfigActivity"
-            android:configChanges="uiMode" />
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
         <activity
             android:name="io.nekohasekai.sagernet.ui.RouteSettingsActivity"
             android:configChanges="uiMode" />
@@ -348,6 +371,18 @@
                 android:resource="@xml/cache_paths" />
         </provider>
 
+        <!-- Serve the one shared report without bringing the main app process back. -->
+        <provider
+            android:name="io.nekohasekai.sagernet.utils.CrashReportFileProvider"
+            android:authorities="${applicationId}.crash-files"
+            android:exported="false"
+            android:grantUriPermissions="true"
+            android:process=":crash_report">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/crash_share_paths" />
+        </provider>
+
         <!-- Keep InitializationProvider so EmojiCompat/ProcessLifecycle/ProfileInstaller initialize;
              only disable WorkManager's default initializer because SagerNet provides custom config. -->
         <provider
@@ -360,6 +395,11 @@
                 android:value="androidx.startup"
                 tools:node="remove" />
         </provider>
+
+        <service
+            android:name="io.nekohasekai.sagernet.bg.SubscriptionUpdateMonitor"
+            android:exported="false"
+            android:process=":bg" />
 
         <!-- Bind WorkManager 2.10 multiprocess components to :bg so background SubscriptionUpdater
              observes live VPN serviceState in the same process as ProxyService/VpnService. -->

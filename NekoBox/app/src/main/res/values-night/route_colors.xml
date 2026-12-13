@@ -1,0 +1,6 @@
+<resources>
+    <color name="color_route_block">#EF5350</color>
+    <color name="color_route_direct">#66BB6A</color>
+    <color name="color_route_proxy">#42A5F5</color>
+    <color name="color_route_config">#AB47BC</color>
+</resources>

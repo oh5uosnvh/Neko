@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_search_hint">搜索分组名称…</string>
+    <string name="group_search_classify">归类</string>
+    <string name="group_search_unclassified">未归类</string>
+    <string name="group_search_no_matches">没有匹配的分组名称</string>
+    <string name="group_search_no_classified_matches">没有符合预置名称规则的分组</string>
+    <string name="group_search_load_error">无法加载分组</string>
+    <string name="group_search_save_error">无法保存分组顺序</string>
+</resources>

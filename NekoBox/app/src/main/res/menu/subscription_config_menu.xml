@@ -2,17 +2,23 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
-        android:id="@+id/action_fetch_remote_config"
-        android:icon="@drawable/ic_baseline_refresh_24"
-        android:title="@string/subscription_config_fetch_remote"
-        app:showAsAction="ifRoom" />
+        android:id="@+id/action_editor_undo"
+        android:icon="@drawable/baseline_undo_24"
+        android:title="@string/subscription_config_undo"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_editor_redo"
+        android:icon="@drawable/baseline_redo_24"
+        android:title="@string/subscription_config_redo"
+        app:showAsAction="always" />
     <item
         android:id="@+id/action_apply"
         android:icon="@drawable/ic_action_done"
         android:title="@string/subscription_config_save_apply"
         app:showAsAction="always" />
     <item
-        android:id="@+id/action_switch_fetch_ua"
-        android:title="@string/group_dns_candidates_pick_client"
-        app:showAsAction="never" />
+        android:id="@+id/action_editor_overflow"
+        android:icon="@drawable/ic_baseline_more_vert_24"
+        android:title="@string/more_options"
+        app:showAsAction="always" />
 </menu>

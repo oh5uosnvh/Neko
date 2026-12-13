@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/Mahdi-zarei/speedtest-go/speedtest"
 	mDNS "github.com/miekg/dns"
 	"github.com/sagernet/sing-box/option"
 	"github.com/ulikunitz/xz"
@@ -176,38 +175,6 @@ func TestSendFdToProtectAndAutoDetectInterfaceControlFailClosed(t *testing.T) {
 	}
 }
 
-func TestSpeedTestCandidateValidationAllowsOoklaHttpAndRejectsSSRF(t *testing.T) {
-	// Ookla's https://www.speedtest.net/api/js/servers returns http://<host>:8080/speedtest/upload.php entries.
-	if err := validateSpeedTestCandidateURL("http://speedtest.isp.example:8080/speedtest/upload.php", DefaultSpeedTestServerListURL); err != nil {
-		t.Fatalf("expected standard Ookla http:8080 candidate to succeed, got %v", err)
-	}
-	if err := validateSpeedTestCandidateURL("https://speedtest.isp.example:8080/speedtest/upload.php", DefaultSpeedTestServerListURL); err != nil {
-		t.Fatalf("expected valid public https candidate to succeed, got %v", err)
-	}
-	if err := validateSpeedTestCandidateURL("http://127.0.0.1:9090/speedtest/upload.php", DefaultSpeedTestServerListURL); !errors.Is(err, errUnsafeRedirect) {
-		t.Fatalf("expected loopback SSRF candidate rejection, got %v", err)
-	}
-	if err := validateSpeedTestCandidateURL("https://192.168.1.1/speedtest/upload.php", DefaultSpeedTestServerListURL); !errors.Is(err, errUnsafeRedirect) {
-		t.Fatalf("expected RFC1918 SSRF candidate rejection, got %v", err)
-	}
-	if err := validateSpeedTestCandidateURL("http://198.18.0.1:8080/speedtest/upload.php", DefaultSpeedTestServerListURL); !errors.Is(err, errUnsafeRedirect) {
-		t.Fatalf("expected FakeIP SSRF candidate rejection, got %v", err)
-	}
-	if err := validateSpeedTestCandidateURL("ftp://speedtest.isp.example/upload.php", DefaultSpeedTestServerListURL); !errors.Is(err, errUnsafeRedirect) {
-		t.Fatalf("expected non-HTTP scheme rejection, got %v", err)
-	}
-
-	_, _, err := selectLowestLatencyServer(
-		context.Background(),
-		nil,
-		speedtest.Servers{{ID: "1", URL: "https://127.0.0.1:9090/speedtest/upload.php"}},
-		DefaultSpeedTestServerListURL,
-	)
-	if !errors.Is(err, errUnsafeRedirect) {
-		t.Fatalf("selectLowestLatencyServer err = %v, want errUnsafeRedirect", err)
-	}
-}
-
 func TestUnxzAtomicPreservesExistingTargetOnCorruptArchive(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "geoip.db")
@@ -279,7 +246,7 @@ func TestPlatformLocalDNSTransportBlocksZeroNetworkHandleWhenMainActive(t *testi
 	}
 }
 
-func TestBoxInstanceStartDoesNotNetworkPauseWithInterfaceMonitorStub(t *testing.T) {
+func TestBoxInstanceStartDoesNotPauseBeforeAnyUnderlayEvent(t *testing.T) {
 	b, err := NewSingBoxInstance(`{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"direct"}]}`, nil)
 	if err != nil {
 		t.Fatalf("NewSingBoxInstance: %v", err)
@@ -289,6 +256,6 @@ func TestBoxInstanceStartDoesNotNetworkPauseWithInterfaceMonitorStub(t *testing.
 		t.Fatalf("Start: %v", err)
 	}
 	if b.pauseManager != nil && b.pauseManager.IsNetworkPaused() {
-		t.Fatal("pauseManager must not stay NetworkPaused when platform uses interfaceMonitorStub")
+		t.Fatal("pauseManager must not stay NetworkPaused before any underlay event")
 	}
 }

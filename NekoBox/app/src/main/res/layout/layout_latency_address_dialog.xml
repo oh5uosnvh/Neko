@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="24dp">
+
+        <include android:id="@+id/latency_cloudflare" layout="@layout/layout_latency_switch_row" />
+
+        <include android:id="@+id/latency_gstatic" layout="@layout/layout_latency_switch_row" />
+
+        <androidx.appcompat.widget.AppCompatEditText
+            android:id="@+id/latency_custom_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:padding="0dp"
+            android:background="@null"
+            android:hint="@string/latency_custom_url"
+            android:textColorHint="?android:attr/textColorSecondary"
+            android:inputType="textUri"
+            android:maxLines="1" />
+
+        <View
+            android:id="@+id/latency_global_separator"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/card_stroke" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="4dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:labelFor="@+id/latency_concurrency"
+                android:text="@string/test_concurrency"
+                android:textSize="16sp" />
+
+            <androidx.appcompat.widget.AppCompatEditText
+                android:id="@id/latency_concurrency"
+                style="@style/LatencyDialogNumber" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:labelFor="@+id/latency_timeout"
+                android:text="@string/latency_timeout_title"
+                android:textSize="16sp" />
+
+            <androidx.appcompat.widget.AppCompatEditText
+                android:id="@id/latency_timeout"
+                style="@style/LatencyDialogNumber" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

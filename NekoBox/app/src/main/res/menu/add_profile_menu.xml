@@ -1,178 +1,99 @@
 <?xml version="1.0" encoding="utf-8"?>
-<menu xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto">
-
-    <!-- Exactly 3 top-level items all marked showAsAction="always" guarantees AndroidX
-         ActionBarPolicy (max 3 on 360dp-499dp phones) never spawns a duplicate overflow icon. -->
-    <item
-        android:id="@+id/action_toggle_privacy_mask"
-        android:icon="@drawable/ic_baseline_visibility_24"
-        android:title="@string/hide_node_address"
-        app:showAsAction="always" />
-
-    <item
-        android:id="@+id/action_add"
-        android:icon="@drawable/ic_baseline_add_24"
-        android:title="@string/add_profile"
-        app:showAsAction="always">
+<menu xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item android:id="@+id/action_add" android:icon="@drawable/ic_topbar_add" android:title="@string/add_profile" app:showAsAction="always">
         <menu>
-            <item
-                android:id="@+id/action_import_clipboard"
-                android:title="@string/action_import" />
-            <item
-                android:id="@+id/action_scan_qr_code"
-                android:title="@string/add_profile_methods_scan_qr_code" />
-            <item
-                android:id="@+id/action_import_file"
-                android:title="@string/action_import_file" />
-            <item android:title="@string/add_profile_methods_manual_settings">
+            <item android:id="@+id/action_scan_qr_code" android:title="@string/add_profile_methods_scan_qr_code" />
+            <item android:id="@+id/action_import_clipboard" android:title="@string/action_import" />
+            <item android:id="@+id/action_import_file" android:title="@string/action_import_file" />
+            <item android:id="@+id/action_batch_operations" android:title="@string/batch_operations">
                 <menu>
-                    <item
-                        android:id="@+id/action_new_socks"
-                        android:title="@string/action_socks" />
-                    <item
-                        android:id="@+id/action_new_http"
-                        android:title="@string/action_http" />
-                    <item
-                        android:id="@+id/action_new_ss"
-                        android:title="@string/action_shadowsocks" />
-                    <item
-                        android:id="@+id/action_new_vmess"
-                        android:title="@string/action_vmess" />
-                    <item
-                        android:id="@+id/action_new_vless"
-                        android:title="VLESS" />
-                    <item
-                        android:id="@+id/action_new_anytls"
-                        android:title="AnyTLS" />
-                    <item
-                        android:id="@+id/action_new_snell"
-                        android:title="Snell" />
-                    <item
-                        android:id="@+id/action_new_trojan"
-                        android:title="@string/action_trojan" />
-                    <item
-                        android:id="@+id/action_new_trojan_go"
-                        android:title="@string/action_trojan_go" />
-                    <item
-                        android:id="@+id/action_new_mieru"
-                        android:title="@string/action_mieru" />
-                    <item
-                        android:id="@+id/action_new_naive"
-                        android:title="@string/action_naive" />
-                    <item
-                        android:id="@+id/action_new_hysteria"
-                        android:title="@string/action_hysteria" />
-                    <item
-                        android:id="@+id/action_new_tuic"
-                        android:title="@string/action_tuic" />
-                    <item
-                        android:id="@+id/action_new_juicity"
-                        android:title="@string/action_juicity" />
-                    <item
-                        android:id="@+id/action_new_masque"
-                        android:title="@string/action_masque" />
-                    <item
-                        android:id="@+id/action_new_shadowtls"
-                        android:title="@string/action_shadowtls" />
-                    <item
-                        android:id="@+id/action_new_ssh"
-                        android:title="@string/action_ssh" />
-                    <item
-                        android:id="@+id/action_new_wg"
-                        android:title="@string/action_wireguard" />
-                    <item
-                        android:id="@+id/action_new_config"
-                        android:title="@string/custom_config" />
-                    <item
-                        android:id="@+id/action_new_chain"
-                        android:title="@string/proxy_chain" />
+                    <item android:id="@+id/action_batch_import_links" android:title="@string/batch_menu_links" />
+                    <item android:id="@+id/action_batch_import_files" android:title="@string/batch_menu_files" />
+                </menu>
+            </item>
+            <item android:id="@+id/action_new_group" android:title="@string/native_new_group" />
+            <item android:title="@string/add_profile_methods_manual_settings" android:id="@+id/action_manual_input">
+                <menu>
+                    <item android:id="@+id/action_new_socks" android:title="@string/action_socks" />
+                    <item android:id="@+id/action_new_http" android:title="@string/action_http" />
+                    <item android:id="@+id/action_new_ss" android:title="@string/action_shadowsocks" />
+                    <item android:id="@+id/action_new_ssr" android:title="@string/action_shadowsocksr" />
+                    <item android:id="@+id/action_new_vmess" android:title="@string/action_vmess" />
+                    <item android:id="@+id/action_new_vless" android:title="VLESS" />
+                    <item android:id="@+id/action_new_anytls" android:title="AnyTLS" />
+                    <item android:id="@+id/action_new_snell" android:title="Snell" />
+                    <item android:id="@+id/action_new_trojan" android:title="@string/action_trojan" />
+                    <item android:id="@+id/action_new_trojan_go" android:title="@string/action_trojan_go" />
+                    <item android:id="@+id/action_new_mieru" android:title="@string/action_mieru" />
+                    <item android:id="@+id/action_new_naive" android:title="@string/action_naive" />
+                    <item android:id="@+id/action_new_hysteria" android:title="@string/action_hysteria" />
+                    <item android:id="@+id/action_new_tuic" android:title="@string/action_tuic" />
+                    <item android:id="@+id/action_new_juicity" android:title="@string/action_juicity" />
+                    <item android:id="@+id/action_new_masque" android:title="@string/action_masque" />
+                    <item android:id="@+id/action_new_shadowtls" android:title="@string/action_shadowtls" />
+                    <item android:id="@+id/action_new_ssh" android:title="@string/action_ssh" />
+                    <item android:id="@+id/action_new_wg" android:title="@string/action_wireguard" />
+                    <item android:id="@+id/action_add_xhttp" android:title="XHTTP" />
+                    <item android:id="@+id/action_new_config" android:title="@string/custom_config" />
+                    <item android:id="@+id/action_new_chain" android:title="@string/proxy_chain" />
                 </menu>
             </item>
         </menu>
     </item>
-
-    <item
-        android:id="@+id/action_misc"
-        android:icon="@drawable/ic_baseline_more_vert_24"
-        android:title="@string/more_options"
-        app:showAsAction="always">
+    <item android:id="@+id/action_misc" android:icon="@drawable/ic_baseline_more_vert_24" android:title="@string/more_options" app:showAsAction="always">
         <menu>
-            <item
-                android:id="@+id/action_search_nodes"
-                android:title="@string/action_search_nodes" />
-            <item
-                android:id="@+id/action_update_subscription"
-                android:title="@string/update_current_subscription" />
-            <item
-                android:id="@+id/action_group_private_dns"
-                android:title="@string/action_group_private_dns" />
-            <item
-                android:id="@+id/action_edit_subscription_config"
-                android:title="@string/subscription_config_view_edit" />
-            <item
-                android:id="@+id/action_connection_tcp_ping"
-                android:title="@string/connection_test_tcp_ping" />
-            <item
-                android:id="@+id/action_connection_url_test"
-                android:title="@string/connection_test_url_test" />
-            <item
-                android:id="@+id/action_speed_test_group"
-                android:title="@string/speed_test_group" />
-            <item
-                android:id="@+id/action_speed_test_retry_failed"
-                android:title="@string/speed_test_retry_failed" />
-            <item
-                android:id="@+id/action_probe_group_ip_info"
-                android:title="@string/action_probe_group_ip_info" />
-            <item
-                android:id="@+id/action_order"
-                android:title="@string/sort_and_layout">
+            <item android:id="@+id/action_update_subscription" android:title="@string/config_menu_update_subscription" />
+            <item android:id="@+id/action_clear_configuration_info" android:title="@string/config_menu_clear_info">
                 <menu>
-                    <group
-                        android:id="@+id/group_order_items"
-                        android:checkableBehavior="single">
-                        <item
-                            android:id="@+id/action_order_origin"
-                            android:title="@string/group_order_origin" />
-                        <item
-                            android:id="@+id/action_order_by_name"
-                            android:title="@string/group_order_by_name" />
-                        <item
-                            android:id="@+id/action_order_by_delay"
-                            android:title="@string/group_order_by_delay" />
-                        <item
-                            android:id="@+id/action_order_by_download_speed"
-                            android:title="@string/group_order_by_download_speed" />
-                        <item
-                            android:id="@+id/action_order_by_upload_speed"
-                            android:title="@string/group_order_by_upload_speed" />
+                    <item android:id="@+id/action_clear_traffic_statistics" android:title="@string/compact_clear_traffic" />
+                    <item android:id="@+id/action_connection_test_clear_results" android:title="@string/config_menu_clear_test_results" />
+                </menu>
+            </item>
+            <item android:id="@+id/action_delete_configurations" android:title="@string/config_menu_delete_configs">
+                <menu>
+                    <item android:id="@+id/action_remove_duplicate" android:title="@string/compact_remove_duplicates" />
+                    <item android:id="@+id/action_connection_test_delete_unavailable" android:title="@string/config_menu_delete_unavailable" />
+                </menu>
+            </item>
+            <item android:id="@+id/action_connection_tcp_ping" android:title="@string/connection_test_tcp_ping">
+                <menu>
+                    <item android:id="@+id/action_tcp_ping_all" android:title="@string/native_test_all" />
+                    <item android:id="@+id/action_tcp_ping_failed" android:title="@string/native_test_failed" />
+                    <item android:id="@+id/action_tcp_ping_untested" android:title="@string/native_test_untested" />
+                </menu>
+            </item>
+            <item android:id="@+id/action_connection_url_test" android:title="@string/connection_test_url_test">
+                <menu>
+                    <item android:id="@+id/action_url_test_all" android:title="@string/native_test_all" />
+                    <item android:id="@+id/action_url_test_failed" android:title="@string/native_test_failed" />
+                    <item android:id="@+id/action_url_test_untested" android:title="@string/native_test_untested" />
+                </menu>
+            </item>
+            <item android:id="@+id/action_order" android:title="@string/compact_sort_appearance">
+                <menu>
+                    <group android:id="@+id/group_order_items" android:checkableBehavior="single">
+                        <item android:id="@+id/action_order_origin" android:title="@string/group_order_origin" android:checked="true" />
+                        <item android:id="@+id/action_order_by_name" android:title="@string/group_order_by_name" />
+                        <item android:id="@+id/action_order_by_delay" android:title="@string/config_menu_sort_by_delay" />
                     </group>
-                    <group
-                        android:id="@+id/group_layout_items"
-                        android:checkableBehavior="single">
-                        <item
-                            android:id="@+id/action_layout_single"
-                            android:title="@string/layout_single" />
-                        <item
-                            android:id="@+id/action_layout_double"
-                            android:title="@string/layout_double" />
+                    <group android:id="@+id/group_layout_items" android:checkableBehavior="single">
+                        <item android:id="@+id/action_layout_single" android:title="@string/layout_single" />
+                        <item android:id="@+id/action_layout_double" android:title="@string/layout_double" />
+                    </group>
+                    <group android:id="@+id/group_node_visibility">
+                        <item android:id="@+id/action_hide_failed_nodes" android:title="@string/config_menu_hide_timeouts" android:checkable="true" />
+                        <item android:id="@+id/action_always_show_address" android:title="@string/compact_always_show_address" android:checkable="true" />
                     </group>
                 </menu>
             </item>
-            <item
-                android:id="@+id/action_clear_traffic_statistics"
-                android:title="@string/clear_traffic_statistics" />
-            <item
-                android:id="@+id/action_remove_duplicate"
-                android:title="@string/remove_duplicate" />
-            <item
-                android:id="@+id/action_connection_test_clear_results"
-                android:title="@string/connection_test_clear_results" />
-            <item
-                android:id="@+id/action_connection_test_delete_unavailable"
-                android:title="@string/connection_test_delete_unavailable" />
+            <item android:id="@+id/action_node_custom" android:title="@string/node_custom_menu">
+                <menu>
+                    <item android:id="@+id/action_order_custom" android:title="@string/group_order_custom" android:checkable="true" />
+                    <item android:id="@+id/action_node_filter" android:title="@string/node_custom_filter" android:checkable="true" />
+                </menu>
+            </item>
+            <item android:id="@+id/action_group_private_dns" android:title="@string/compact_doh_hosts" />
+            <item android:id="@+id/action_ip_query" android:title="@string/ip_query_menu" />
         </menu>
     </item>
-
 </menu>

@@ -2,9 +2,13 @@ package libcore
 
 import (
 	"context"
+	"github.com/sagernet/sing-box/protocol/fastup"
+	"github.com/sagernet/sing-box/protocol/ninja"
+	"github.com/sagernet/sing-box/protocol/oppa"
+	"github.com/sagernet/sing-box/protocol/x365"
+	"github.com/sagernet/sing-box/protocol/xhttp"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/adapter/certificate"
 	"github.com/sagernet/sing-box/adapter/endpoint"
 	"github.com/sagernet/sing-box/adapter/inbound"
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -29,15 +33,14 @@ import (
 	"github.com/sagernet/sing-box/protocol/mixed"
 	"github.com/sagernet/sing-box/protocol/redirect"
 	"github.com/sagernet/sing-box/protocol/shadowsocks"
+	"github.com/sagernet/sing-box/protocol/shadowsocksr"
 	"github.com/sagernet/sing-box/protocol/shadowtls"
 	"github.com/sagernet/sing-box/protocol/snell"
 	"github.com/sagernet/sing-box/protocol/socks"
 	"github.com/sagernet/sing-box/protocol/ssh"
 	"github.com/sagernet/sing-box/protocol/tor"
-	"github.com/sagernet/sing-box/protocol/trojan"
 	"github.com/sagernet/sing-box/protocol/tuic"
 	"github.com/sagernet/sing-box/protocol/tun"
-	"github.com/sagernet/sing-box/protocol/vless"
 	"github.com/sagernet/sing-box/protocol/vless_xhttp"
 	"github.com/sagernet/sing-box/protocol/vmess"
 	"github.com/sagernet/sing-box/protocol/wireguard"
@@ -45,6 +48,7 @@ import (
 	_ "github.com/sagernet/sing-box/experimental/clashapi"
 	_ "github.com/sagernet/sing-box/transport/v2rayquic"
 
+	"libcore/dnspolicy"
 	"libcore/protocol/juicity"
 )
 
@@ -76,13 +80,17 @@ func nekoboxAndroidOutboundRegistry() *outbound.Registry {
 	socks.RegisterOutbound(registry)
 	http.RegisterOutbound(registry)
 	shadowsocks.RegisterOutbound(registry)
+	shadowsocksr.RegisterOutbound(registry)
 	vmess.RegisterOutbound(registry)
-	trojan.RegisterOutbound(registry)
+	fastup.RegisterTrojanOutbound(registry)
 	tor.RegisterOutbound(registry)
 	ssh.RegisterOutbound(registry)
 	shadowtls.RegisterOutbound(registry)
-	vless.RegisterOutbound(registry)
+	x365.RegisterVLESSOutbound(registry)
 	vless_xhttp.RegisterOutbound(registry)
+	oppa.RegisterOutbound(registry)
+	xhttp.RegisterOutbound(registry)
+	ninja.RegisterOutbound(registry)
 	anytls.RegisterOutbound(registry)
 	snell.RegisterOutbound(registry)
 	masque.RegisterOutbound(registry)
@@ -112,6 +120,7 @@ func nekoboxAndroidDNSTransportRegistry(localTransport LocalDNSTransport) *dns.T
 	transport.RegisterTLS(registry)
 	transport.RegisterHTTPS(registry)
 	hosts.RegisterTransport(registry)
+	dnspolicy.RegisterTransport(registry)
 	// local.RegisterTransport(registry)
 	fakeip.RegisterTransport(registry)
 
@@ -133,8 +142,4 @@ func nekoboxAndroidServiceRegistry() *service.Registry {
 	registry := service.NewRegistry()
 
 	return registry
-}
-
-func nekoboxAndroidCertificateProviderRegistry() *certificate.Registry {
-	return certificate.NewRegistry()
 }

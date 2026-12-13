@@ -61,7 +61,7 @@ class GroupInterfaceAdapter(val context: ThemedActivity) : GroupManager.Interfac
         } else {
             onMainDispatcher {
                 if (!context.isFinishing && !context.isDestroyed) {
-                    context.snackbar(context.getString(R.string.group_updated, group.name, changed)).show()
+                    context.snackbar(context.getString(R.string.group_updated, group.displayName(), changed)).show()
                 }
             }
 

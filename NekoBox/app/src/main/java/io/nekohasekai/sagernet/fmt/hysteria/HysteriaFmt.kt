@@ -207,7 +207,10 @@ fun HysteriaBean.buildHysteria1Config(port: Int, cacheFile: (() -> File)?): Stri
         throw Exception("error version: $protocolVersion")
     }
     return JSONObject().apply {
-        put("server", displayAddress())
+        val dialHost = finalAddress ?: serverAddress!!
+        // Preserve hopping for direct plugin dials; a core mapping inbound has one local port.
+        val dialPorts = if (dialHost == LOCALHOST && finalPort != serverPort) finalPort.toString() else serverPorts
+        put("server", "${dialHost.wrapIPV6Host()}:$dialPorts")
         when (protocol) {
             HysteriaBean.PROTOCOL_FAKETCP -> {
                 put("protocol", "faketcp")
@@ -234,12 +237,10 @@ fun HysteriaBean.buildHysteria1Config(port: Int, cacheFile: (() -> File)?): Stri
             HysteriaBean.TYPE_BASE64 -> put("auth", authPayload)
             HysteriaBean.TYPE_STRING -> put("auth_str", authPayload)
         }
-        if (sni!!.isBlank() && finalAddress == LOCALHOST && !serverAddress!!.isIpAddress()) {
-            sni = serverAddress
+        val identity = sni?.takeIf(String::isNotBlank) ?: serverAddress?.takeIf {
+            it != dialHost && !it.isIpAddress()
         }
-        if (sni!!.isNotBlank()) {
-            put("server_name", sni)
-        }
+        if (identity != null) put("server_name", identity)
         if (alpn!!.isNotBlank()) put("alpn", alpn)
         if (caText!!.isNotBlank() && cacheFile != null) {
             val caFile = cacheFile()

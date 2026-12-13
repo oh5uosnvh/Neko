@@ -1,0 +1,6 @@
+<resources>
+    <string name="clear">清空</string>
+    <string name="ui_unified_drag_speed">卡片拖动速度</string>
+    <string name="ui_unified_drag_speed_summary">%1$s / 10 · 边缘滚动保持匀速</string>
+    <string name="ui_unified_drag_speed_error">请输入 1.0 至 10.0 之间的数值</string>
+</resources>

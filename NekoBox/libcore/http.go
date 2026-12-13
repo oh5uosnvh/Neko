@@ -163,6 +163,7 @@ type HTTPClient interface {
 	TryH3Direct()
 	KeepAlive()
 	NewRequest() HTTPRequest
+	NewRequestWithTimeout(timeoutMillis int64) HTTPRequest
 	Close()
 }
 
@@ -175,6 +176,7 @@ type HTTPRequest interface {
 	SetUserAgent(userAgent string)
 	AllowInsecure()
 	Execute() (HTTPResponse, error)
+	Cancel()
 }
 
 type HTTPResponse interface {
@@ -211,7 +213,7 @@ func NewHttpClient() HTTPClient {
 	client.h1h2Client.Transport = &client.h1h2Transport
 	client.h1h2Client.CheckRedirect = validateRedirectPolicy
 	client.h1h2Transport.ForceAttemptHTTP2 = true
-	client.h1h2Transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+	client.h1h2Transport.DialContext = dialInRequestScope(&net.Dialer{Timeout: 10 * time.Second})
 	client.h1h2Transport.TLSHandshakeTimeout = 10 * time.Second
 	client.h1h2Transport.ResponseHeaderTimeout = 10 * time.Second
 	// Note: DisableKeepAlives is true by default (short-lived requests, no idle sockets).
@@ -281,26 +283,16 @@ func (c *httpClient) TrySocks5(port int32) {
 		tryH3 := c.tryH3Direct
 		c.mu.Unlock()
 		for {
-			socksConn, err := dialer.DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
+			conn, err := dialSocks5(ctx, dialer, port, addr)
 			if err != nil {
 				if tryH3 {
 					return nil, errFailConnectSocks5
 				}
 				break
 			}
-			_ = socksConn.SetDeadline(time.Now().Add(10 * time.Second))
-			_, err = socks.ClientHandshake5(socksConn, socks5.CommandConnect, metadata.ParseSocksaddr(addr), "", "")
-			_ = socksConn.SetDeadline(time.Time{})
-			if err != nil {
-				_ = socksConn.Close()
-				if tryH3 {
-					return nil, errFailConnectSocks5
-				}
-				break
-			}
-			return socksConn, nil
+			return conn, nil
 		}
-		return dialer.DialContext(ctx, network, addr)
+		return dialInRequestScope(dialer)(ctx, network, addr)
 	}
 	c.trySocks5 = true
 	c.forceSocks5 = false
@@ -312,23 +304,43 @@ func (c *httpClient) ForceSocks5(port int32) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	c.h1h2Transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		socksConn, err := dialer.DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
+	c.h1h2Transport.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+		conn, err := dialSocks5(ctx, dialer, port, addr)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errFailConnectSocks5, err)
+			return nil, fmt.Errorf("%w: %w", errFailConnectSocks5, err)
 		}
-		_ = socksConn.SetDeadline(time.Now().Add(10 * time.Second))
-		_, err = socks.ClientHandshake5(socksConn, socks5.CommandConnect, metadata.ParseSocksaddr(addr), "", "")
-		_ = socksConn.SetDeadline(time.Time{})
-		if err != nil {
-			_ = socksConn.Close()
-			return nil, fmt.Errorf("%w: %v", errFailConnectSocks5, err)
-		}
-		return socksConn, nil
+		return conn, nil
 	}
 	c.trySocks5 = true
 	c.forceSocks5 = true
 	c.tryH3Direct = false
+}
+
+func dialSocks5(ctx context.Context, dialer *net.Dialer, port int32, addr string) (net.Conn, error) {
+	ctx, done := withRequestDialScope(ctx)
+	defer done()
+	conn, err := dialer.DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	_, err = socks.ClientHandshake5(conn, socks5.CommandConnect, metadata.ParseSocksaddr(addr), "", "")
+	if !stop() || ctx.Err() != nil {
+		_ = conn.Close()
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	closeConnWithRequest(ctx, conn)
+	return conn, nil
 }
 
 func (c *httpClient) TryH3Direct() {
@@ -348,12 +360,60 @@ func (c *httpClient) KeepAlive() {
 }
 
 func (c *httpClient) NewRequest() HTTPRequest {
-	req := &httpRequest{httpClient: c}
-	req.request = http.Request{
-		Method: "GET",
-		Header: http.Header{},
-	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return c.newRequest(ctx, cancel)
+}
+
+// NewRequestWithTimeout starts one deadline covering all transports, redirects,
+// and response body reads. Connections are scoped to the request and won't be
+// reusable after it ends. The caller must Cancel after use, including setup errors.
+func (c *httpClient) NewRequestWithTimeout(timeoutMillis int64) HTTPRequest {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMillis)*time.Millisecond)
+	return c.newRequest(context.WithValue(ctx, requestDialScopeKey{}, ctx), cancel)
+}
+
+func (c *httpClient) newRequest(ctx context.Context, cancel context.CancelFunc) HTTPRequest {
+	req := &httpRequest{httpClient: c, cancel: cancel}
+	request := http.Request{Method: "GET", Header: http.Header{}}
+	req.request = *request.WithContext(ctx)
 	return req
+}
+
+// net/http deliberately detaches pooled dial contexts from their initiating request.
+// Opt-in timed requests carry their original scope through that detachment so a local
+// SOCKS handshake or direct DNS lookup cannot continue after the download was cancelled.
+type requestDialScopeKey struct{}
+
+func withRequestDialScope(ctx context.Context) (context.Context, func()) {
+	scope, _ := ctx.Value(requestDialScopeKey{}).(context.Context)
+	if scope == nil {
+		return ctx, func() {}
+	}
+	deadline, _ := scope.Deadline()
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	stop := context.AfterFunc(scope, cancel)
+	if scope.Err() != nil {
+		cancel()
+	}
+	return ctx, func() { stop(); cancel() }
+}
+
+func closeConnWithRequest(ctx context.Context, conn net.Conn) {
+	if scope, _ := ctx.Value(requestDialScopeKey{}).(context.Context); scope != nil {
+		context.AfterFunc(scope, func() { _ = conn.Close() })
+	}
+}
+
+func dialInRequestScope(dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		ctx, done := withRequestDialScope(ctx)
+		defer done()
+		conn, err := dialer.DialContext(ctx, network, addr)
+		if err == nil {
+			closeConnWithRequest(ctx, conn)
+		}
+		return conn, err
+	}
 }
 
 func (c *httpClient) Close() {
@@ -364,6 +424,15 @@ type httpRequest struct {
 	*httpClient
 	request       http.Request
 	allowInsecure bool
+	cancel        context.CancelFunc
+}
+
+// Cancel interrupts dial, headers and body reads, including attempts racing in doH3Direct.
+// It may be called concurrently with Execute or before the request starts.
+func (r *httpRequest) Cancel() {
+	if r.cancel != nil {
+		r.cancel()
+	}
 }
 
 func (r *httpRequest) AllowInsecure() {
@@ -471,6 +540,9 @@ func doWithHeaderTimeout(
 	do func(ctx context.Context) (*http.Response, io.Closer, error),
 ) (*http.Response, io.Closer, context.CancelFunc, error) {
 	ctx, cancelCause := context.WithCancelCause(parent)
+	if parent.Value(requestDialScopeKey{}) != nil {
+		ctx = context.WithValue(ctx, requestDialScopeKey{}, ctx)
+	}
 	var (
 		mu          sync.Mutex
 		headersDone bool
@@ -538,6 +610,9 @@ func (r *httpRequest) Execute() (resp HTTPResponse, err error) {
 		resp = nil
 		err = panicErr
 	})
+	if err := r.request.Context().Err(); err != nil {
+		return nil, err
+	}
 	if r.request.URL == nil {
 		return nil, errors.New("request URL is not set")
 	}
@@ -566,6 +641,9 @@ func (r *httpRequest) Execute() (resp HTTPResponse, err error) {
 		},
 	)
 	if err != nil {
+		if cancelErr := r.request.Context().Err(); cancelErr != nil {
+			return nil, cancelErr
+		}
 		// trySocks5 && tryH3Direct (never bypass when forceSocks5 is set)
 		if !forceSocks5 && tryH3Direct && errors.Is(err, errFailConnectSocks5) {
 			return r.doH3Direct()
@@ -606,7 +684,7 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 			}
 			echTransport := &http.Transport{
 				DisableKeepAlives:     true,
-				DialContext:           (&net.Dialer{Timeout: handshakeTimeout}).DialContext,
+				DialContext:           dialInRequestScope(&net.Dialer{Timeout: handshakeTimeout}),
 				TLSHandshakeTimeout:   handshakeTimeout,
 				ResponseHeaderTimeout: handshakeTimeout,
 			}
@@ -616,6 +694,8 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 				CheckRedirect: validateRedirectPolicy,
 			}
 			echTransport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				ctx, done := withRequestDialScope(ctx)
+				defer done()
 				d := net.Dialer{Timeout: handshakeTimeout}
 				c, err := d.DialContext(ctx, network, addr)
 				if err != nil {
@@ -632,6 +712,9 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 				tlsConfig.NextProtos = []string{"http/1.1"}
 				echTls := ech.NewECHClientConfig(domain, tlsConfig, gLocalDNSTransport)
 				tlsConn, err := echTls.Client(ctx, c)
+				if err == nil && ctx.Value(requestDialScopeKey{}) != nil {
+					err = tlsConn.HandshakeContext(ctx)
+				}
 				if err != nil {
 					_ = c.Close()
 					return nil, err
@@ -676,6 +759,9 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 }
 
 func (r *httpRequest) raceDirectRequests(funcs []requestFunc) (HTTPResponse, error) {
+	if err := r.request.Context().Err(); err != nil {
+		return nil, err
+	}
 	if len(funcs) == 0 {
 		return nil, errors.New("all HTTP transports failed")
 	}

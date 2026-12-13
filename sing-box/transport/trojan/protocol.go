@@ -26,7 +26,7 @@ const (
 
 var CRLF = []byte{'\r', '\n'}
 
-var _ N.EarlyWriter = (*ClientConn)(nil)
+var _ N.EarlyConn = (*ClientConn)(nil)
 
 type ClientConn struct {
 	N.ExtendedConn
@@ -43,7 +43,7 @@ func NewClientConn(conn net.Conn, key [KeyLength]byte, destination M.Socksaddr) 
 	}
 }
 
-func (c *ClientConn) NeedHandshakeForWrite() bool {
+func (c *ClientConn) NeedHandshake() bool {
 	return !c.headerWritten
 }
 
@@ -81,14 +81,6 @@ func (c *ClientConn) FrontHeadroom() int {
 
 func (c *ClientConn) Upstream() any {
 	return c.ExtendedConn
-}
-
-func (c *ClientConn) ReaderReplaceable() bool {
-	return c.headerWritten
-}
-
-func (c *ClientConn) WriterReplaceable() bool {
-	return c.headerWritten
 }
 
 type ClientPacketConn struct {
@@ -136,7 +128,7 @@ func (c *ClientPacketConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) 
 		return
 	}
 	n = buffer.Len()
-	if destination.IsDomain() {
+	if destination.IsFqdn() {
 		addr = destination
 	} else {
 		addr = destination.UDPAddr()

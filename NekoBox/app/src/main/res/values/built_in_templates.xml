@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="built_in_templates_title">Built-in Templates</string>
+    <string name="built_in_templates_back">Back</string>
+    <string name="built_in_templates_config">Configuration Template</string>
+    <string name="built_in_templates_region">Region Mapping</string>
+    <string name="built_in_templates_flag">Flag Mapping</string>
+    <string name="built_in_templates_order">Custom Order</string>
+    <string name="built_in_templates_script">Conversion Script</string>
+    <string name="built_in_templates_upload">Upload</string>
+    <string name="built_in_templates_read_failed">Could not open the template</string>
+    <string name="built_in_templates_upload_failed">Could not import the file</string>
+    <string name="built_in_templates_save_failed">Could not save the template</string>
+    <string name="large_editor_close">Close editor</string>
+
+    <style name="ThemeOverlay.NekoPro.BottomChoiceSheet" parent="">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@style/Animation.NekoPro.BottomSheet</item>
+    </style>
+
+    <style name="ThemeOverlay.NekoPro.LargeEditorSheet" parent="ThemeOverlay.NekoPro.BottomChoiceSheet">
+        <item name="android:windowAnimationStyle">@style/Animation.UiUnified.LargeEditor</item>
+    </style>
+
+    <style name="Animation.NekoPro.BottomSheet" parent="">
+        <item name="android:windowEnterAnimation">@anim/bottom_choice_sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/bottom_choice_sheet_exit</item>
+    </style>
+
+    <style name="Animation.UiUnified.LargeEditor" parent="">
+        <item name="android:windowEnterAnimation">@anim/ui_unified_large_editor_enter</item>
+        <item name="android:windowExitAnimation">@anim/ui_unified_large_editor_exit</item>
+    </style>
+
+    <string name="template_global_groups">Apply to all groups</string>
+</resources>

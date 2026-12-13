@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="compact_hide_topology_information">隐藏拓扑信息</string>
+    <string name="compact_always_show_address">始终显示地址</string>
+    <string name="compact_sort_appearance">排序与外观</string>
+    <string name="compact_clear_traffic">清空流量计数</string>
+    <string name="compact_remove_duplicates">删除重复配置</string>
+    <string name="compact_doh_hosts">DoH 与 Hosts</string>
+    <string name="compact_card_topology">拓扑</string>
+    <string name="compact_topology_retest">重新测试</string>
+</resources>

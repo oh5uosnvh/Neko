@@ -22,17 +22,6 @@ func NewGroup() *Group {
 	return &Group{}
 }
 
-func (g *Group) Add(closer io.Closer, isExternal bool) (remove func()) {
-	g.access.Lock()
-	defer g.access.Unlock()
-	element := g.connections.PushBack(&groupConnItem{closer, isExternal})
-	return func() {
-		g.access.Lock()
-		defer g.access.Unlock()
-		g.connections.Remove(element)
-	}
-}
-
 func (g *Group) NewConn(conn net.Conn, isExternal bool) net.Conn {
 	g.access.Lock()
 	defer g.access.Unlock()
@@ -44,22 +33,20 @@ func (g *Group) NewPacketConn(conn net.PacketConn, isExternal bool) net.PacketCo
 	g.access.Lock()
 	defer g.access.Unlock()
 	item := g.connections.PushBack(&groupConnItem{conn, isExternal})
-	return newPacketConn(g, conn, item)
+	return &PacketConn{PacketConn: conn, group: g, element: item}
 }
 
 func (g *Group) Interrupt(interruptExternalConnections bool) {
 	g.access.Lock()
-	var closers []io.Closer
-	for element := g.connections.Front(); element != nil; {
-		nextElement := element.Next()
+	defer g.access.Unlock()
+	var toDelete []*list.Element[*groupConnItem]
+	for element := g.connections.Front(); element != nil; element = element.Next() {
 		if !element.Value.isExternal || interruptExternalConnections {
-			closers = append(closers, element.Value.conn)
-			g.connections.Remove(element)
+			element.Value.conn.Close()
+			toDelete = append(toDelete, element)
 		}
-		element = nextElement
 	}
-	g.access.Unlock()
-	for _, closer := range closers {
-		closer.Close()
+	for _, element := range toDelete {
+		g.connections.Remove(element)
 	}
 }

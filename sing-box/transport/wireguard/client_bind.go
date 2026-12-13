@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/netip"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing/common"
@@ -14,6 +13,8 @@ import (
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/service"
+	"github.com/sagernet/sing/service/pause"
 	"github.com/sagernet/wireguard-go/conn"
 )
 
@@ -22,35 +23,39 @@ var _ conn.Bind = (*ClientBind)(nil)
 type ClientBind struct {
 	ctx                 context.Context
 	logger              logger.Logger
+	pauseManager        pause.Manager
 	bindCtx             context.Context
 	bindDone            context.CancelFunc
 	dialer              N.Dialer
-	reservedAccess      sync.RWMutex
 	reservedForEndpoint map[netip.AddrPort][3]uint8
 	connAccess          sync.Mutex
-	conn                atomic.Pointer[wireConn]
+	conn                *wireConn
 	done                chan struct{}
-	destination         M.Socksaddr
+	isConnect           bool
+	connectAddr         netip.AddrPort
 	reserved            [3]uint8
 }
 
-func NewClientBind(ctx context.Context, logger logger.Logger, dialer N.Dialer, destination M.Socksaddr, reserved [3]uint8) *ClientBind {
+func NewClientBind(ctx context.Context, logger logger.Logger, dialer N.Dialer, isConnect bool, connectAddr netip.AddrPort, reserved [3]uint8) *ClientBind {
 	return &ClientBind{
 		ctx:                 ctx,
 		logger:              logger,
+		pauseManager:        service.FromContext[pause.Manager](ctx),
 		dialer:              dialer,
 		reservedForEndpoint: make(map[netip.AddrPort][3]uint8),
 		done:                make(chan struct{}),
-		destination:         destination,
+		isConnect:           isConnect,
+		connectAddr:         connectAddr,
 		reserved:            reserved,
 	}
 }
 
 func (c *ClientBind) connect() (*wireConn, error) {
-	serverConn := c.conn.Load()
+	serverConn := c.conn
 	if serverConn != nil {
 		select {
 		case <-serverConn.done:
+			serverConn = nil
 		default:
 			return serverConn, nil
 		}
@@ -62,24 +67,35 @@ func (c *ClientBind) connect() (*wireConn, error) {
 		return nil, net.ErrClosed
 	default:
 	}
-	serverConn = c.conn.Load()
+	serverConn = c.conn
 	if serverConn != nil {
 		select {
 		case <-serverConn.done:
+			serverConn = nil
 		default:
 			return serverConn, nil
 		}
 	}
-	udpConn, err := c.dialer.ListenPacket(c.bindCtx, c.destination)
-	if err != nil {
-		return nil, err
+	if c.isConnect {
+		udpConn, err := c.dialer.DialContext(c.bindCtx, N.NetworkUDP, M.SocksaddrFromNetIP(c.connectAddr))
+		if err != nil {
+			return nil, err
+		}
+		c.conn = &wireConn{
+			PacketConn: bufio.NewUnbindPacketConn(udpConn),
+			done:       make(chan struct{}),
+		}
+	} else {
+		udpConn, err := c.dialer.ListenPacket(c.bindCtx, M.Socksaddr{Addr: netip.IPv4Unspecified()})
+		if err != nil {
+			return nil, err
+		}
+		c.conn = &wireConn{
+			PacketConn: bufio.NewPacketConn(udpConn),
+			done:       make(chan struct{}),
+		}
 	}
-	serverConn = &wireConn{
-		PacketConn: bufio.NewPacketConn(udpConn),
-		done:       make(chan struct{}),
-	}
-	c.conn.Store(serverConn)
-	return serverConn, nil
+	return c.conn, nil
 }
 
 func (c *ClientBind) Open(port uint16) (fns []conn.ReceiveFunc, actualPort uint16, err error) {
@@ -102,10 +118,8 @@ func (c *ClientBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 		}
 		c.logger.Error(E.Cause(err, "connect to server"))
 		err = nil
-		select {
-		case <-c.done:
-		case <-time.After(time.Second):
-		}
+		c.pauseManager.WaitActive()
+		time.Sleep(time.Second)
 		return
 	}
 	n, addr, err := udpConn.ReadFrom(packets[0])
@@ -122,7 +136,7 @@ func (c *ClientBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 	sizes[0] = n
 	if n > 3 {
 		b := packets[0]
-		clear(b[1:4])
+		common.ClearArray(b[1:4])
 	}
 	eps[0] = remoteEndpoint(M.SocksaddrFromNet(addr).Unwrap().AddrPort())
 	count = 1
@@ -140,7 +154,7 @@ func (c *ClientBind) Close() error {
 	}
 	c.connAccess.Lock()
 	defer c.connAccess.Unlock()
-	common.Close(common.PtrOrNil(c.conn.Load()))
+	common.Close(common.PtrOrNil(c.conn))
 	return nil
 }
 
@@ -148,27 +162,23 @@ func (c *ClientBind) SetMark(mark uint32) error {
 	return nil
 }
 
-func (c *ClientBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
+func (c *ClientBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	udpConn, err := c.connect()
 	if err != nil {
+		c.pauseManager.WaitActive()
 		time.Sleep(time.Second)
 		return err
 	}
 	destination := netip.AddrPort(ep.(remoteEndpoint))
-	for _, buf := range bufs {
-		if offset > 0 {
-			buf = buf[offset:]
-		}
-		if len(buf) > 3 {
-			c.reservedAccess.RLock()
+	for _, b := range bufs {
+		if len(b) > 3 {
 			reserved, loaded := c.reservedForEndpoint[destination]
-			c.reservedAccess.RUnlock()
 			if !loaded {
 				reserved = c.reserved
 			}
-			copy(buf[1:4], reserved[:])
+			copy(b[1:4], reserved[:])
 		}
-		_, err = udpConn.WriteTo(buf, M.SocksaddrFromNetIP(destination).UDPAddr())
+		_, err = udpConn.WriteToUDPAddrPort(b, destination)
 		if err != nil {
 			udpConn.Close()
 			return err
@@ -190,15 +200,21 @@ func (c *ClientBind) BatchSize() int {
 }
 
 func (c *ClientBind) SetReservedForEndpoint(destination netip.AddrPort, reserved [3]byte) {
-	c.reservedAccess.Lock()
 	c.reservedForEndpoint[destination] = reserved
-	c.reservedAccess.Unlock()
 }
 
 type wireConn struct {
 	net.PacketConn
+	conn   net.Conn
 	access sync.Mutex
 	done   chan struct{}
+}
+
+func (w *wireConn) WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error) {
+	if w.conn != nil {
+		return w.conn.Write(b)
+	}
+	return w.PacketConn.WriteTo(b, M.SocksaddrFromNetIP(addr).UDPAddr())
 }
 
 func (w *wireConn) Close() error {
@@ -226,16 +242,16 @@ func (e remoteEndpoint) SrcToString() string {
 }
 
 func (e remoteEndpoint) DstToString() string {
-	return netip.AddrPort(e).String()
+	return (netip.AddrPort)(e).String()
 }
 
 func (e remoteEndpoint) DstToBytes() []byte {
-	b, _ := netip.AddrPort(e).MarshalBinary()
+	b, _ := (netip.AddrPort)(e).MarshalBinary()
 	return b
 }
 
 func (e remoteEndpoint) DstIP() netip.Addr {
-	return netip.AddrPort(e).Addr()
+	return (netip.AddrPort)(e).Addr()
 }
 
 func (e remoteEndpoint) SrcIP() netip.Addr {

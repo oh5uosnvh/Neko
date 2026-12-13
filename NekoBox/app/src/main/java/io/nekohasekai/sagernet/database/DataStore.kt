@@ -1,8 +1,10 @@
 package io.nekohasekai.sagernet.database
 
+
 import android.os.Binder
 import androidx.preference.PreferenceDataStore
-import io.nekohasekai.sagernet.CONNECTION_TEST_URL
+import io.nekohasekai.sagernet.group.SubscriptionUserAgentPolicy
+import io.nekohasekai.sagernet.bg.proto.LatencySettings
 import io.nekohasekai.sagernet.GroupType
 import io.nekohasekai.sagernet.IPv6Mode
 import io.nekohasekai.sagernet.Key
@@ -19,6 +21,7 @@ import io.nekohasekai.sagernet.ktx.parsePort
 import io.nekohasekai.sagernet.ktx.string
 import io.nekohasekai.sagernet.ktx.stringToInt
 import io.nekohasekai.sagernet.ktx.stringToIntIfExists
+import io.nekohasekai.sagernet.ui.PageTransitionTiming
 import moe.matsuri.nb4a.TempDatabase
 
 object DataStore : OnPreferenceDataStoreChangeListener {
@@ -26,18 +29,54 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     // share service state in main & bg process
     @Volatile
     var serviceState = BaseService.State.Idle
+        set(value) {
+            val routeChanged = field.connected != value.connected
+            field = value
+            if (routeChanged) io.nekohasekai.sagernet.ipinfo.QueryRouteChanges.changed()
+        }
 
     val configurationStore = RoomPreferenceDataStore(PublicDatabase.kvPairDao)
     val profileCacheStore = RoomPreferenceDataStore(TempDatabase.profileCacheDao)
 
+    // Preserve pre26 keys so existing installs and version-1 settings backups work unchanged.
+    var webdavServer: String?
+        get() = configurationStore.getString(Key.WEBDAV_SERVER)
+        set(value) = configurationStore.putString(Key.WEBDAV_SERVER, value)
+    var webdavUsername: String?
+        get() = configurationStore.getString(Key.WEBDAV_USERNAME)
+        set(value) = configurationStore.putString(Key.WEBDAV_USERNAME, value)
+    var webdavPassword: String?
+        get() = configurationStore.getString(Key.WEBDAV_PASSWORD)
+        set(value) = configurationStore.putString(Key.WEBDAV_PASSWORD, value)
+    var webdavPath: String?
+        get() = configurationStore.getString(Key.WEBDAV_PATH) ?: "NekoBox"
+        set(value) = configurationStore.putString(Key.WEBDAV_PATH, value)
+
     // last used, but may not be running
-    var currentProfile by configurationStore.long(Key.PROFILE_CURRENT)
+    private var storedCurrentProfile by configurationStore.long(Key.PROFILE_CURRENT)
+    // A selector callback may follow a write from the service process. Compare process-local
+    // notifications, not the DB row (which may already contain the new ID).
+    private val lastNotifiedProfile = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+    var currentProfile: Long
+        get() = storedCurrentProfile
+        set(value) {
+            storedCurrentProfile = value
+            notifyCurrentProfile(value)
+        }
+
+    // A :bg callback is a notification about a committed row, not a new selection command.
+    fun notifyCurrentProfile(id: Long) {
+        if (lastNotifiedProfile.getAndSet(id) != id && serviceState.connected)
+            io.nekohasekai.sagernet.ipinfo.QueryRouteChanges.changed()
+    }
 
     var selectedProxy by configurationStore.long(Key.PROFILE_ID)
     var selectedGroup by configurationStore.long(Key.PROFILE_GROUP) { currentGroupId() } // "ungrouped" group id = 1
 
-    // only in bg process
+    // only in bg process; also read by native callbacks and worker threads
+    @Volatile
     var vpnService: VpnService? = null
+    @Volatile
     var baseService: BaseService.Interface? = null
 
     // main
@@ -93,7 +132,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
 
     fun currentGroupId(): Long {
         val currentSelected = configurationStore.getLong(Key.PROFILE_GROUP, -1)
-        if (currentSelected > 0L) return currentSelected
+        if (currentSelected > 0L && SagerDatabase.groupDao.containsId(currentSelected)) return currentSelected
         val groups = SagerDatabase.groupDao.allGroups()
         if (groups.isNotEmpty()) {
             val groupId = groups[0].id
@@ -137,9 +176,33 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var appTLSVersion by configurationStore.string(Key.APP_TLS_VERSION)
     var enableClashAPI by configurationStore.boolean(Key.ENABLE_CLASH_API) { false }
     var enableCacheFile by configurationStore.boolean(Key.ENABLE_CACHE_FILE) { true }
-    var showBottomBar by configurationStore.boolean(Key.SHOW_BOTTOM_BAR)
     var routeMode by configurationStore.int("routeMode") { 0 } // 0 = 智能分流 (Rule), 1 = 全局代理 (Global)
     var profileLayoutMode by configurationStore.int("profileLayoutMode") { 0 } // 0 = 单列, 1 = 双列
+    var hideFailedNodeCards by configurationStore.boolean("hideFailedNodeCards")
+    var customNodeFilterEnabled by configurationStore.boolean("customNodeFilterEnabled")
+
+    var pageTransitionDurationMs: Int
+        get() {
+            val saved = configurationStore.getInt(PageTransitionTiming.KEY)
+            return PageTransitionTiming.durationMs(saved) {
+                configurationStore.getString(PageTransitionTiming.LEGACY_KEY)
+            }
+        }
+        set(value) = configurationStore.putInt(PageTransitionTiming.KEY,
+            PageTransitionTiming.durationMs(value) { null })
+
+    // Preserve pre26 integer/float settings while writing decimal values consistently.
+    var dragScrollSpeed: Float
+        get() {
+            val key = "dragScrollSpeed"
+            val value = configurationStore.getString(key, null)?.toFloatOrNull()
+                ?: configurationStore.getFloat(key, Float.NaN).takeIf { it.isFinite() }
+                ?: configurationStore.getInt(key, 5).toFloat()
+            return io.nekohasekai.sagernet.ui.DragScrollPolicy.normalize(value)
+        }
+        set(value) = configurationStore.putString(
+            "dragScrollSpeed", io.nekohasekai.sagernet.ui.DragScrollPolicy.normalize(value).toString()
+        )
 
     var allowInsecureOnRequest by configurationStore.boolean(Key.ALLOW_INSECURE_ON_REQUEST)
     var networkChangeResetConnections by configurationStore.boolean(Key.NETWORK_CHANGE_RESET_CONNECTIONS) { true }
@@ -152,7 +215,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var nightTheme by configurationStore.stringToInt(Key.NIGHT_THEME)
     var serviceMode by configurationStore.string(Key.SERVICE_MODE) { Key.MODE_VPN }
 
-    var trafficSniffing by configurationStore.stringToInt(Key.TRAFFIC_SNIFFING) { 1 }
+    var trafficSniffing by configurationStore.stringToInt(Key.TRAFFIC_SNIFFING) { 2 }
     var resolveDestination by configurationStore.boolean(Key.RESOLVE_DESTINATION)
 
     var mtu by configurationStore.stringToInt(Key.MTU) { 9000 }
@@ -169,13 +232,14 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var remoteDns by configurationStore.string(Key.REMOTE_DNS) { "https://dns.google/dns-query" }
     var directDns by configurationStore.string(Key.DIRECT_DNS) { "https://223.5.5.5/dns-query" }
     var enableDnsRouting by configurationStore.boolean(Key.ENABLE_DNS_ROUTING) { true }
-    var enableFakeDns by configurationStore.boolean(Key.ENABLE_FAKEDNS) { true }
+    var enableFakeDns by configurationStore.boolean(Key.ENABLE_FAKEDNS) { false }
 
-    var rulesProvider by configurationStore.stringToInt(Key.RULES_PROVIDER)
+    var rulesProvider by configurationStore.stringToInt(Key.RULES_PROVIDER) { 1 }
     var logLevel by configurationStore.stringToInt(Key.LOG_LEVEL) { 1 }
     var logBufSize by configurationStore.int(Key.LOG_BUF_SIZE) { 0 }
 
     var acquireWakeLock by configurationStore.boolean(Key.ACQUIRE_WAKE_LOCK)
+    var hideFromRecentApps by configurationStore.boolean(Key.HIDE_FROM_RECENT_APPS)
 
     // hopefully hashCode = mHandle doesn't change, currently this is true from KitKat to Nougat
     private val userIndex by lazy { Binder.getCallingUserHandle().hashCode() }
@@ -209,17 +273,47 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     val persistAcrossReboot by configurationStore.boolean(Key.PERSIST_ACROSS_REBOOT) { false }
 
     var appendHttpProxy by configurationStore.boolean(Key.APPEND_HTTP_PROXY)
-    var connectionTestURL by configurationStore.string(Key.CONNECTION_TEST_URL) { CONNECTION_TEST_URL }
-    var connectionTestConcurrent by configurationStore.int("connectionTestConcurrent") { 5 }
-    var speedTestMode by configurationStore.string(Key.SPEED_TEST_MODE) { "download_upload" }
-    var speedTestTimeoutMs by configurationStore.stringToInt(Key.SPEED_TEST_TIMEOUT_MS) { 10000 }
-    var speedTestServerListURL by configurationStore.string(Key.SPEED_TEST_SERVER_LIST_URL) { "https://www.speedtest.net/api/js/servers" }
-    var speedTestFallbackServerListURL by configurationStore.string(Key.SPEED_TEST_FALLBACK_SERVER_LIST_URL) { "https://www.speedtest.net/speedtest-servers-static.php" }
-    var simpleDownloadURL by configurationStore.string(Key.SIMPLE_DOWNLOAD_URL) { "https://speed.cloudflare.com/__down?bytes=200000000" }
+    internal val connectionTestAddress: LatencySettings.Address
+        get() = LatencySettings.readAddress(
+            configurationStore.getString(Key.CONNECTION_TEST_URL),
+            configurationStore.getString(Key.CONNECTION_TEST_CUSTOM_URL),
+        )
+    internal fun saveConnectionTestAddress(address: LatencySettings.Address) {
+        configurationStore.putString(Key.CONNECTION_TEST_CUSTOM_URL, LatencySettings.explicitCustomMarker(address))
+        configurationStore.putString(Key.CONNECTION_TEST_URL, address.url)
+    }
+
+    val connectionTestURL: String get() = connectionTestAddress.url
+
+    fun connectionTestUrlForGroup(groupId: Long): String = LatencySettings.resolveUrl(
+        SagerDatabase.groupDao.getById(groupId)?.connectionTestOverride,
+    ) { connectionTestURL }
+
+    var connectionTestTimeoutMs: Int
+        get() = LatencySettings.timeout(configurationStore.getString(Key.CONNECTION_TEST_TIMEOUT))
+        set(value) = configurationStore.putString(Key.CONNECTION_TEST_TIMEOUT, value.toString())
+    private var storedTestConcurrency by configurationStore.int("connectionTestConcurrent") { LatencySettings.DEFAULT_CONCURRENCY }
+    var connectionTestConcurrent: Int
+        get() = LatencySettings.concurrency(storedTestConcurrency)
+        set(value) { storedTestConcurrency = LatencySettings.concurrency(value) }
     var alwaysShowAddress by configurationStore.boolean(Key.ALWAYS_SHOW_ADDRESS)
 
-    /** 截图友好：隐藏节点域名与 IP，但保留服务商与地区。 */
+    /** Legacy address masking is retained for other settings, not the topology menu. */
     var hideNodeAddress by configurationStore.boolean(Key.HIDE_NODE_ADDRESS) { false }
+
+    /** Display-only: tests may fill the cache while inline topology stays hidden. */
+    var hideTopologyInformation by configurationStore.boolean(Key.HIDE_TOPOLOGY_INFORMATION) { false }
+    var topologyAddressSplitMigratedV1 by configurationStore.boolean("topologyAddressSplitMigratedV1") { false }
+
+    @Synchronized
+    fun migrateTopologyAddressSplit() {
+        if (topologyAddressSplitMigratedV1) return
+        hideTopologyInformation = io.nekohasekai.sagernet.ipinfo.TopologyDisplayPolicy.migratedHidden(
+            configurationStore.getBoolean(Key.HIDE_TOPOLOGY_INFORMATION), hideNodeAddress,
+        )
+        hideNodeAddress = false
+        topologyAddressSplitMigratedV1 = true
+    }
 
     /** 在卡片上显示入口/出口 IP 归属（服务商）。 */
     var showNodeIpOwner by configurationStore.boolean(Key.SHOW_NODE_IP_OWNER) { true }
@@ -315,7 +409,9 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var frontProxyTmp by profileCacheStore.stringToInt(Key.GROUP_FRONT_PROXY)
     var landingProxyTmp by profileCacheStore.stringToInt(Key.GROUP_LANDING_PROXY)
 
-    var serverConfig by profileCacheStore.string(Key.SERVER_CONFIG)
+    var serverConfig: String
+        get() = TempDatabase.readServerConfig()
+        set(value) = profileCacheStore.putString(Key.SERVER_CONFIG, value)
     var serverCustom by profileCacheStore.string(Key.SERVER_CUSTOM)
     var serverCustomOutbound by profileCacheStore.string(Key.SERVER_CUSTOM_OUTBOUND)
     var serverUserId by profileCacheStore.string(Key.SERVER_USER_ID)
@@ -331,9 +427,16 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var subscriptionDeduplication by profileCacheStore.boolean(Key.SUBSCRIPTION_DEDUPLICATION)
     var subscriptionUpdateWhenConnectedOnly by profileCacheStore.boolean(Key.SUBSCRIPTION_UPDATE_WHEN_CONNECTED_ONLY)
     var subscriptionUserAgent by profileCacheStore.string(Key.SUBSCRIPTION_USER_AGENT)
+    var subscriptionUaMask by configurationStore.int("subscriptionUaMask") { SubscriptionUserAgentPolicy.ALL_PRESETS_MASK }
+    var subscriptionUaCustom by configurationStore.string("subscriptionUaCustom") { "" }
+    var subscriptionGroupUaMask by profileCacheStore.int("subscriptionGroupUaMask") { -1 }
     var subscriptionAutoUpdate by profileCacheStore.boolean(Key.SUBSCRIPTION_AUTO_UPDATE)
     var subscriptionAutoUpdateDelay by profileCacheStore.stringToInt(Key.SUBSCRIPTION_AUTO_UPDATE_DELAY) { 360 }
     var subscriptionNodeDns by profileCacheStore.string(Key.SUBSCRIPTION_NODE_DNS)
+    var groupDirectDns by profileCacheStore.string(Key.GROUP_DIRECT_DNS)
+    var groupConnectionTestOverride: String?
+        get() = profileCacheStore.getString(Key.GROUP_CONNECTION_TEST_URL)
+        set(value) = profileCacheStore.putString(Key.GROUP_CONNECTION_TEST_URL, value)
     var subscriptionAutoAdoptNodeDns by profileCacheStore.boolean(Key.SUBSCRIPTION_AUTO_ADOPT_NODE_DNS)
 
     var rulesFirstCreate by configurationStore.boolean("rulesFirstCreate")

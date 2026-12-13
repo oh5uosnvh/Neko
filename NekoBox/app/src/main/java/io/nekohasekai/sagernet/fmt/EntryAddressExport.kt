@@ -4,6 +4,7 @@ import io.nekohasekai.sagernet.fmt.hysteria.HysteriaBean
 import io.nekohasekai.sagernet.fmt.juicity.JuicityBean
 import io.nekohasekai.sagernet.fmt.masque.MASQUEBean
 import io.nekohasekai.sagernet.fmt.mieru.MieruBean
+import io.nekohasekai.sagernet.fmt.naive.NaiveBean
 import io.nekohasekai.sagernet.fmt.shadowsocks.ShadowsocksBean
 import io.nekohasekai.sagernet.fmt.socks.SOCKSBean
 import io.nekohasekai.sagernet.fmt.ssh.SSHBean
@@ -47,18 +48,20 @@ internal fun AbstractBean.canExportEntryAddress(): Boolean {
 }
 
 /** Replacing a dial address must not turn an implicit TLS identity or HTTP Host into an IP. */
-private fun AbstractBean.keepOriginalConnectionIdentity(hostname: String) {
+internal fun AbstractBean.keepOriginalConnectionIdentity(hostname: String, storedHostsTarget: Boolean = false) {
     val hostWithPort = "$hostname:$serverPort"
     when (this) {
         is AnyTLSBean -> if (sni.isNullOrBlank()) sni = hostname
         is HysteriaBean -> if (sni.isNullOrBlank()) sni = hostname
         is JuicityBean -> if (sni.isNullOrBlank()) sni = hostname
+        is NaiveBean -> if (sni.isNullOrBlank()) sni = hostname
         // Deliberately leave MASQUEBean.sni empty when blank so Cloudflare WARP keeps its
         // default consumer-masque.cloudflareclient.com TLS SNI.
         is MASQUEBean -> Unit
         is SnellBean -> {
             val mode = obfsMode?.trim()?.lowercase().orEmpty()
-            if (mode.isNotEmpty() && mode != "none" && obfsHost.isNullOrBlank()) {
+            // Native Snell's implicit obfs hosts are constants, not the original server.
+            if (!storedHostsTarget && mode.isNotEmpty() && mode != "none" && obfsHost.isNullOrBlank()) {
                 obfsHost = hostname
             }
         }
@@ -79,7 +82,9 @@ private fun AbstractBean.keepOriginalConnectionIdentity(hostname: String) {
                     } else {
                         hostWithPort
                     }
-                    "http", "xhttp", "splithttp" -> hostname
+                    // Core HTTP/2 has a fixed default Host, while plain HTTP uses the server name.
+                    "http" -> if (storedHostsTarget && security == "tls") "www.example.com" else hostname
+                    "xhttp", "splithttp" -> if (storedHostsTarget) hostWithPort else hostname
                     else -> host
                 }
             }

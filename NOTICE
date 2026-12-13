@@ -1,13 +1,13 @@
 # Third-Party Open-Source Notices and Attribution (`NOTICE`)
 
-**NekoPro** (`moe.nb4a.siu`) is an independently maintained open-source Android application distributed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** (see [`LICENSE`](LICENSE) and [`NekoBox/LICENSE`](NekoBox/LICENSE)).
+**NekoPro** (`mod.nb4a.mg`) is an independently maintained open-source Android application distributed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** (see [`LICENSE`](LICENSE) and [`NekoBox/LICENSE`](NekoBox/LICENSE)).
 
 ## Non-Affiliation and Naming Notice
 
 NekoPro is an independent personal derivative project and is **not** an official release of, affiliated with, endorsed by, or associated with **MatsuriDayo/NekoBoxForAndroid**, **nekohasekai / SagerNet (`sing-box`)**, **MetaCubeX (`mihomo`, `metacubexd`, `Yacd-meta`)**, or any other upstream maintainers.
 
 In accordance with Section 7 of the GNU General Public License v3.0 and the additional naming/non-association terms in [`sing-box/LICENSE`](sing-box/LICENSE):
-- This application is published solely under the name **Neko Pro** (`NekoPro`, Android package `moe.nb4a.siu`) and does **not** use `sing-box` as its product or brand name.
+- This application is published solely under the name **Neko Pro** (`NekoPro`, Android package `mod.nb4a.mg`) and does **not** use `sing-box` as its product or brand name.
 - All references to `SagerNet/sing-box`, `MetaCubeX/mihomo`, `MatsuriDayo/NekoBoxForAndroid`, and other upstream repositories in documentation, source comments, and build metadata are strictly nominative and factual statements describing upstream source origins, protocol compatibility, and local patch boundaries (documented in [`docs/VENDORED_PATCHES.md`](docs/VENDORED_PATCHES.md)).
 
 ---
@@ -58,7 +58,6 @@ In accordance with Section 7 of the GNU General Public License v3.0 and the addi
   - [`exclavenetwork/sing-juicity`](https://github.com/exclavenetwork/sing-juicity) (`v0.3.1`, `GPL-3.0`)
   - [`anytls/sing-anytls`](https://github.com/anytls/sing-anytls) (`v0.0.13`, `MIT`)
   - [`enfein/mieru`](https://github.com/enfein/mieru) (`v3.40.0`, `GPL-3.0`)
-  - [`Mahdi-zarei/speedtest-go`](https://github.com/Mahdi-zarei/speedtest-go) (`MIT`)
   - [`miekg/dns`](https://github.com/miekg/dns) (`BSD-3-Clause`), [`oschwald/maxminddb-golang`](https://github.com/oschwald/maxminddb-golang) (`ISC`), [`ulikunitz/xz`](https://github.com/ulikunitz/xz) (`BSD-3-Clause`), [`gofrs/uuid`](https://github.com/gofrs/uuid) (`MIT`), Go `golang.org/x/*` packages (`BSD-3-Clause`)
 - **Android / JVM Libraries** (declared in [`NekoBox/app/build.gradle.kts`](NekoBox/app/build.gradle.kts)):
   - AndroidX Jetpack Libraries, Material Components for Android, Kotlin Standard Library & Kotlinx Coroutines (`Apache-2.0`)

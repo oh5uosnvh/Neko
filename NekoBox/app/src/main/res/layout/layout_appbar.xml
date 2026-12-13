@@ -4,25 +4,20 @@
     android:id="@+id/appbar"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/surge_surface"
+    android:background="@color/pre26_card_canvas"
     android:elevation="0dp"
     app:elevation="0dp">
 
-    <com.google.android.material.appbar.MaterialToolbar
+    <io.nekohasekai.sagernet.widget.NoTooltipToolbar
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"
-        android:background="@color/surge_surface"
+        android:background="@color/pre26_card_canvas"
         android:theme="?actionBarTheme"
         android:touchscreenBlocksFocus="false"
         app:popupTheme="@style/ThemeOverlay.NekoPro.PopupMenu"
         app:title="@string/app_name"
         app:titleTextAppearance="@style/TextAppearance.NekoPro.ToolbarTitle"
         app:titleTextColor="@color/surge_text_primary" />
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/surge_divider" />
 
 </com.google.android.material.appbar.AppBarLayout>

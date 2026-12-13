@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:background="@color/surge_canvas"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@color/surge_canvas">
+    android:layout_height="match_parent">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -19,15 +19,13 @@
             android:id="@+id/route_list"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:paddingStart="8dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="8dp"
-            android:paddingBottom="96dp"
+            android:padding="4dp"
             android:scrollbarSize="0dp"
             app:fastScrollAutoHide="true"
             app:fastScrollThumbColor="?colorPrimary"
-            app:fastScrollThumbInactiveColor="?colorPrimary" />
+            app:fastScrollThumbInactiveColor="?colorPrimary">
+
+        </com.simplecityapps.recyclerview_fastscroll.views.FastScrollRecyclerView>
 
     </LinearLayout>
 

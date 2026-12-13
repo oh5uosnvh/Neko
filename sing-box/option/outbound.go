@@ -2,10 +2,10 @@ package option
 
 import (
 	"context"
-	"reflect"
+	"strings"
 
 	C "github.com/sagernet/sing-box/constant"
-	"github.com/sagernet/sing-box/schema"
+	"github.com/sagernet/sing-box/experimental/deprecated"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/json/badjson"
@@ -15,7 +15,6 @@ import (
 )
 
 type OutboundOptionsRegistry interface {
-	OptionTypes() []string
 	CreateOptions(outboundType string) (any, bool)
 }
 
@@ -36,13 +35,21 @@ func (h *Outbound) UnmarshalJSONContext(ctx context.Context, content []byte) err
 	if err != nil {
 		return err
 	}
+	// Legacy names are input aliases, never production registry types or output types.
+	legacyType := h.Type
+	switch legacyType {
+	case "x365":
+		h.Type = "vless"
+	case "fastup":
+		h.Type = "trojan"
+	}
 	registry := service.FromContext[OutboundOptionsRegistry](ctx)
 	if registry == nil {
 		return E.New("missing outbound options registry in context")
 	}
 	switch h.Type {
 	case C.TypeDNS:
-		return E.New("dns outbound is deprecated in sing-box 1.11.0 and removed in sing-box 1.13.0, use rule actions instead")
+		deprecated.Report(ctx, deprecated.OptionSpecialOutbounds)
 	}
 	options, loaded := registry.CreateOptions(h.Type)
 	if !loaded {
@@ -53,23 +60,22 @@ func (h *Outbound) UnmarshalJSONContext(ctx context.Context, content []byte) err
 		return err
 	}
 	if listenWrapper, isListen := options.(ListenOptionsWrapper); isListen {
-		//nolint:staticcheck
 		if listenWrapper.TakeListenOptions().InboundOptions != (InboundOptions{}) {
-			return E.New("legacy inbound fields are deprecated in sing-box 1.11.0 and removed in sing-box 1.13.0, use rule actions instead")
+			deprecated.Report(ctx, deprecated.OptionInboundOptions)
+		}
+	}
+	switch o := options.(type) {
+	case *VLESSOutboundOptions:
+		if legacyType == "x365" && !strings.HasSuffix(strings.ToLower(o.UUID), "#x365") {
+			o.UUID += "#x365"
+		}
+	case *TrojanOutboundOptions:
+		if legacyType == "fastup" && !strings.HasSuffix(strings.ToLower(o.Password), "#fastup") {
+			o.Password += "#fastup"
 		}
 	}
 	h.Options = options
 	return nil
-}
-
-func (h Outbound) DescribeSchema(builder schema.Builder) (*schema.Node, error) {
-	return builder.Define("Outbound", func() (*schema.Node, error) {
-		registry := service.FromContext[OutboundOptionsRegistry](builder.Context())
-		if registry == nil {
-			return nil, E.New("missing outbound options registry in context")
-		}
-		return registryUnion(builder, registry, []string{C.TypeShadowsocksR, C.TypeWireGuard}, true)
-	})
 }
 
 type DialerOptionsWrapper interface {
@@ -78,47 +84,36 @@ type DialerOptionsWrapper interface {
 }
 
 type DialerOptions struct {
-	Detour string `json:"detour,omitempty" reference:"outbound"`
-	AbstractDialerOptions
-}
-
-type AbstractDialerOptions struct {
-	BindInterface              string                            `json:"bind_interface,omitempty"`
-	Inet4BindAddress           *badoption.Addr                   `json:"inet4_bind_address,omitempty"`
-	Inet6BindAddress           *badoption.Addr                   `json:"inet6_bind_address,omitempty"`
-	BindAddressNoPort          bool                              `json:"bind_address_no_port,omitempty"`
-	ProtectPath                string                            `json:"protect_path,omitempty"`
-	RoutingMark                FwMark                            `json:"routing_mark,omitempty"`
-	ReuseAddr                  bool                              `json:"reuse_addr,omitempty"`
-	NetNs                      string                            `json:"netns,omitempty" reference:"network_namespace"`
-	ConnectTimeout             badoption.Duration                `json:"connect_timeout,omitempty"`
-	TCPFastOpen                bool                              `json:"tcp_fast_open,omitempty"`
-	TCPMultiPath               bool                              `json:"tcp_multi_path,omitempty"`
-	DisableTCPKeepAlive        bool                              `json:"disable_tcp_keep_alive,omitempty"`
-	TCPKeepAlive               badoption.Duration                `json:"tcp_keep_alive,omitempty"`
-	TCPKeepAliveInterval       badoption.Duration                `json:"tcp_keep_alive_interval,omitempty"`
-	TCPKeepAliveSystemDefaults bool                              `json:"-"`
-	UDPBindPort                uint16                            `json:"-"`
-	UDPFragment                *bool                             `json:"udp_fragment,omitempty"`
-	UDPFragmentDefault         bool                              `json:"-"`
-	DomainResolver             *DomainResolveOptions             `json:"domain_resolver,omitempty"`
-	NetworkStrategy            *NetworkStrategy                  `json:"network_strategy,omitempty"`
-	NetworkType                badoption.Listable[InterfaceType] `json:"network_type,omitempty"`
-	FallbackNetworkType        badoption.Listable[InterfaceType] `json:"fallback_network_type,omitempty"`
-	FallbackDelay              badoption.Duration                `json:"fallback_delay,omitempty"`
+	Detour              string                            `json:"detour,omitempty"`
+	BindInterface       string                            `json:"bind_interface,omitempty"`
+	Inet4BindAddress    *badoption.Addr                   `json:"inet4_bind_address,omitempty"`
+	Inet6BindAddress    *badoption.Addr                   `json:"inet6_bind_address,omitempty"`
+	ProtectPath         string                            `json:"protect_path,omitempty"`
+	RoutingMark         FwMark                            `json:"routing_mark,omitempty"`
+	ReuseAddr           bool                              `json:"reuse_addr,omitempty"`
+	NetNs               string                            `json:"netns,omitempty"`
+	ConnectTimeout      badoption.Duration                `json:"connect_timeout,omitempty"`
+	TCPFastOpen         bool                              `json:"tcp_fast_open,omitempty"`
+	TCPMultiPath        bool                              `json:"tcp_multi_path,omitempty"`
+  ConcurrentDial      bool                              `json:"concurrent_dial,omitempty"`
+	UDPFragment         *bool                             `json:"udp_fragment,omitempty"`
+	UDPFragmentDefault  bool                              `json:"-"`
+	DomainResolver      *DomainResolveOptions             `json:"domain_resolver,omitempty"`
+	NetworkStrategy     *NetworkStrategy                  `json:"network_strategy,omitempty"`
+	NetworkType         badoption.Listable[InterfaceType] `json:"network_type,omitempty"`
+	FallbackNetworkType badoption.Listable[InterfaceType] `json:"fallback_network_type,omitempty"`
+	FallbackDelay       badoption.Duration                `json:"fallback_delay,omitempty"`
 
 	// Deprecated: migrated to domain resolver
-	DomainStrategy DomainStrategy `json:"domain_strategy,omitempty" schema:"omit"`
+	DomainStrategy DomainStrategy `json:"domain_strategy,omitempty"`
 }
 
 type _DomainResolveOptions struct {
-	Server                 string                `json:"server" reference:"dns_server"`
-	Timeout                badoption.Duration    `json:"timeout,omitempty"`
-	Strategy               DomainStrategy        `json:"strategy,omitempty"`
-	DisableCache           bool                  `json:"disable_cache,omitempty"`
-	DisableOptimisticCache bool                  `json:"disable_optimistic_cache,omitempty"`
-	RewriteTTL             *uint32               `json:"rewrite_ttl,omitempty"`
-	ClientSubnet           *badoption.Prefixable `json:"client_subnet,omitempty"`
+	Server       string                `json:"server"`
+	Strategy     DomainStrategy        `json:"strategy,omitempty"`
+	DisableCache bool                  `json:"disable_cache,omitempty"`
+	RewriteTTL   *uint32               `json:"rewrite_ttl,omitempty"`
+	ClientSubnet *badoption.Prefixable `json:"client_subnet,omitempty"`
 }
 
 type DomainResolveOptions _DomainResolveOptions
@@ -127,14 +122,12 @@ func (o DomainResolveOptions) MarshalJSON() ([]byte, error) {
 	if o.Server == "" {
 		return []byte("{}"), nil
 	} else if o.Strategy == DomainStrategy(C.DomainStrategyAsIS) &&
-		o.Timeout == 0 &&
 		!o.DisableCache &&
-		!o.DisableOptimisticCache &&
 		o.RewriteTTL == nil &&
 		o.ClientSubnet == nil {
 		return json.Marshal(o.Server)
 	} else {
-		return json.Marshal(_DomainResolveOptions(o))
+		return json.Marshal((_DomainResolveOptions)(o))
 	}
 }
 
@@ -155,18 +148,6 @@ func (o *DomainResolveOptions) UnmarshalJSON(bytes []byte) error {
 	return nil
 }
 
-func (o DomainResolveOptions) DescribeSchema(builder schema.Builder) (*schema.Node, error) {
-	return builder.Define("DomainResolver", func() (*schema.Node, error) {
-		objectForm := schema.StrictObject()
-		err := builder.FlattenStruct(objectForm, reflect.TypeFor[DomainResolveOptions]())
-		if err != nil {
-			return nil, err
-		}
-		objectForm.Required = []string{"server"}
-		return schema.AnyOf(schema.TagReferenceNode("dns_server"), objectForm), nil
-	})
-}
-
 func (o *DialerOptions) TakeDialerOptions() DialerOptions {
 	return *o
 }
@@ -182,7 +163,7 @@ type ServerOptionsWrapper interface {
 
 type ServerOptions struct {
 	Server     string `json:"server"`
-	ServerPort uint16 `json:"server_port,omitempty"`
+	ServerPort uint16 `json:"server_port"`
 }
 
 func (o ServerOptions) Build() M.Socksaddr {
@@ -190,7 +171,7 @@ func (o ServerOptions) Build() M.Socksaddr {
 }
 
 func (o ServerOptions) ServerIsDomain() bool {
-	return o.Build().IsDomain()
+	return M.IsDomainName(o.Server)
 }
 
 func (o *ServerOptions) TakeServerOptions() ServerOptions {

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="compact_hide_topology_information">Hide topology information</string>
+    <string name="compact_always_show_address">Always show address</string>
+    <string name="compact_sort_appearance">Sort and appearance</string>
+    <string name="compact_clear_traffic">Clear traffic counters</string>
+    <string name="compact_remove_duplicates">Remove duplicate profiles</string>
+    <string name="compact_doh" translatable="false">DoH</string>
+    <string name="compact_hosts" translatable="false">hosts</string>
+    <string name="compact_doh_hosts">DoH and Hosts</string>
+    <string name="compact_card_topology">Topology</string>
+    <string name="compact_topology_retest">Retest</string>
+    <string name="compact_topology_tested" translatable="false">Topology tested</string>
+</resources>

@@ -18,7 +18,6 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/constant"
 	M "github.com/sagernet/sing/common/metadata"
-	N "github.com/sagernet/sing/common/network"
 )
 
 const (
@@ -33,7 +32,7 @@ const (
 // (preferring explicit "proxy" tag, falling back to Default() only for custom
 // full-config profiles without a "proxy" tag), unwraps adapter.OutboundGroup
 // chains iteratively with cycle detection, and rejects direct/block/dns leaves
-// so node exit probes and speed tests never leak onto the physical network.
+// so node exit probes never leak onto the physical network.
 //
 // Parameters:
 //   - instance: Running sing-box instance to inspect.
@@ -46,17 +45,10 @@ func resolveStrictProxyDialer(instance *box.Box) (adapter.Outbound, error) {
 	if proxyOutbound, ok := instance.Outbound().Outbound("proxy"); ok {
 		return unwrapStrictProxyLeaf(instance, proxyOutbound)
 	}
-	if proxyEndpoint, ok := instance.Endpoint().Get("proxy"); ok {
-		return unwrapStrictProxyLeaf(instance, proxyEndpoint)
-	}
 	if defaultOutbound := instance.Outbound().Default(); defaultOutbound != nil {
 		return unwrapStrictProxyLeaf(instance, defaultOutbound)
 	}
 	return nil, errors.New("proxy outbound or endpoint not found")
-}
-
-type legacyNowGroup interface {
-	Now() string
 }
 
 func unwrapStrictProxyLeaf(instance *box.Box, root adapter.Outbound) (adapter.Outbound, error) {
@@ -79,28 +71,13 @@ func unwrapStrictProxyLeaf(instance *box.Box, root adapter.Outbound) (adapter.Ou
 		if !isGroup {
 			return current, nil
 		}
-		var (
-			next    adapter.Outbound
-			nextTag string
-		)
-		if nowGroup, ok := current.(legacyNowGroup); ok {
-			nextTag = nowGroup.Now()
-		} else if selected := groupOut.Selected(N.NetworkTCP); selected != nil {
-			next = selected
-			nextTag = selected.Tag()
-		}
-		if nextTag != "" && instance != nil {
-			if out, ok := instance.Outbound().Outbound(nextTag); ok {
-				current = out
-				continue
-			}
-			if ep, ok := instance.Endpoint().Get(nextTag); ok {
-				current = ep
-				continue
-			}
-		}
-		if next == nil {
+		nextTag := groupOut.Now()
+		if instance == nil || nextTag == "" {
 			return nil, fmt.Errorf("outbound group %q has no selected outbound", current.Tag())
+		}
+		next, found := instance.Outbound().Outbound(nextTag) // starifly includes endpoints
+		if !found {
+			return nil, fmt.Errorf("selected outbound %q not found", nextTag)
 		}
 		current = next
 	}
@@ -210,6 +187,14 @@ func (b *BoxInstance) FetchHttpsJson(targetUrl string, userAgent string, maxByte
 //
 // Returns the resolved IP string, or an error when resolution fails or returns only unusable addresses.
 func (b *BoxInstance) LookupDomainWithTag(domain string, transportTag string, timeoutMs int32) (resolved string, err error) {
+	return b.lookupDomainWithTag(domain, transportTag, normalizeProbeTimeout(timeoutMs, defaultDNSLookupTimer), nil)
+}
+
+func (b *BoxInstance) LookupDomainWithTagCancellable(domain string, transportTag string, timeoutMs int32, cancellation *LatencyCancellation) (string, error) {
+	return b.lookupDomainWithTag(domain, transportTag, time.Duration(timeoutMs)*time.Millisecond, cancellation)
+}
+
+func (b *BoxInstance) lookupDomainWithTag(domain string, transportTag string, timeout time.Duration, cancellation *LatencyCancellation) (resolved string, err error) {
 	defer device.DeferPanicToError("box.LookupDomainWithTag", func(panicErr error) { err = panicErr })
 
 	if b == nil || b.dnsRouter == nil || b.dnsTransportManager == nil {
@@ -237,8 +222,7 @@ func (b *BoxInstance) LookupDomainWithTag(domain string, transportTag string, ti
 		transport = b.dnsTransportManager.Default()
 	}
 
-	timeout := normalizeProbeTimeout(timeoutMs, defaultDNSLookupTimer)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := cancellation.withTimeout(timeout)
 	defer cancel()
 
 	addrs, err := b.dnsRouter.Lookup(ctx, cleanDomain, adapter.DNSQueryOptions{

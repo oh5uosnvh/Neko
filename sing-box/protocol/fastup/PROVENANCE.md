@@ -1,0 +1,1 @@
+Source: Nekobox-MG/Neko-fastup/fastup at 9dfda13c6a51009a1de2ea4a818fb8b174577b35 and the Neko route marker adapter. Adapted to the starifly sing-box API. Existing upstream source comments are preserved.

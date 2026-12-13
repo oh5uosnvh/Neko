@@ -1,5 +1,4 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/surge_canvas"
@@ -16,16 +15,34 @@
         android:layout_height="wrap_content" />
 
     <LinearLayout
-        android:id="@+id/list_cell"
+        android:id="@+id/chain_actions"
         android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/surge_divider"
-        android:orientation="horizontal" />
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp">
 
-    <com.simplecityapps.recyclerview_fastscroll.views.FastScrollRecyclerView
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/chain_add_server"
+            style="@style/Widget.NekoPro.ChainAction"
+            android:layout_marginEnd="4dp"
+            android:text="@string/chain_add_server" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/chain_test_exit"
+            style="@style/Widget.NekoPro.ChainAction"
+            android:layout_marginStart="4dp"
+            android:text="@string/chain_test_exit" />
+    </LinearLayout>
+
+    <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/configuration_list"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:background="@color/surge_canvas"
         android:clipToPadding="false"
         android:overScrollMode="never"
@@ -33,11 +50,6 @@
         android:paddingTop="6dp"
         android:paddingEnd="8dp"
         android:paddingBottom="48dp"
-        android:scrollbarSize="0dp"
-        app:fastScrollAutoHide="true"
-        app:fastScrollPopupTextColor="?colorPrimary"
-        app:fastScrollThumbColor="?colorPrimary"
-        app:fastScrollThumbInactiveColor="?colorPrimary"
-        app:layout_behavior="@string/appbar_scrolling_view_behavior" />
+        android:scrollbars="none" />
 
 </LinearLayout>

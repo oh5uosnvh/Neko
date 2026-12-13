@@ -1,0 +1,27 @@
+<resources>
+    <string name="search_scope_group">Group</string>
+    <string name="search_scope_global">Global</string>
+    <string name="jump_to_group">Jump to group</string>
+    <string name="topbar_drawer_desc">Navigation menu</string>
+    <string name="topbar_group_desc">Group list</string>
+    <string name="topbar_search_desc">Search</string>
+    <string name="topbar_add_desc">Add profile</string>
+    <string name="topbar_more_desc">More options</string>
+    <string name="search">Search</string>
+    <string name="jump_hint_selected">已跳到当前节点所在分组</string>
+    <string name="jump_hint_none">当前没有分组</string>
+    <string name="group_reorder_handle">Drag to reorder</string>
+    <string name="group_reorder_failed">Could not save group order; restored the saved order</string>
+    <string name="native_new_group">New group</string>
+    <string name="native_route_mode">Routing mode</string>
+    <string name="native_test_all">Test all</string>
+    <string name="native_test_failed">Retest failed</string>
+    <string name="native_test_untested">Test untested</string>
+    <string name="native_test_empty">No matching nodes to test</string>
+    <string name="native_no_failed">No failed nodes to retest</string>
+    <string name="native_no_untested">No untested nodes</string>
+    <string name="native_group_deleted">Group deleted: %s</string>
+    <string name="native_group_cleared">Group cleared: %s</string>
+    <string name="native_export_file">Export to file</string>
+    <string name="native_export_clipboard">Export to clipboard</string>
+</resources>

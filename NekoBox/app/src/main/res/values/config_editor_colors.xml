@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="config_editor_handle">#1766AA</color>
+    <color name="config_editor_key_ink">#000000</color>
+</resources>

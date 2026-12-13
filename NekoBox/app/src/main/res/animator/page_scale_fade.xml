@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Marker consumed by ToolbarFragment.onCreateAnimator; never used for cold start. -->
+<animator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:valueFrom="0" android:valueTo="1" android:duration="0" />

@@ -1,299 +1,233 @@
+// Package mieru integrates the Mieru v3 client API directly with sing-box's per-instance dialer and DNS router.
 package mieru
 
 import (
 	"context"
+	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"strings"
+	"sync"
 
-	mierucommon "github.com/enfein/mieru/v3/apis/common"
-	"github.com/metacubex/mihomo/adapter/outbound"
-	C "github.com/metacubex/mihomo/constant"
-
+	client "github.com/enfein/mieru/v3/apis/client"
+	mc "github.com/enfein/mieru/v3/apis/common"
+	"github.com/enfein/mieru/v3/apis/model"
+	"github.com/enfein/mieru/v3/apis/trafficpattern"
+	pb "github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
 	"github.com/sagernet/sing-box/adapter"
-	outboundAdapter "github.com/sagernet/sing-box/adapter/outbound"
+	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/dialer"
-	boxConstant "github.com/sagernet/sing-box/constant"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing-box/protocol/mihomo_adapter"
 	"github.com/sagernet/sing/common/bufio"
-	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
+	"google.golang.org/protobuf/proto"
 )
 
-func RegisterOutbound(registry *outboundAdapter.Registry) {
-	outboundAdapter.Register[option.MieruOutboundOptions](registry, boxConstant.TypeMieru, NewOutbound)
+func RegisterOutbound(r *outbound.Registry) {
+	outbound.Register[option.MieruOutboundOptions](r, "mieru", NewOutbound)
 }
 
 type Outbound struct {
-	outboundAdapter.Adapter
-	proxy   C.ProxyAdapter
-	logger  log.ContextLogger
-	release func()
+	outbound.Adapter
+	client client.Client
+	udp    bool
+	mu     sync.Mutex
+	closed bool
+}
+type sockets struct {
+	dial   N.Dialer
+	router adapter.DNSRouter
+	query  adapter.DNSQueryOptions
 }
 
-// normalizeMieruPortRange normalizes whitespace and converts colon-delimited
-// port ranges (e.g. "20000:20100" or "20000 : 20100") to the hyphen-delimited
-// format ("20000-20100") required by mihomo's Mieru validator.
-func normalizeMieruPortRange(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	if start, end, found := strings.Cut(trimmed, ":"); found && !strings.Contains(trimmed, "-") {
-		return strings.TrimSpace(start) + "-" + strings.TrimSpace(end)
-	}
-	if start, end, found := strings.Cut(trimmed, "-"); found {
-		return strings.TrimSpace(start) + "-" + strings.TrimSpace(end)
-	}
-	return trimmed
+func (s sockets) DialContext(ctx context.Context, n, a string) (net.Conn, error) {
+	return s.dial.DialContext(ctx, n, M.ParseSocksaddr(a))
 }
-
-func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MieruOutboundOptions) (adapter.Outbound, error) {
-	options.Server = strings.Trim(strings.TrimSpace(options.Server), "[]")
-	outboundDialer, err := dialer.New(ctx, options.DialerOptions, options.ServerIsDomain())
+func (s sockets) ListenPacket(ctx context.Context, n, l, r string) (net.PacketConn, error) {
+	if l != "" {
+		return nil, fmt.Errorf("unexpected Mieru local bind %q", l)
+	}
+	return s.dial.ListenPacket(ctx, M.ParseSocksaddr(r))
+}
+func (s sockets) LookupIP(ctx context.Context, n, host string) ([]net.IP, error) {
+	if s.router == nil {
+		return nil, fmt.Errorf("Mieru DNS router missing")
+	}
+	q := s.query
+	switch n {
+	case "ip4":
+		q.Strategy = C.DomainStrategyIPv4Only
+	case "ip6":
+		q.Strategy = C.DomainStrategyIPv6Only
+	case "ip", "":
+	default:
+		return nil, net.UnknownNetworkError(n)
+	}
+	ips, err := s.router.Lookup(ctx, host, q)
 	if err != nil {
 		return nil, err
 	}
-
-	udpEnabled := true
-	if options.UDP != nil {
-		udpEnabled = *options.UDP
-	}
-	transport := strings.ToUpper(strings.TrimSpace(options.Transport))
-	if transport == "" {
-		transport = "TCP"
-	}
-
-	port := int(options.ServerPort)
-	portRange := normalizeMieruPortRange(options.PortRange)
-	if portRange != "" {
-		port = 0
-	}
-
-	mieruOpt := outbound.MieruOption{
-		BasicOption: outbound.BasicOption{
-			IPVersion:      mihomo_adapter.MapDomainStrategy(options.DialerOptions),
-			DialerForAPI:   mihomo_adapter.NewDialer(outboundDialer),
-			TargetResolver: mihomo_adapter.NewTargetResolver(ctx),
-		},
-		Name:           tag,
-		Server:         options.Server,
-		Port:           port,
-		PortRange:      portRange,
-		Transport:      transport,
-		UDP:            udpEnabled,
-		MTU:            options.MTU,
-		UserName:       options.UserName,
-		Password:       options.Password,
-		Multiplexing:   strings.ToUpper(strings.TrimSpace(options.Multiplexing)),
-		HandshakeMode:  strings.ToUpper(strings.TrimSpace(options.HandshakeMode)),
-		TrafficPattern: strings.TrimSpace(options.TrafficPattern),
-	}
-
-	strategy := boxConstant.DomainStrategy(options.DomainStrategy)
-	if options.DomainResolver != nil && options.DomainResolver.Strategy != option.DomainStrategy(boxConstant.DomainStrategyAsIS) {
-		strategy = boxConstant.DomainStrategy(options.DomainResolver.Strategy)
-	}
-	if options.DomainResolver != nil && options.DomainResolver.Server != "" {
-		dnsRouter := service.FromContext[adapter.DNSRouter](ctx)
-		transports := service.FromContext[adapter.DNSTransportManager](ctx)
-		if dnsRouter == nil || transports == nil {
-			return nil, E.New("missing DNS router or transport manager for mieru domain_resolver: ", options.DomainResolver.Server)
+	var out []net.IP
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if n == "ip4" && !ip.Is4() || n == "ip6" && !ip.Is6() {
+			continue
 		}
-		if _, loaded := transports.Transport(options.DomainResolver.Server); !loaded {
-			return nil, E.New("domain resolver not found: ", options.DomainResolver.Server)
-		}
-		mieruOpt.Resolver = &singBoxMieruResolver{
-			router:     dnsRouter,
-			transports: transports,
-			serverTag:  options.DomainResolver.Server,
-			queryOptions: adapter.DNSQueryOptions{
-				Strategy:       strategy,
-				LookupStrategy: strategy,
-			},
-		}
-	} else if resolveDialer, ok := outboundDialer.(dialer.ResolveDialer); ok {
-		if dnsRouter := service.FromContext[adapter.DNSRouter](ctx); dnsRouter != nil {
-			mieruOpt.Resolver = &singBoxMieruResolver{
-				router:       dnsRouter,
-				transports:   service.FromContext[adapter.DNSTransportManager](ctx),
-				queryOptions: resolveDialer.QueryOptions(),
-			}
-		}
-	} else if dnsRouter := service.FromContext[adapter.DNSRouter](ctx); dnsRouter != nil {
-		if transports := service.FromContext[adapter.DNSTransportManager](ctx); transports != nil {
-			serverTag := ""
-			if _, ok := transports.Transport("dns-direct"); ok {
-				serverTag = "dns-direct"
-			} else if _, ok := transports.Transport("dns-local"); ok {
-				serverTag = "dns-local"
-			}
-			mieruOpt.Resolver = &singBoxMieruResolver{
-				router:     dnsRouter,
-				transports: transports,
-				serverTag:  serverTag,
-				queryOptions: adapter.DNSQueryOptions{
-					Strategy:       strategy,
-					LookupStrategy: strategy,
-				},
-			}
-		}
+		out = append(out, net.IP(ip.AsSlice()))
 	}
-
-	release := mihomo_adapter.InstallProtectHook(ctx)
-	proxy, err := outbound.NewMieru(mieruOpt)
+	if len(out) == 0 {
+		return nil, os.ErrNotExist
+	}
+	return out, nil
+}
+func profile(tag string, o option.MieruOutboundOptions) (*pb.ClientProfile, error) {
+	tr := strings.ToUpper(strings.TrimSpace(o.Transport))
+	if tr == "" {
+		tr = "TCP"
+	}
+	if tr != "TCP" && tr != "UDP" {
+		return nil, fmt.Errorf("invalid Mieru transport")
+	}
+	binding := &pb.PortBinding{Protocol: pb.TransportProtocol(pb.TransportProtocol_value[tr]).Enum()}
+	if o.PortRange != "" {
+		r := strings.NewReplacer(":", "-", " ", "").Replace(o.PortRange)
+		binding.PortRange = proto.String(r)
+	} else {
+		binding.Port = proto.Int32(int32(o.ServerPort))
+	}
+	endpoint := &pb.ServerEndpoint{PortBindings: []*pb.PortBinding{binding}}
+	server := strings.Trim(strings.TrimSpace(o.Server), "[]")
+	if net.ParseIP(server) != nil {
+		endpoint.IpAddress = &server
+	} else {
+		endpoint.DomainName = &server
+	}
+	if tag == "" {
+		tag = "mieru"
+	}
+	p := &pb.ClientProfile{ProfileName: &tag, Servers: []*pb.ServerEndpoint{endpoint}, User: &pb.User{Name: &o.UserName, Password: &o.Password}}
+	if o.MTU != 0 {
+		p.Mtu = &o.MTU
+	}
+	if o.Multiplexing != "" {
+		n, ok := pb.MultiplexingLevel_value[strings.ToUpper(o.Multiplexing)]
+		if !ok {
+			return nil, fmt.Errorf("invalid Mieru multiplexing")
+		}
+		p.Multiplexing = &pb.MultiplexingConfig{Level: pb.MultiplexingLevel(n).Enum()}
+	}
+	if o.HandshakeMode != "" {
+		n, ok := pb.HandshakeMode_value[strings.ToUpper(o.HandshakeMode)]
+		if !ok {
+			return nil, fmt.Errorf("invalid Mieru handshake mode")
+		}
+		p.HandshakeMode = pb.HandshakeMode(n).Enum()
+	}
+	if o.TrafficPattern != "" {
+		t, e := trafficpattern.Decode(o.TrafficPattern)
+		if e != nil {
+			return nil, e
+		}
+		if e = trafficpattern.Validate(t); e != nil {
+			return nil, e
+		}
+		p.TrafficPattern = t
+	}
+	return p, nil
+}
+func NewOutbound(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag string, o option.MieruOutboundOptions) (adapter.Outbound, error) {
+	p, err := profile(tag, o)
 	if err != nil {
-		release()
 		return nil, err
 	}
-
+	d, err := dialer.New(ctx, o.DialerOptions, o.ServerIsDomain())
+	if err != nil {
+		return nil, err
+	}
+	s := sockets{dial: d, router: service.FromContext[adapter.DNSRouter](ctx)}
+	if rd, ok := d.(dialer.ResolveDialer); ok {
+		s.query = rd.QueryOptions()
+	}
+	c := client.NewClient()
+	if err = c.Store(&client.ClientConfig{Profile: p, Dialer: s, PacketDialer: s, Resolver: s, DNSConfig: &mc.ClientDNSConfig{BypassDialerDNS: true}}); err != nil {
+		return nil, err
+	}
+	udp := o.UDP == nil || *o.UDP
 	networks := []string{N.NetworkTCP}
-	if udpEnabled {
+	if udp {
 		networks = append(networks, N.NetworkUDP)
 	}
-
-	return &Outbound{
-		Adapter: outboundAdapter.NewAdapterWithDialerOptions(boxConstant.TypeMieru, tag, networks, options.DialerOptions),
-		proxy:   proxy,
-		logger:  logger,
-		release: release,
-	}, nil
+	return &Outbound{Adapter: outbound.NewAdapterWithDialerOptions("mieru", tag, networks, o.DialerOptions), client: c, udp: udp}, nil
 }
-
-func buildMetadata(network C.NetWork, destination M.Socksaddr) *C.Metadata {
-	meta := &C.Metadata{
-		NetWork: network,
-		DstPort: destination.Port,
+func (o *Outbound) open(ctx context.Context, n string, d M.Socksaddr) (net.Conn, error) {
+	o.mu.Lock()
+	if o.closed {
+		o.mu.Unlock()
+		return nil, net.ErrClosed
 	}
-	if destination.IsIP() {
-		meta.DstIP = destination.Addr
-	} else {
-		meta.Host = destination.Fqdn
+	if !o.client.IsRunning() {
+		if err := o.client.Start(); err != nil {
+			o.mu.Unlock()
+			return nil, err
+		}
 	}
-	return meta
+	o.mu.Unlock()
+	return o.client.DialContext(ctx, model.NetAddrSpec{Net: n, AddrSpec: model.AddrSpec{IP: net.IP(d.Addr.AsSlice()), FQDN: d.Fqdn, Port: int(d.Port)}})
 }
-
-func (h *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
-	ctx, metadata := adapter.ExtendContext(ctx)
-	metadata.Outbound = h.Tag()
-	metadata.Destination = destination
-	switch N.NetworkName(network) {
+func (o *Outbound) DialContext(ctx context.Context, n string, d M.Socksaddr) (net.Conn, error) {
+	switch N.NetworkName(n) {
 	case N.NetworkTCP:
-		h.logger.InfoContext(ctx, "mieru outbound connection to ", destination)
-		return h.proxy.DialContext(ctx, buildMetadata(C.TCP, destination))
+		return o.open(ctx, N.NetworkTCP, d)
 	case N.NetworkUDP:
-		pc, err := h.ListenPacket(ctx, destination)
+		pc, err := o.ListenPacket(ctx, d)
 		if err != nil {
 			return nil, err
 		}
-		return bufio.NewBindPacketConn(pc, destination), nil
-	default:
-		return nil, os.ErrInvalid
+		return bufio.NewBindPacketConn(pc, d), nil
 	}
+	return nil, net.UnknownNetworkError(n)
+}
+func (o *Outbound) ListenPacket(ctx context.Context, d M.Socksaddr) (net.PacketConn, error) {
+	if !o.udp {
+		return nil, fmt.Errorf("Mieru UDP disabled")
+	}
+	c, e := o.open(ctx, N.NetworkUDP, d)
+	if e != nil {
+		return nil, e
+	}
+	return &packetConn{PacketConn: mc.NewUDPAssociateWrapper(mc.NewPacketOverStreamTunnel(c), mc.UDPAssociateReadFromFQDN{})}, nil
 }
 
-func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	ctx, metadata := adapter.ExtendContext(ctx)
-	metadata.Outbound = h.Tag()
-	metadata.Destination = destination
-	h.logger.InfoContext(ctx, "mieru outbound packet connection to ", destination)
-	meta := buildMetadata(C.UDP, destination)
-	pc, err := h.proxy.ListenPacketContext(ctx, meta)
-	if err != nil {
-		return nil, err
-	}
-	// mihomo resolved a domain destination into meta.DstIP and the returned
-	// connection only accepts IP addresses; translate between them.
-	return mihomo_adapter.WrapResolvedPacketConn(pc, meta, destination), nil
+type packetConn struct {
+	net.PacketConn
+	read  sync.Mutex
+	write sync.Mutex
 }
 
-var _ adapter.Lifecycle = (*Outbound)(nil)
-
-func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
-	if stage != adapter.StartStateInitialize {
-		return nil
+func (p *packetConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	p.read.Lock()
+	defer p.read.Unlock()
+	n, a, e := p.PacketConn.ReadFrom(b)
+	if d, ok := a.(model.NetAddrSpec); ok {
+		a = M.ParseSocksaddr(d.String())
 	}
-	scope.Add(h.Close)
+	return n, a, e
+}
+func (p *packetConn) WriteTo(b []byte, a net.Addr) (int, error) {
+	p.write.Lock()
+	defer p.write.Unlock()
+	return p.PacketConn.WriteTo(b, a)
+}
+func (o *Outbound) Close() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.closed = true
+	if o.client.IsRunning() {
+		return o.client.Stop()
+	}
 	return nil
-}
-
-func (h *Outbound) Close() error {
-	h.release()
-	return h.proxy.Close()
-}
-
-type singBoxMieruResolver struct {
-	router       adapter.DNSRouter
-	transports   adapter.DNSTransportManager
-	serverTag    string
-	queryOptions adapter.DNSQueryOptions
-}
-
-var _ mierucommon.DNSResolver = (*singBoxMieruResolver)(nil)
-
-func (r *singBoxMieruResolver) LookupIP(ctx context.Context, network, host string) ([]net.IP, error) {
-	if ip, err := netip.ParseAddr(host); err == nil {
-		unmapped := ip.Unmap()
-		switch network {
-		case "ip4":
-			if !unmapped.Is4() {
-				return nil, os.ErrNotExist
-			}
-		case "ip6":
-			if !ip.Is6() || ip.Is4In6() {
-				return nil, os.ErrNotExist
-			}
-		}
-		return []net.IP{unmapped.AsSlice()}, nil
-	}
-	if r.router == nil {
-		return nil, os.ErrNotExist
-	}
-	queryOptions := r.queryOptions
-	if r.serverTag != "" {
-		if r.transports == nil {
-			return nil, os.ErrNotExist
-		}
-		tr, loaded := r.transports.Transport(r.serverTag)
-		if !loaded {
-			return nil, os.ErrNotExist
-		}
-		queryOptions.Transport = tr
-	}
-	switch network {
-	case "ip4":
-		queryOptions.Strategy = boxConstant.DomainStrategyIPv4Only
-		queryOptions.LookupStrategy = boxConstant.DomainStrategyIPv4Only
-	case "ip6":
-		queryOptions.Strategy = boxConstant.DomainStrategyIPv6Only
-		queryOptions.LookupStrategy = boxConstant.DomainStrategyIPv6Only
-	}
-	addrs, err := r.router.Lookup(ctx, host, queryOptions)
-	if err != nil {
-		return nil, err
-	}
-	ips := make([]net.IP, 0, len(addrs))
-	for _, addr := range addrs {
-		unmapped := addr.Unmap()
-		switch network {
-		case "ip4":
-			if !unmapped.Is4() {
-				continue
-			}
-		case "ip6":
-			if !addr.Is6() || addr.Is4In6() {
-				continue
-			}
-		}
-		ips = append(ips, unmapped.AsSlice())
-	}
-	if len(ips) == 0 {
-		return nil, os.ErrNotExist
-	}
-	return ips, nil
 }

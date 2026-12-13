@@ -40,6 +40,7 @@ constructor(
             val linkLayout = it.rootView.findViewById<TextInputLayout>(R.id.input_layout)
             fun validate() {
                 val link = it.text
+                linkLayout.helperText = null
                 if (link.isBlank()) {
                     linkLayout.isErrorEnabled = false
                     return
@@ -51,14 +52,11 @@ constructor(
                         return
                     }
                     val url = link.toString().toHttpUrl()
-                    if ("http".equals(url.scheme, true)) {
-                        linkLayout.error = app.getString(R.string.cleartext_http_warning)
-                        linkLayout.isErrorEnabled = true
-                    } else {
-                        linkLayout.isErrorEnabled = false
-                    }
                     if (link.contains("\n")) {
                         linkLayout.error = "Unexpected new line"
+                    } else {
+                        linkLayout.isErrorEnabled = false
+                        if (url.scheme == "http") linkLayout.helperText = app.getString(R.string.cleartext_http_warning)
                     }
                 } catch (e: Exception) {
                     linkLayout.error = e.readableMessage

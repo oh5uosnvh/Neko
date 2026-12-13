@@ -17,7 +17,6 @@ import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.database.DataStore
-import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.broadcastReceiver
 
 class VpnRequestActivity : AppCompatActivity() {
@@ -39,8 +38,9 @@ class VpnRequestActivity : AppCompatActivity() {
         } else connect.launch(null)
     }
 
-    private val connect = registerForActivityResult(StartService()) {
-        if (it) Toast.makeText(this, R.string.vpn_permission_denied, Toast.LENGTH_LONG).show()
+    private val connect = registerForActivityResult(RequestPermission()) {
+        if (it) SagerNet.startService()
+        else Toast.makeText(this, R.string.vpn_permission_denied, Toast.LENGTH_LONG).show()
         finish()
     }
 
@@ -49,7 +49,7 @@ class VpnRequestActivity : AppCompatActivity() {
         if (receiver != null) unregisterReceiver(receiver)
     }
 
-    class StartService : ActivityResultContract<Void?, Boolean>() {
+    class RequestPermission : ActivityResultContract<Void?, Boolean>() {
         private var cachedIntent: Intent? = null
 
         override fun getSynchronousResult(
@@ -60,22 +60,14 @@ class VpnRequestActivity : AppCompatActivity() {
                 cachedIntent = intent
                 return null
             }
-            SagerNet.startService()
-            return SynchronousResult(false)
+            return SynchronousResult(true)
         }
 
         override fun createIntent(context: Context, input: Void?) =
             cachedIntent!!.also { cachedIntent = null }
 
         override fun parseResult(resultCode: Int, intent: Intent?) =
-            if (resultCode == Activity.RESULT_OK) {
-                SagerNet.startService()
-                false
-            } else {
-                Logs.e("Failed to start VpnService: $intent")
-                true
-            }
+            resultCode == Activity.RESULT_OK
     }
-
 
 }

@@ -4,11 +4,10 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_margin="4dp"
-    app:cardBackgroundColor="@color/surge_surface"
-    app:cardCornerRadius="14dp"
+    app:cardBackgroundColor="@color/pre26_card_surface"
+    app:cardCornerRadius="@dimen/ui_unified_card_radius"
     app:cardElevation="0dp"
-    app:strokeColor="@color/card_stroke"
-    app:strokeWidth="1dp">
+    app:strokeWidth="0dp">
 
     <LinearLayout
         android:layout_width="match_parent"

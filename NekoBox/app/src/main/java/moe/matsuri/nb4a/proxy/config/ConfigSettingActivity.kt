@@ -7,6 +7,7 @@ import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
+import io.nekohasekai.sagernet.ui.SubscriptionConfigActivity
 import io.nekohasekai.sagernet.ui.profile.ProfileSettingsActivity
 import moe.matsuri.nb4a.ui.EditConfigPreference
 
@@ -30,6 +31,7 @@ class ConfigSettingActivity :
         type = if (DataStore.profileCacheStore.getBoolean(isOutboundOnlyKey, false)) 1 else 0
         name = DataStore.profileName
         config = DataStore.serverConfig
+        refreshOutboundAddress()
     }
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
@@ -46,7 +48,9 @@ class ConfigSettingActivity :
     ) {
         addPreferencesFromResource(R.xml.config_preferences)
 
-        editConfigPreference = findPreference(Key.SERVER_CONFIG)!!
+        editConfigPreference = findPreference<EditConfigPreference>(Key.SERVER_CONFIG)!!.apply {
+            intent = SubscriptionConfigActivity.jsonProfileIntent(context, DataStore.editingId)
+        }
     }
 
     override fun onResume() {

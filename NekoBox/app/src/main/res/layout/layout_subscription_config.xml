@@ -4,7 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/surge_surface"
+    android:background="@color/pre26_card_canvas"
     android:orientation="vertical">
 
     <include
@@ -13,107 +13,68 @@
         android:layout_height="wrap_content" />
 
     <LinearLayout
+        android:id="@+id/subscription_config_header"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/surge_canvas"
-        android:orientation="vertical"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
         android:paddingStart="14dp"
         android:paddingTop="8dp"
         android:paddingEnd="14dp"
         android:paddingBottom="8dp">
 
-        <TextView
-            android:id="@+id/subscription_config_meta"
-            android:layout_width="match_parent"
+        <LinearLayout
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:fontFeatureSettings="tnum"
-            android:maxLines="2"
-            android:textColor="@color/surge_text_secondary"
-            android:textSize="12sp"
-            tools:text="FlClash YAML · 64.2 KB · 2026-11-22 10:15" />
+            android:layout_weight="1"
+            android:orientation="vertical">
 
-        <HorizontalScrollView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:scrollbars="none">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
+            <TextView
+                android:id="@+id/subscription_config_meta"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/surge_text_secondary"
+                android:textSize="12sp"
+                tools:text="Cached · 64.2 KB · UA: clash-meta" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_jump_dns"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:text="@string/subscription_config_jump_dns"
-                    android:textAllCaps="false"
-                    android:textColor="@color/surge_text_primary"
-                    android:textSize="12sp"
-                    app:backgroundTint="@color/surge_surface"
-                    app:cornerRadius="9dp"
-                    app:strokeColor="@color/card_stroke"
-                    app:strokeWidth="1dp" />
+            <TextView
+                android:id="@+id/subscription_config_date"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:textColor="@color/surge_text_secondary"
+                android:textSize="12sp"
+                android:visibility="gone"
+                tools:text="2026-11-22 10:15"
+                tools:visibility="visible" />
+        </LinearLayout>
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_extract_dns"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="8dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:text="@string/subscription_config_extract_dns"
-                    android:textAllCaps="false"
-                    android:textColor="?colorPrimary"
-                    android:textSize="12sp"
-                    app:backgroundTint="@color/surge_surface"
-                    app:cornerRadius="9dp"
-                    app:strokeColor="@color/card_stroke"
-                    app:strokeWidth="1dp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_preview_dns_snippet"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="8dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:text="@string/subscription_config_view_dns_only"
-                    android:textAllCaps="false"
-                    android:textColor="@color/surge_text_primary"
-                    android:textSize="12sp"
-                    app:backgroundTint="@color/surge_surface"
-                    app:cornerRadius="9dp"
-                    app:strokeColor="@color/card_stroke"
-                    app:strokeWidth="1dp" />
-
-            </LinearLayout>
-
-        </HorizontalScrollView>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_extract_dns"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:maxLines="1"
+            android:text="@string/group_dns_manager_detect"
+            android:textAllCaps="false"
+            android:textColor="?colorPrimary"
+            android:textSize="12sp"
+            app:backgroundTint="@color/pre26_card_surface"
+            app:cornerRadius="9dp"
+            app:strokeWidth="0dp" />
 
     </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/surge_divider" />
 
     <com.google.android.material.progressindicator.LinearProgressIndicator
         android:id="@+id/config_loading_progress"
@@ -128,21 +89,19 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <com.blacksquircle.ui.editorkit.widget.TextProcessor
-            android:id="@+id/editor"
+        <io.nekohasekai.sagernet.ui.ConfigEditorPane
+            android:id="@+id/config_editor_pane"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@null"
-            android:completionThreshold="2"
-            android:importantForAutofill="no"
-            android:scrollbars="none" />
+            android:clipToPadding="false">
 
-        <com.blacksquircle.ui.editorkit.widget.TextScroller
-            android:id="@+id/scroller"
-            android:layout_width="30dp"
-            android:layout_height="match_parent"
-            android:layout_gravity="end"
-            app:thumbTint="?colorPrimary" />
+            <io.nekohasekai.sagernet.ui.ConfigCodeEditor
+                android:id="@+id/editor"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAutofill="no"
+                android:saveEnabled="false" />
+        </io.nekohasekai.sagernet.ui.ConfigEditorPane>
 
     </FrameLayout>
 
@@ -150,6 +109,12 @@
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="@color/surge_divider" />
+
+    <LinearLayout
+        android:id="@+id/editor_footer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
 
     <LinearLayout
         android:id="@+id/keyboard_container"
@@ -164,9 +129,10 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="?selectableItemBackground"
+            android:contentDescription="@string/subscription_config_insert_indent"
             android:padding="9dp"
             android:src="@drawable/baseline_keyboard_tab_24"
-            app:tint="@color/surge_text_primary" />
+            app:tint="@color/large_editor_action_text" />
 
         <moe.matsuri.nb4a.ui.ExtendedKeyboard
             android:id="@+id/extended_keyboard"
@@ -179,24 +145,114 @@
             tools:itemCount="8"
             tools:listitem="@layout/item_keyboard_key" />
 
-        <ImageView
-            android:id="@+id/action_undo"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?selectableItemBackground"
-            android:padding="9dp"
-            android:src="@drawable/baseline_undo_24"
-            app:tint="@color/surge_text_primary" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/search_panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/pre26_card_surface"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="2dp"
+        android:visibility="gone">
 
-        <ImageView
-            android:id="@+id/action_redo"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?selectableItemBackground"
-            android:padding="9dp"
-            android:src="@drawable/baseline_redo_24"
-            app:tint="@color/surge_text_primary" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
+            <TextView
+                android:id="@+id/search_match_count"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:accessibilityLiveRegion="polite"
+                android:fontFeatureSettings="tnum"
+                android:paddingStart="6dp"
+                android:textColor="@color/surge_text_secondary"
+                android:textSize="13sp"
+                tools:text="2 / 18" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/search_match_case"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchOption"
+                android:contentDescription="@string/config_editor_match_case"
+                android:text="@string/config_editor_glyph_case" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/search_whole_word"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchOption"
+                android:contentDescription="@string/config_editor_whole_word"
+                android:text="@string/config_editor_glyph_word" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/search_regex"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchOption"
+                android:contentDescription="@string/config_editor_regex"
+                android:text="@string/config_editor_glyph_regex" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@id/config_find_input"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchField"
+                android:hint="@string/subscription_config_find"
+                android:imeOptions="actionSearch|flagNoPersonalizedLearning" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/search_previous"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchOption"
+                android:contentDescription="@string/subscription_config_previous_match"
+                android:text="@string/config_editor_glyph_previous" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/search_next"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchOption"
+                android:contentDescription="@string/subscription_config_next_match"
+                android:text="@string/config_editor_glyph_next" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/search_close"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchOption"
+                android:contentDescription="@string/subscription_config_close_search"
+                android:text="@string/config_editor_glyph_close" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@id/config_replacement_input"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchField"
+                android:hint="@string/subscription_config_replacement"
+                android:imeOptions="actionDone|flagNoPersonalizedLearning" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/search_replace"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchAction"
+                android:contentDescription="@string/subscription_config_replace"
+                android:text="@string/subscription_config_replace" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/search_replace_all"
+                style="@style/Widget.NekoPro.ConfigEditor.SearchAction"
+                android:contentDescription="@string/subscription_config_replace_all"
+                android:text="@string/subscription_config_replace_all" />
+        </LinearLayout>
+    </LinearLayout>
     </LinearLayout>
 
 </LinearLayout>

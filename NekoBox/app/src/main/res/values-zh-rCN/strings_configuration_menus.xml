@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_menu_update_subscription">更新当前分组订阅</string>
+    <string name="config_menu_clear_info">清空配置信息</string>
+    <string name="config_menu_clear_test_results">清空测试结果</string>
+    <string name="config_menu_delete_configs">删除配置</string>
+    <string name="config_menu_delete_unavailable">删除不可用配置</string>
+    <string name="config_menu_sort_by_delay">以延迟</string>
+    <string name="config_menu_hide_timeouts">隐藏超时代理</string>
+    <string name="group_menu_export_config">导出配置</string>
+    <string name="group_menu_export_clipboard">导出剪切板</string>
+    <string name="group_menu_export_file">导出文件</string>
+    <string name="group_menu_export_yaml">导出 YAML</string>
+    <string name="group_replace_credentials">替换uuid/pwd</string>
+    <string name="group_credentials_cycle">分组全局循环替换</string>
+    <string name="group_credentials_hint">每行一个 uuid/pwd</string>
+    <string name="group_credentials_save_failed">无法更新此分组，请关闭并重新打开编辑器。</string>
+</resources>

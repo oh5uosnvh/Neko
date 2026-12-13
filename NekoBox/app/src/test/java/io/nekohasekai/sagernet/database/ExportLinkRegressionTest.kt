@@ -2,6 +2,7 @@ package io.nekohasekai.sagernet.database
 
 import io.nekohasekai.sagernet.fmt.copyForEntryAddress
 import io.nekohasekai.sagernet.fmt.parseUniversal
+import io.nekohasekai.sagernet.group.GroupHostMapping
 import io.nekohasekai.sagernet.ipinfo.NodeShareExport
 import kotlinx.coroutines.runBlocking
 import moe.matsuri.nb4a.proxy.anytls.AnyTLSBean
@@ -88,6 +89,27 @@ class ExportLinkRegressionTest {
         val export = NodeShareExport(listOf("https://resolver.example/dns-query")) { _, _ -> null }
         assertEquals(node.toStdLink(), export.link(node))
         assertEquals(1, export.unresolvedCount)
+    }
+
+    @Test fun aSavedHostsTargetSurvivesBothShareFormatsWithoutADnsLookup() = runBlocking {
+        val node = fixture("entry.example", "tls.example")
+        val bean = node.requireBean()
+        val hosts = mapOf("entry.example" to listOf("dial.example"))
+        assertTrue(GroupHostMapping.rewrite(bean, hosts, true))
+        val export = NodeShareExport(listOf("https://resolver.example/dns-query")) { _, _ ->
+            error("Explicit Hosts target must not be resolved again for export")
+        }
+        val standard = parseAnytls(export.link(node))
+        val universal = parseUniversal(export.link(node, universal = true)) as AnyTLSBean
+        for (decoded in listOf(standard, universal)) {
+            assertEquals("dial.example", decoded.serverAddress)
+            assertEquals("tls.example", decoded.sni)
+            assertEquals("fixture-pass", decoded.password)
+            assertNull(decoded.mappedOriginalAddress)
+        }
+        assertEquals("entry.example", bean.mappedOriginalAddress)
+        assertTrue(GroupHostMapping.rewrite(bean, hosts, false))
+        assertEquals("entry.example", parseAnytls(node.toStdLink()).serverAddress)
     }
 
     @Test

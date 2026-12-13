@@ -23,6 +23,11 @@ class TrafficLooper(
     private val sc: CoroutineScope,
 ) {
 
+    private companion object {
+        // Each parcel contains at most 128 three-long rows, including large selector groups.
+        const val TRAFFIC_BATCH_SIZE = 128
+    }
+
     private val stateLock = Any()
     private var job: Job? = null
     private val idMap = mutableMapOf<Long, TrafficUpdater.TrafficLooperData>()
@@ -174,7 +179,9 @@ class TrafficLooper(
             var mainRx = 0L
             var bypassTxRate = 0L
             var bypassRxRate = 0L
-            var perProfileSnapshots: List<TrafficData> = emptyList()
+            val foreground = data.state == BaseService.State.Connected &&
+                data.binder.callbackIdMap.containsValue(SagerConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND)
+            var profileBatches: List<List<TrafficData>> = emptyList()
 
             synchronized(stateLock) {
                 trafficUpdater.updateAll()
@@ -188,10 +195,10 @@ class TrafficLooper(
                 }
                 bypassTxRate = itemBypass.txRate
                 bypassRxRate = itemBypass.rxRate
-                if (profileTrafficStatistics) {
-                    perProfileSnapshots = idMap.mapNotNull { (id, item) ->
-                        if (id >= 0L) TrafficData(id = id, rx = item.rx, tx = item.tx) else null
-                    }
+                if (foreground && profileTrafficStatistics) {
+                    profileBatches = idMap.asSequence().filter { it.key >= 0L }.map { (id, item) ->
+                        TrafficData(id = id, rx = item.rx, tx = item.tx)
+                    }.chunked(TRAFFIC_BATCH_SIZE).toList()
                 }
             }
             if (!sc.isActive) return
@@ -205,15 +212,11 @@ class TrafficLooper(
                 mainRx,
             )
 
-            if (data.state == BaseService.State.Connected &&
-                data.binder.callbackIdMap.containsValue(SagerConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND)
-            ) {
+            if (foreground && data.state == BaseService.State.Connected) {
                 data.binder.broadcast { b ->
                     if (data.binder.callbackIdMap[b.asBinder()] == SagerConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND) {
                         b.cbSpeedUpdate(speed)
-                        if (profileTrafficStatistics) {
-                            perProfileSnapshots.forEach(b::cbTrafficUpdate)
-                        }
+                        profileBatches.forEach(b::cbTrafficBatch)
                     }
                 }
             }

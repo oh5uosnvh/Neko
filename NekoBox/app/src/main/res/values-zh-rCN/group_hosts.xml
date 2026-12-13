@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_dns_hosts_manager_title">DoH 与域名映射 · %1$s</string>
+    <string name="group_hosts_title">域名映射 · %1$s</string>
+    <string name="group_hosts_entry">域名映射设置</string>
+    <string name="group_hosts_help">YAML 格式：域名 → IP 列表或一个域名别名。支持精确域名、+.后缀、.后缀及 *.单层域名。手填内容替换订阅映射，不进入公开分享链接或配置导出。</string>
+    <string name="group_hosts_inherit">使用本地订阅快照中的域名映射</string>
+    <string name="group_hosts_apply">替换拨号地址为映射目标</string>
+    <string name="group_hosts_restore_help">关闭可还原原始拨号地址，不关闭 DNS 映射；两种模式下 DNS 映射始终有效。多 IP 保留完整解析结果，SNI 与传输 Host 保留原始身份。不会覆盖已保存的节点原地址。</string>
+    <string name="group_hosts_clear">清空映射</string>
+    <string name="group_hosts_invalid">映射格式无效，请检查 YAML、IP、重复域名和循环别名。</string>
+    <string name="group_hosts_save_failed">域名映射保存失败。</string>
+    <string name="group_hosts_no_groups">请先创建普通组或订阅组。</string>
+</resources>

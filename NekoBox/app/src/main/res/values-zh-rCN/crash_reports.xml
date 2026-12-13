@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="crash_report_export">导出崩溃日志</string>
+    <string name="crash_report_exported">崩溃日志已保存</string>
+    <string name="crash_report_export_failed">保存崩溃日志失败</string>
+    <string name="crash_report_missing">暂无崩溃日志</string>
+    <string name="crash_report_latency_exit">上次测速期间应用退出，已保存退出报告。</string>
+</resources>

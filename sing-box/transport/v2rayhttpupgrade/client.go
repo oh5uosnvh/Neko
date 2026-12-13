@@ -10,9 +10,8 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/tls"
-	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/common/vision"
 	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -25,6 +24,7 @@ var _ adapter.V2RayClientTransport = (*Client)(nil)
 
 type Client struct {
 	dialer     N.Dialer
+	tlsConfig  tls.Config
 	serverAddr M.Socksaddr
 	requestURL url.URL
 	headers    http.Header
@@ -36,18 +36,12 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		if len(tlsConfig.NextProtos()) == 0 {
 			tlsConfig.SetNextProtos([]string{"http/1.1"})
 		}
-		dialer = tls.NewDialer(dialer, tlsConfig)
 	}
 	var host string
 	if options.Host != "" {
 		host = options.Host
 	} else if tlsConfig != nil && tlsConfig.ServerName() != "" {
-		serverName := M.ParseSocksaddrHostPort(tlsConfig.ServerName(), 0)
-		if serverName.IsIPv6() {
-			host = "[" + serverName.AddrString() + "]"
-		} else {
-			host = serverName.AddrString()
-		}
+		host = tlsConfig.ServerName()
 	} else {
 		host = serverAddr.String()
 	}
@@ -72,6 +66,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	}
 	return &Client{
 		dialer:     dialer,
+		tlsConfig:  tlsConfig,
 		serverAddr: serverAddr,
 		requestURL: requestURL,
 		headers:    headers,
@@ -79,10 +74,19 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	}, nil
 }
 
-func (c *Client) DialContext(ctx context.Context) (result net.Conn, err error) {
+func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	conn, err := c.dialer.DialContext(ctx, N.NetworkTCP, c.serverAddr)
 	if err != nil {
 		return nil, err
+	}
+	if c.tlsConfig != nil {
+		conn, err = tls.ClientHandshake(ctx, conn, c.tlsConfig)
+		if err != nil {
+			return nil, err
+		}
+		if hook, ok := vision.HookFromContext(ctx); ok {
+			hook(conn)
+		}
 	}
 	request := &http.Request{
 		Method: http.MethodGet,
@@ -92,45 +96,27 @@ func (c *Client) DialContext(ctx context.Context) (result net.Conn, err error) {
 	}
 	request.Header.Set("Connection", "Upgrade")
 	request.Header.Set("Upgrade", "websocket")
-	ctx, cancel := context.WithTimeout(ctx, C.TCPTimeout)
-	defer cancel()
-	stop := context.AfterFunc(ctx, func() {
-		conn.Close()
-	})
-	defer func() {
-		if !stop() {
-			common.Close(result)
-			result = nil
-			err = ctx.Err()
-		}
-	}()
 	err = request.Write(conn)
 	if err != nil {
-		conn.Close()
 		return nil, err
 	}
 	bufReader := std_bufio.NewReader(conn)
 	response, err := http.ReadResponse(bufReader, request)
 	if err != nil {
-		conn.Close()
 		return nil, err
 	}
 	if response.StatusCode != 101 ||
 		!strings.EqualFold(response.Header.Get("Connection"), "upgrade") ||
 		!strings.EqualFold(response.Header.Get("Upgrade"), "websocket") {
-		conn.Close()
-		response.Body.Close()
 		return nil, E.New("v2ray-http-upgrade: unexpected status: ", response.Status)
 	}
 	if bufReader.Buffered() > 0 {
 		buffer := buf.NewSize(bufReader.Buffered())
-		_, err = buffer.ReadFullFrom(bufReader, buffer.FreeLen())
+		_, err = buffer.ReadFullFrom(bufReader, buffer.Len())
 		if err != nil {
-			buffer.Release()
-			conn.Close()
 			return nil, err
 		}
-		return bufio.NewCachedConn(conn, buffer), nil
+		conn = bufio.NewCachedConn(conn, buffer)
 	}
 	return conn, nil
 }

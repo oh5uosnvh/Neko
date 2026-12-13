@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_editor_match_case">区分大小写</string>
+    <string name="config_editor_whole_word">全词匹配</string>
+    <string name="config_editor_regex">使用正则表达式</string>
+    <string name="config_editor_match_total">匹配数：%1$d</string>
+    <string name="config_editor_match_position">%1$d / %2$d</string>
+    <string name="config_editor_search_pending">正在统计…</string>
+    <string name="config_editor_search_unavailable">匹配数：—</string>
+    <string name="config_editor_invalid_regex">无效的正则表达式</string>
+    <string name="config_editor_complex_regex">正则表达式过于复杂</string>
+    <string name="config_editor_invalid_replacement">无效的替换表达式。请使用 $0 或 $1 等数字捕获组。</string>
+</resources>

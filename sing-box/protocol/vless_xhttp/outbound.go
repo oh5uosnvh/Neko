@@ -1,311 +1,166 @@
+// Package vless_xhttp accepts the Neko flat profile and builds starifly's native
+// VLESS client and XHTTP transport. It is unrelated to the Heysocks xhttp outbound.
 package vless_xhttp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
-	stdjson "encoding/json"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
-	"net"
-	"os"
-	"strconv"
+	"reflect"
 	"strings"
 
-	"github.com/metacubex/mihomo/adapter/outbound"
-	C "github.com/metacubex/mihomo/constant"
-
 	"github.com/sagernet/sing-box/adapter"
-	outboundAdapter "github.com/sagernet/sing-box/adapter/outbound"
-	"github.com/sagernet/sing-box/common/dialer"
-	boxConstant "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing-box/protocol/mihomo_adapter"
-	"github.com/sagernet/sing/common/bufio"
-	M "github.com/sagernet/sing/common/metadata"
-	N "github.com/sagernet/sing/common/network"
-	"github.com/sagernet/sing/common/uot"
+	"github.com/sagernet/sing-box/protocol/vless"
 )
 
-func RegisterOutbound(registry *outboundAdapter.Registry) {
-	outboundAdapter.Register[option.VlessXHTTPOutboundOptions](registry, boxConstant.TypeVlessXHTTP, NewOutbound)
+func RegisterOutbound(r *outbound.Registry) {
+	outbound.Register[option.VlessXHTTPOutboundOptions](r, "vless_xhttp", NewOutbound)
 }
-
-type Outbound struct {
-	outboundAdapter.Adapter
-	proxy     C.ProxyAdapter
-	uotClient *uot.Client
-	logger    log.ContextLogger
-	release   func()
-}
-
-func parseFingerprint(fp, clientFP string) (certFingerprint string, browserFingerprint string) {
-	browserFingerprint = strings.TrimSpace(clientFP)
-	fp = strings.TrimSpace(fp)
-	if fp == "" {
-		return
+func NewOutbound(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, o option.VlessXHTTPOutboundOptions) (adapter.Outbound, error) {
+	cfg, e := native(o)
+	if e != nil {
+		return nil, e
 	}
-	clean := strings.ReplaceAll(fp, ":", "")
-	if len(clean) == 64 {
-		if _, err := hex.DecodeString(clean); err == nil {
-			certFingerprint = fp
-			return
+	ob, e := vless.NewOutbound(ctx, r, l, tag, cfg)
+	if e != nil {
+		return nil, e
+	}
+	inner := ob.(*vless.Outbound)
+	inner.Adapter = outbound.NewAdapterWithDialerOptions("vless_xhttp", tag, cfg.Network.Build(), cfg.DialerOptions)
+	return inner, nil
+}
+func native(o option.VlessXHTTPOutboundOptions) (option.VLESSOutboundOptions, error) {
+	cfg := option.VLESSOutboundOptions{ServerOptions: o.ServerOptions, DialerOptions: o.DialerOptions, UUID: o.UUID, Flow: o.Flow, PacketEncoding: &o.PacketEncoding, Multiplex: o.OutboundMultiplexOptions}
+	if !o.UDP {
+		cfg.Network = "tcp"
+	}
+	if o.TLS || o.RealityPublicKey != "" {
+		t := &option.OutboundTLSOptions{Enabled: true, ServerName: o.ServerName, Insecure: o.SkipCertVerify, ALPN: o.ALPN}
+		fp := strings.TrimSpace(o.ClientFingerprint)
+		if fp == "" {
+			fp = o.ClientFingerprintAlt
 		}
-	}
-	if browserFingerprint == "" {
-		browserFingerprint = fp
-	}
-	return
-}
-
-func applyXHTTPExtra(opts *outbound.XHTTPOptions, rawExtra string) error {
-	rawExtra = strings.TrimSpace(rawExtra)
-	if rawExtra == "" {
-		return nil
-	}
-	var extra map[string]any
-	if err := stdjson.Unmarshal([]byte(rawExtra), &extra); err != nil {
-		return fmt.Errorf("vless_xhttp: invalid xhttp_extra JSON: %w", err)
-	}
-	getStr := func(m map[string]any, keys ...string) string {
-		for _, k := range keys {
-			if v, ok := m[k]; ok && v != nil {
-				switch val := v.(type) {
-				case string:
-					return val
-				case float64:
-					if val == float64(int64(val)) {
-						return strconv.FormatInt(int64(val), 10)
-					}
-					return fmt.Sprintf("%v", val)
-				case bool:
-					return strconv.FormatBool(val)
-				}
+		if o.Fingerprint != "" {
+			normalized := strings.ReplaceAll(strings.TrimSpace(o.Fingerprint), ":", "")
+			if v, e := hex.DecodeString(normalized); e == nil && len(v) == 32 {
+				t.PeerCertificateFingerprint = normalized
+			} else if fp == "" {
+				fp = o.Fingerprint
+			} else {
+				return cfg, fmt.Errorf("invalid certificate fingerprint")
 			}
 		}
-		return ""
-	}
-	if v := getStr(extra, "xPaddingBytes", "x-padding-bytes"); v != "" {
-		opts.XPaddingBytes = v
-	}
-	if v, ok := extra["noGrpcHeader"].(bool); ok {
-		opts.NoGRPCHeader = v
-	} else if v, ok := extra["no-grpc-header"].(bool); ok {
-		opts.NoGRPCHeader = v
-	}
-	if v := getStr(extra, "scMaxEachPostBytes", "sc-max-each-post-bytes"); v != "" {
-		opts.ScMaxEachPostBytes = v
-	}
-	if v := getStr(extra, "scMinPostsIntervalMs", "sc-min-posts-interval-ms"); v != "" {
-		opts.ScMinPostsIntervalMs = v
-	}
-	if hdrs, ok := extra["headers"].(map[string]any); ok && len(hdrs) > 0 {
-		if opts.Headers == nil {
-			opts.Headers = make(map[string]string, len(hdrs))
+		if o.RealityPublicKey != "" {
+			if fp == "" {
+				fp = "chrome"
+			}
+			t.Reality = &option.OutboundRealityOptions{Enabled: true, PublicKey: o.RealityPublicKey, ShortID: o.RealityShortID}
 		}
-		for k, v := range hdrs {
-			opts.Headers[k] = fmt.Sprint(v)
+		if fp != "" && fp != "golang" {
+			t.UTLS = &option.OutboundUTLSOptions{Enabled: true, Fingerprint: fp}
 		}
-	}
-	parseReuse := func(m map[string]any) *outbound.XHTTPReuseSettings {
-		rs := &outbound.XHTTPReuseSettings{
-			MaxConcurrency:   getStr(m, "maxConcurrency", "max-concurrency"),
-			MaxConnections:   getStr(m, "maxConnections", "max-connections"),
-			CMaxReuseTimes:   getStr(m, "cMaxReuseTimes", "c-max-reuse-times"),
-			HMaxRequestTimes: getStr(m, "hMaxRequestTimes", "h-max-request-times"),
-			HMaxReusableSecs: getStr(m, "hMaxReusableSecs", "h-max-reusable-secs"),
+		if o.Certificate != "" {
+			t.Certificate = []string{o.Certificate}
 		}
-		if kp, ok := m["hKeepAlivePeriod"].(float64); ok {
-			rs.HKeepAlivePeriod = int(kp)
-		} else if kp, ok := m["h-keep-alive-period"].(float64); ok {
-			rs.HKeepAlivePeriod = int(kp)
+		if o.ECHEnabled {
+			t.ECH = &option.OutboundECHOptions{Enabled: true}
+			if s := strings.TrimSpace(o.ECHConfig); s != "" {
+				if !strings.HasPrefix(s, "-----BEGIN") {
+					b, e := base64.StdEncoding.DecodeString(s)
+					if e != nil {
+						return cfg, fmt.Errorf("invalid ECHConfigList: %w", e)
+					}
+					s = string(pem.EncodeToMemory(&pem.Block{Type: "ECH CONFIGS", Bytes: b}))
+				}
+				t.ECH.Config = []string{s}
+			}
 		}
-		return rs
+		cfg.TLS = t
+	} else if o.Fingerprint != "" || o.ECHEnabled || o.Certificate != "" {
+		return cfg, fmt.Errorf("certificate or ECH configured without TLS")
 	}
-	if xmux, ok := extra["xmux"].(map[string]any); ok {
-		opts.ReuseSettings = parseReuse(xmux)
-	} else if rs, ok := extra["reuse-settings"].(map[string]any); ok {
-		opts.ReuseSettings = parseReuse(rs)
+	settings := map[string]any{"path": o.XHTTPPath, "host": o.XHTTPHost, "mode": o.XHTTPMode}
+	if o.XHTTPHeaders != nil {
+		settings["headers"] = o.XHTTPHeaders
 	}
-	return nil
-}
-
-func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.VlessXHTTPOutboundOptions) (adapter.Outbound, error) {
-	options.Server = strings.Trim(strings.TrimSpace(options.Server), "[]")
-	outboundDialer, err := dialer.New(ctx, options.DialerOptions, options.ServerIsDomain())
-	if err != nil {
-		return nil, err
+	if o.XHTTPReuse {
+		settings["xmux"] = map[string]any{"max_connections": o.XHTTPReuseMaxConns}
 	}
-	outboundResolver, err := mihomo_adapter.NewOutboundResolver(ctx, options.DialerOptions, outboundDialer)
-	if err != nil {
-		return nil, err
-	}
-
-	clientFP := options.ClientFingerprint
-	if clientFP == "" {
-		clientFP = options.ClientFingerprintAlt
-	}
-	certFP, browserFP := parseFingerprint(options.Fingerprint, clientFP)
-	if options.RealityPublicKey != "" && browserFP == "" {
-		browserFP = "chrome"
-	}
-
-	vlessOption := &outbound.VlessOption{
-		BasicOption: outbound.BasicOption{
-			IPVersion:      mihomo_adapter.MapDomainStrategy(options.DialerOptions),
-			DialerForAPI:   mihomo_adapter.NewDialer(outboundDialer),
-			Resolver:       outboundResolver,
-			TargetResolver: mihomo_adapter.NewTargetResolver(ctx),
-		},
-		Name:              tag,
-		Server:            options.Server,
-		Port:              int(options.ServerPort),
-		UUID:              options.UUID,
-		Flow:              options.Flow,
-		TLS:               options.TLS || options.RealityPublicKey != "",
-		ALPN:              options.ALPN,
-		UDP:               options.UDP,
-		Network:           "xhttp",
-		PacketEncoding:    options.PacketEncoding,
-		ServerName:        options.ServerName,
-		Fingerprint:       certFP,
-		Certificate:       strings.TrimSpace(options.Certificate),
-		ClientFingerprint: browserFP,
-		SkipCertVerify:    options.SkipCertVerify,
-		XHTTPOpts: outbound.XHTTPOptions{
-			Path:    options.XHTTPPath,
-			Host:    options.XHTTPHost,
-			Mode:    options.XHTTPMode,
-			Headers: options.XHTTPHeaders,
-		},
-	}
-	if options.ECHEnabled {
-		vlessOption.ECHOpts = outbound.ECHOptions{
-			Enable:   true,
-			Config:   strings.TrimSpace(options.ECHConfig),
-			Resolver: outboundResolver,
+	if strings.TrimSpace(o.XHTTPExtra) != "" {
+		var extra map[string]json.RawMessage
+		if e := json.Unmarshal([]byte(o.XHTTPExtra), &extra); e != nil {
+			return cfg, e
+		}
+		if extra == nil {
+			return cfg, fmt.Errorf("xhttp_extra must be an object")
+		}
+		for k, v := range extra {
+			key := fieldKey(k, reflect.TypeOf(option.V2RayXHTTPOptions{}))
+			if key == "" {
+				return cfg, fmt.Errorf("unrecognized xhttp_extra key %q", k)
+			}
+			if key == "xmux" {
+				var fields map[string]json.RawMessage
+				if e := json.Unmarshal(v, &fields); e != nil {
+					return cfg, e
+				}
+				m := map[string]any{}
+				for f, val := range fields {
+					name := fieldKey(f, reflect.TypeOf(option.V2RayXHTTPXmuxOptions{}))
+					if name == "" {
+						return cfg, fmt.Errorf("unrecognized xmux key %q", f)
+					}
+					m[name] = val
+				}
+				settings[key] = m
+			} else if key == "headers" {
+				h := map[string]string{}
+				for k, v := range o.XHTTPHeaders {
+					h[k] = v
+				}
+				if e := json.Unmarshal(v, &h); e != nil {
+					return cfg, e
+				}
+				settings[key] = h
+			} else {
+				settings[key] = v
+			}
 		}
 	}
-	if options.RealityPublicKey != "" {
-		vlessOption.RealityOpts = outbound.RealityOptions{
-			PublicKey: strings.TrimSpace(options.RealityPublicKey),
-			ShortID:   strings.TrimSpace(options.RealityShortID),
+	data, e := json.Marshal(settings)
+	if e != nil {
+		return cfg, e
+	}
+	cfg.Transport = &option.V2RayTransportOptions{Type: "xhttp"}
+	e = json.Unmarshal(data, &cfg.Transport.XHTTPOptions)
+	return cfg, e
+}
+
+// Match native JSON keys as well as Clash's hyphenated and Xray's camelCase spelling.
+func fieldKey(input string, t reflect.Type) string {
+	canon := func(s string) string { return strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(s)) }
+	s := canon(input)
+	if s == "reusesettings" {
+		s = "xmux"
+	}
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.Anonymous {
+			if k := fieldKey(input, f.Type); k != "" {
+				return k
+			}
+			continue
+		}
+		key := strings.Split(f.Tag.Get("json"), ",")[0]
+		if key != "" && canon(key) == s {
+			return key
 		}
 	}
-	if options.XHTTPReuse {
-		vlessOption.XHTTPOpts.ReuseSettings = &outbound.XHTTPReuseSettings{
-			MaxConnections: strconv.Itoa(options.XHTTPReuseMaxConns),
-			MaxConcurrency: "0",
-			CMaxReuseTimes: "0",
-		}
-	}
-	if err := applyXHTTPExtra(&vlessOption.XHTTPOpts, options.XHTTPExtra); err != nil {
-		return nil, err
-	}
-
-	release := mihomo_adapter.InstallProtectHook(ctx)
-
-	proxy, err := outbound.NewVless(*vlessOption)
-	if err != nil {
-		release()
-		return nil, err
-	}
-
-	out := &Outbound{
-		Adapter: outboundAdapter.NewAdapterWithDialerOptions(boxConstant.TypeVlessXHTTP, tag, []string{N.NetworkTCP, N.NetworkUDP}, options.DialerOptions),
-		proxy:   proxy,
-		logger:  logger,
-		release: release,
-	}
-
-	out.uotClient = &uot.Client{
-		Dialer:  (vlessXHTTPDialer)(out.createProxy),
-		Version: uot.Version,
-	}
-
-	return out, nil
-}
-
-type vlessXHTTPDialer func(ctx context.Context, destination M.Socksaddr) (net.Conn, error)
-
-func (d vlessXHTTPDialer) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
-	return d(ctx, destination)
-}
-
-func (d vlessXHTTPDialer) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	return nil, os.ErrInvalid
-}
-
-func (h *Outbound) createProxy(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
-	meta := &C.Metadata{
-		NetWork: C.TCP,
-		Host:    destination.AddrString(),
-		DstPort: destination.Port,
-	}
-	if destination.IsIP() {
-		meta.DstIP = destination.Addr
-		meta.Host = ""
-	}
-	return h.proxy.DialContext(ctx, meta)
-}
-
-func (h *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
-	ctx, metadata := adapter.ExtendContext(ctx)
-	metadata.Outbound = h.Tag()
-	metadata.Destination = destination
-	switch N.NetworkName(network) {
-	case N.NetworkTCP:
-		h.logger.InfoContext(ctx, "vless-xhttp outbound connection to ", destination)
-		return h.createProxy(ctx, destination)
-	case N.NetworkUDP:
-		// ListenPacket prefers native UDP and already falls back to UoT.
-		pc, err := h.ListenPacket(ctx, destination)
-		if err != nil {
-			return nil, err
-		}
-		return bufio.NewBindPacketConn(pc, destination), nil
-	}
-	return nil, os.ErrInvalid
-}
-
-func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	meta := &C.Metadata{
-		NetWork: C.UDP,
-		Host:    destination.AddrString(),
-		DstPort: destination.Port,
-	}
-	if destination.IsIP() {
-		meta.DstIP = destination.Addr
-		meta.Host = ""
-	}
-	pc, err := h.proxy.ListenPacketContext(ctx, meta)
-	if err == nil && pc != nil {
-		// mihomo resolved a domain destination into meta.DstIP and the
-		// returned connection only accepts IP addresses; translate.
-		return mihomo_adapter.WrapResolvedPacketConn(pc, meta, destination), nil
-	}
-	if err != nil {
-		h.logger.DebugContext(ctx, "vless-xhttp native UDP unavailable, falling back to UoT: ", err)
-	} else {
-		h.logger.DebugContext(ctx, "vless-xhttp native UDP returned nil, falling back to UoT")
-	}
-	ctx, metadata := adapter.ExtendContext(ctx)
-	metadata.Outbound = h.Tag()
-	metadata.Destination = destination
-	h.logger.InfoContext(ctx, "vless-xhttp outbound UoT packet connection to ", destination)
-	return h.uotClient.ListenPacket(ctx, destination)
-}
-
-var _ adapter.Lifecycle = (*Outbound)(nil)
-
-func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
-	if stage != adapter.StartStateInitialize {
-		return nil
-	}
-	scope.Add(h.Close)
-	return nil
-}
-
-func (h *Outbound) Close() error {
-	h.release()
-	return h.proxy.Close()
+	return ""
 }

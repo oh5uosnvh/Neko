@@ -13,10 +13,17 @@ import android.view.ViewGroup
 import androidx.appcompat.widget.Toolbar
 import androidx.core.view.ViewCompat
 import androidx.core.view.doOnLayout
+import androidx.lifecycle.lifecycleScope
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.databinding.LayoutLogcatBinding
 import io.nekohasekai.sagernet.ktx.*
+import io.nekohasekai.sagernet.utils.CrashReports
+import io.nekohasekai.sagernet.utils.CreateLocalCrashReport
 import io.nekohasekai.sagernet.widget.ListListener
+import io.nekohasekai.sagernet.widget.NoTooltipToolbar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import libcore.Libcore
 import moe.matsuri.nb4a.utils.SendLog
 
@@ -24,12 +31,37 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
     Toolbar.OnMenuItemClickListener {
 
     lateinit var binding: LayoutLogcatBinding
+    private var pendingCrashReport: String? = null
+
+    private val exportCrash = registerForActivityResult(CreateLocalCrashReport()) { uri ->
+        val name = pendingCrashReport
+        pendingCrashReport = null
+        if (uri == null || name == null) return@registerForActivityResult
+        val context = requireContext().applicationContext
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) { CrashReports.exportTo(context, name, uri) }
+            if (isAdded && view != null) {
+                snackbar(if (saved) R.string.crash_report_exported else R.string.crash_report_export_failed).show()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pendingCrashReport = savedInstanceState?.getString("pending_crash_report")
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pending_crash_report", pendingCrashReport)
+    }
 
     @SuppressLint("RestrictedApi", "WrongConstant")
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         toolbar.setTitle(R.string.menu_log)
 
+        (toolbar as NoTooltipToolbar).useAnimatedOverflow()
         toolbar.inflateMenu(R.menu.logcat_menu)
         toolbar.setOnMenuItemClickListener(this)
 
@@ -151,6 +183,27 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
                 val context = requireContext()
                 runOnDefaultDispatcher {
                     SendLog.sendLog(context, "NB4A")
+                }
+            }
+
+            R.id.action_export_crash -> {
+                val context = requireContext().applicationContext
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val latest = withContext(Dispatchers.IO) {
+                        CrashReports.collectSystemCrashes(context)
+                        CrashReports.latest(context)
+                    }
+                    if (pendingCrashReport != null) return@launch
+                    if (latest == null) snackbar(R.string.crash_report_missing).show()
+                    else {
+                        pendingCrashReport = latest.name
+                        try {
+                            exportCrash.launch(latest.name)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            pendingCrashReport = null
+                            snackbar(R.string.crash_report_export_failed).show()
+                        }
+                    }
                 }
             }
 

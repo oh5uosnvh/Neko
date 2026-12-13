@@ -1,0 +1,11 @@
+<resources>
+    <string name="search_scope_group">分组</string>
+    <string name="search_scope_global">全局</string>
+    <string name="jump_to_group">跳转分组</string>
+    <string name="topbar_drawer_desc">导航菜单</string>
+    <string name="topbar_group_desc">分组列表</string>
+    <string name="topbar_search_desc">搜索</string>
+    <string name="topbar_add_desc">添加配置</string>
+    <string name="topbar_more_desc">更多选项</string>
+    <string name="search">搜索</string>
+</resources>

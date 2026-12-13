@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="template_error_read">Could not read the template.</string>
+    <string name="template_error_write">Could not save the template.</string>
+    <string name="template_error_invalid">Invalid template format. Check the YAML structure and values.</string>
+    <string name="template_error_size">Template exceeds the 256 KiB size limit.</string>
+</resources>

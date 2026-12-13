@@ -16,7 +16,6 @@ func TestSingBox114ConfigSchemaDecode(t *testing.T) {
 		nekoboxAndroidEndpointRegistry(),
 		nekoboxAndroidDNSTransportRegistry(nil),
 		nekoboxAndroidServiceRegistry(),
-		nekoboxAndroidCertificateProviderRegistry(),
 	)
 
 	const sampleConfig = `{
@@ -38,7 +37,8 @@ func TestSingBox114ConfigSchemaDecode(t *testing.T) {
 			"independent_cache": true
 		},
 		"inbounds": [
-			{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}
+			{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080, "sniff": true, "sniff_override_destination": true},
+			{"type": "tun", "tag": "tun-in", "stack": "system", "address": ["172.19.0.1/28", "fdfe:dcba:9876::1/126"]}
 		],
 		"outbounds": [
 			{"type": "direct", "tag": "direct"},
@@ -84,7 +84,7 @@ func TestSingBox114ConfigSchemaDecode(t *testing.T) {
 			"default_domain_resolver": "dns-direct",
 			"final": "proxy",
 			"rules": [
-				{"inbound": ["tun-in", "mixed-in"], "action": "sniff", "sniff_override_destination": true},
+				{"inbound": ["tun-in"], "action": "sniff"},
 				{"port": [53], "action": "hijack-dns"},
 				{"protocol": ["dns"], "action": "hijack-dns"}
 			]
@@ -94,6 +94,10 @@ func TestSingBox114ConfigSchemaDecode(t *testing.T) {
 	var opts option.Options
 	if err := opts.UnmarshalJSONContext(ctx, []byte(sampleConfig)); err != nil {
 		t.Fatalf("failed to decode sing-box 1.14 config: %v", err)
+	}
+	mixed := opts.Inbounds[0].Options.(*option.HTTPMixedInboundOptions)
+	if !mixed.SniffEnabled || !mixed.SniffOverrideDestination {
+		t.Fatal("mixed inbound lost destination override during decode")
 	}
 	if len(opts.DNS.Servers) != 4 {
 		t.Fatalf("expected 4 DNS servers, got %d", len(opts.DNS.Servers))

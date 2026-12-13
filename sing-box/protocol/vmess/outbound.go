@@ -27,12 +27,6 @@ func RegisterOutbound(registry *outbound.Registry) {
 	outbound.Register[option.VMessOutboundOptions](registry, C.TypeVMess, NewOutbound)
 }
 
-var (
-	_ adapter.OutboundWithMultiplex   = (*Outbound)(nil)
-	_ adapter.InterfaceUpdateListener = (*Outbound)(nil)
-	_ adapter.IdleConnectionKeeper    = (*Outbound)(nil)
-)
-
 type Outbound struct {
 	outbound.Adapter
 	logger          logger.ContextLogger
@@ -41,7 +35,6 @@ type Outbound struct {
 	serverAddr      M.Socksaddr
 	multiplexDialer *mux.Client
 	tlsConfig       tls.Config
-	tlsDialer       tls.Dialer
 	transport       adapter.V2RayClientTransport
 	packetAddr      bool
 	xudp            bool
@@ -59,18 +52,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		serverAddr: options.ServerOptions.Build(),
 	}
 	if options.TLS != nil {
-		outbound.tlsConfig, err = tls.NewClientWithOptions(tls.ClientOptions{
-			Context:        ctx,
-			Logger:         logger,
-			ServerAddress:  options.Server,
-			Options:        common.PtrValueOrDefault(options.TLS),
-			DomainResolver: options.DomainResolver,
-		})
+		outbound.tlsConfig, err = tls.NewClient(ctx, options.Server, common.PtrValueOrDefault(options.TLS))
 		if err != nil {
 			return nil, err
-		}
-		if outbound.tlsConfig != nil {
-			outbound.tlsDialer = tls.NewDialer(outboundDialer, outbound.tlsConfig)
 		}
 	}
 	if options.Transport != nil {
@@ -117,15 +101,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	return outbound, nil
 }
 
-func (h *Outbound) MultiplexEnabled() bool {
-	if h.multiplexDialer != nil {
-		return true
-	}
-	multiplexTransport, isMultiplexTransport := h.transport.(adapter.V2RayMultiplexClientTransport)
-	return isMultiplexTransport && multiplexTransport.MultiplexEnabled()
-}
-
-func (h *Outbound) InterfaceUpdated(ctx context.Context) {
+func (h *Outbound) InterfaceUpdated() {
 	if h.transport != nil {
 		h.transport.Close()
 	}
@@ -134,37 +110,8 @@ func (h *Outbound) InterfaceUpdated(ctx context.Context) {
 	}
 }
 
-func (h *Outbound) SetKeepIdleConnections(keep bool) {
-	transportKeeper, isTransportKeeper := h.transport.(adapter.IdleConnectionKeeper)
-	if isTransportKeeper {
-		transportKeeper.SetKeepIdleConnections(keep)
-	}
-	if h.multiplexDialer != nil {
-		h.multiplexDialer.SetKeepIdleConnections(keep)
-	}
-}
-
-func (h *Outbound) CloseIdleConnections() {
-	transportKeeper, isTransportKeeper := h.transport.(adapter.IdleConnectionKeeper)
-	if isTransportKeeper {
-		transportKeeper.CloseIdleConnections()
-	}
-	if h.multiplexDialer != nil {
-		h.multiplexDialer.CloseIdleConnections()
-	}
-}
-
-func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
-	if stage != adapter.StartStateInitialize {
-		return nil
-	}
-	if h.transport != nil {
-		scope.Add(h.transport.Close)
-	}
-	if h.multiplexDialer != nil {
-		scope.Add(h.multiplexDialer.Close)
-	}
-	return nil
+func (h *Outbound) Close() error {
+	return common.Close(common.PtrOrNil(h.multiplexDialer), h.transport)
 }
 
 func (h *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
@@ -207,10 +154,11 @@ func (h *vmessDialer) DialContext(ctx context.Context, network string, destinati
 	var err error
 	if h.transport != nil {
 		conn, err = h.transport.DialContext(ctx)
-	} else if h.tlsDialer != nil {
-		conn, err = h.tlsDialer.DialTLSContext(ctx, h.serverAddr)
 	} else {
 		conn, err = h.dialer.DialContext(ctx, N.NetworkTCP, h.serverAddr)
+		if err == nil && h.tlsConfig != nil {
+			conn, err = tls.ClientHandshake(ctx, conn, h.tlsConfig)
+		}
 	}
 	if err != nil {
 		common.Close(conn)
@@ -234,16 +182,17 @@ func (h *vmessDialer) ListenPacket(ctx context.Context, destination M.Socksaddr)
 	var err error
 	if h.transport != nil {
 		conn, err = h.transport.DialContext(ctx)
-	} else if h.tlsDialer != nil {
-		conn, err = h.tlsDialer.DialTLSContext(ctx, h.serverAddr)
 	} else {
 		conn, err = h.dialer.DialContext(ctx, N.NetworkTCP, h.serverAddr)
+		if err == nil && h.tlsConfig != nil {
+			conn, err = tls.ClientHandshake(ctx, conn, h.tlsConfig)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	if h.packetAddr {
-		if destination.IsDomain() {
+		if destination.IsFqdn() {
 			return nil, E.New("packetaddr: domain destination is not supported")
 		}
 		return packetaddr.NewConn(h.client.DialEarlyPacketConn(conn, M.Socksaddr{Fqdn: packetaddr.SeqPacketMagicAddress}), destination), nil

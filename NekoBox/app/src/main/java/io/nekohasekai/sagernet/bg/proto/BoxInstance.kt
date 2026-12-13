@@ -86,6 +86,11 @@ abstract class BoxInstance(
     }
 
     open suspend fun init() {
+        prepareConfig()
+        loadConfig()
+    }
+
+    protected fun prepareConfig() {
         buildConfig()
         for ((chain) in config.externalIndex) {
             chain.entries.forEachIndexed { index, (port, profile) ->
@@ -114,7 +119,6 @@ abstract class BoxInstance(
                 }
             }
         }
-        loadConfig()
     }
 
     open fun launchExternal() {
@@ -239,10 +243,10 @@ abstract class BoxInstance(
 
         deleteCacheFiles()
 
-        if (::processes.isInitialized) processes.close(GlobalScope + Dispatchers.IO)
-
-        if (::box.isInitialized) {
-            box.close()
+        try {
+            if (::processes.isInitialized) processes.close(GlobalScope + Dispatchers.IO)
+        } finally {
+            if (::box.isInitialized) box.close()
         }
     }
 

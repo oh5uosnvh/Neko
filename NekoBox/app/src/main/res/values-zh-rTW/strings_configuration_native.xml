@@ -1,0 +1,5 @@
+<resources>
+<string name="group_reorder_handle">拖動排序</string>
+    
+<string name="group_reorder_failed">排序儲存失敗，已還原原順序</string>
+    </resources>

@@ -9,11 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
-	"sync"
 
-	"github.com/sagernet/sing-box/common/dialer"
-	"github.com/sagernet/sing-box/service/powerreport"
-	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	F "github.com/sagernet/sing/common/format"
@@ -33,13 +29,9 @@ type Endpoint struct {
 	ipcConf        string
 	allowedAddress []netip.Prefix
 	tunDevice      Device
-	returnDevice   *returnDeviceWrapper
 	device         *device.Device
-	allowedIPs     *device.AllowedIPs
-	egressPool     *tun.UDPEgressPool
 	pause          pause.Manager
 	pauseCallback  *list.Element[pause.Callback]
-	stateAccess    sync.Mutex
 }
 
 func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
@@ -63,7 +55,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		}
 		if rawPeer.Endpoint.Addr.IsValid() {
 			peer.endpoint = rawPeer.Endpoint.AddrPort()
-		} else if rawPeer.Endpoint.IsDomain() {
+		} else if rawPeer.Endpoint.IsFqdn() {
 			peer.destination = rawPeer.Endpoint
 		}
 		publicKeyBytes, err := base64.StdEncoding.DecodeString(rawPeer.PublicKey)
@@ -83,7 +75,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		}
 		if len(rawPeer.Reserved) > 0 {
 			if len(rawPeer.Reserved) != 3 {
-				return nil, E.New("invalid reserved value for peer ", peerIndex, ", required 3 bytes, got ", len(rawPeer.Reserved))
+				return nil, E.New("invalid reserved value for peer ", peerIndex, ", required 3 bytes, got ", len(peer.reserved))
 			}
 			copy(peer.reserved[:], rawPeer.Reserved[:])
 		}
@@ -104,21 +96,16 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		options.MTU = 1408
 	}
 	deviceOptions := DeviceOptions{
-		Context:         options.Context,
-		Logger:          options.Logger,
-		System:          options.System,
-		Handler:         options.Handler,
-		UDPTimeout:      options.UDPTimeout,
-		ICMPTimeout:     options.ICMPTimeout,
-		UDPMapping:      options.UDPMapping,
-		UDPFiltering:    options.UDPFiltering,
-		UDPNATMax:       options.UDPNATMax,
-		InterfaceFinder: options.InterfaceFinder,
-		CreateDialer:    options.CreateDialer,
-		Name:            options.Name,
-		MTU:             options.MTU,
-		Address:         options.Address,
-		AllowedAddress:  allowedAddresses,
+		Context:        options.Context,
+		Logger:         options.Logger,
+		System:         options.System,
+		Handler:        options.Handler,
+		UDPTimeout:     options.UDPTimeout,
+		CreateDialer:   options.CreateDialer,
+		Name:           options.Name,
+		MTU:            options.MTU,
+		Address:        options.Address,
+		AllowedAddress: allowedAddresses,
 	}
 	tunDevice, err := NewDevice(deviceOptions)
 	if err != nil {
@@ -130,63 +117,49 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		ipcConf:        ipcConf,
 		allowedAddress: allowedAddresses,
 		tunDevice:      tunDevice,
-		returnDevice:   &returnDeviceWrapper{Device: tunDevice},
 	}, nil
 }
 
-func (e *Endpoint) Start(postStart bool) error {
-	hasDomainPeer := common.Any(e.peers, func(peer peerConfig) bool {
-		return peer.destination.IsDomain()
-	})
-	if postStart != hasDomainPeer {
+func (e *Endpoint) Start(resolve bool) error {
+	if common.Any(e.peers, func(peer peerConfig) bool {
+		return !peer.endpoint.IsValid() && peer.destination.IsFqdn()
+	}) {
+		if !resolve {
+			return nil
+		}
+		for peerIndex, peer := range e.peers {
+			if peer.endpoint.IsValid() || !peer.destination.IsFqdn() {
+				continue
+			}
+			destinationAddress, err := e.options.ResolvePeer(peer.destination.Fqdn)
+			if err != nil {
+				return E.Cause(err, "resolve endpoint domain for peer[", peerIndex, "]: ", peer.destination)
+			}
+			e.peers[peerIndex].endpoint = netip.AddrPortFrom(destinationAddress, peer.destination.Port)
+		}
+	} else if resolve {
 		return nil
 	}
 	var bind conn.Bind
-	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
-	if isUDPListener {
-		listenerControl, egressEnabled := udpListener.UDPListenerControl()
-		standardBind := conn.NewStdNetBind(listenerControl).(*conn.StdNetBind)
-		if e.options.ListenPort == 0 && len(e.peers) == 1 && e.peers[0].endpoint.IsValid() {
-			standardBind.SetSinglePeerMode()
-		}
-		if egressEnabled {
-			egressPoolOptions := e.options.EgressPoolOptions
-			egressPoolOptions.Control = listenerControl
-			e.egressPool = tun.NewUDPEgressPool(egressPoolOptions)
-			standardBind.SetEgressProvider(e.egressPool)
-		}
-		powerManager := service.FromContext[*powerreport.Manager](e.options.Context)
-		if powerManager != nil {
-			recorder := powerManager.Recorder()
-			if recorder != nil {
-				attribution := &powerreport.Attribution{Endpoint: e.options.Tag}
-				counter := recorder.TrafficCounter(powerreport.TrafficEndpoint, e.options.Tag)
-				standardBind.SetIOActivityFuncs(func(size int) {
-					counter.CountIn(int64(size))
-					recorder.Touch(powerreport.DirectionInbound, size, attribution)
-				}, func(size int) {
-					counter.CountOut(int64(size))
-					recorder.Touch(powerreport.DirectionOutbound, size, attribution)
-				})
-			}
-		}
-		bind = standardBind
+	wgListener, isWgListener := common.Cast[conn.Listener](e.options.Dialer)
+	if isWgListener {
+		bind = conn.NewStdNetBind(wgListener)
 	} else {
 		var (
-			destination = M.Socksaddr{Addr: netip.IPv4Unspecified()}
+			isConnect   bool
+			connectAddr netip.AddrPort
 			reserved    [3]uint8
 		)
-		if len(e.peers) == 1 {
+		if len(e.peers) == 1 && e.peers[0].endpoint.IsValid() {
+			isConnect = true
+			connectAddr = e.peers[0].endpoint
 			reserved = e.peers[0].reserved
-			if e.peers[0].endpoint.IsValid() {
-				destination = M.SocksaddrFromNetIP(e.peers[0].endpoint)
-			}
 		}
-		bind = NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, destination, reserved)
+		bind = NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, isConnect, connectAddr, reserved)
 	}
-	if isUDPListener || len(e.peers) > 1 {
+	if isWgListener || len(e.peers) > 1 {
 		for _, peer := range e.peers {
-			if peer.endpoint.IsValid() && peer.reserved != [3]uint8{} {
+			if peer.reserved != [3]uint8{} {
 				bind.SetReservedForEndpoint(peer.endpoint, peer.reserved)
 			}
 		}
@@ -196,69 +169,28 @@ func (e *Endpoint) Start(postStart bool) error {
 		return err
 	}
 	logger := &device.Logger{
-		Verbosef: func(format string, args ...any) {
+		Verbosef: func(format string, args ...interface{}) {
 			e.options.Logger.Debug(fmt.Sprintf(strings.ToLower(format), args...))
 		},
-		Errorf: func(format string, args ...any) {
+		Errorf: func(format string, args ...interface{}) {
 			e.options.Logger.Error(fmt.Sprintf(strings.ToLower(format), args...))
 		},
 	}
-	wgDevice := device.NewDevice(e.options.Context, e.returnDevice, bind, logger, e.options.Workers)
+	wgDevice := device.NewDevice(e.options.Context, e.tunDevice, bind, logger, e.options.Workers)
 	e.tunDevice.SetDevice(wgDevice)
-	domainPeers := make(map[device.NoisePublicKey]*peerConfig)
-	for peerIndex, peer := range e.peers {
-		if !peer.destination.IsDomain() {
-			continue
-		}
-		var publicKey device.NoisePublicKey
-		err = publicKey.FromHex(peer.publicKeyHex)
-		if err != nil {
-			wgDevice.Close()
-			return E.Cause(err, "decode public key for peer ", peerIndex)
-		}
-		domainPeers[publicKey] = &e.peers[peerIndex]
-	}
-	if len(domainPeers) > 0 {
-		wgDevice.SetEndpointResolverFunc(func(publicKey device.NoisePublicKey) ([]conn.Endpoint, error) {
-			peer, found := domainPeers[publicKey]
-			if !found {
-				return nil, nil
-			}
-			addresses, lookupErr := e.options.ResolvePeer(peer.destination.Fqdn)
-			if lookupErr != nil {
-				return nil, lookupErr
-			}
-			endpoints := make([]conn.Endpoint, 0, len(addresses))
-			for _, address := range addresses {
-				destination := netip.AddrPortFrom(address, peer.destination.Port)
-				if peer.reserved != ([3]uint8{}) {
-					bind.SetReservedForEndpoint(destination, peer.reserved)
-				}
-				endpoint, parseErr := bind.ParseEndpoint(destination.String())
-				if parseErr != nil {
-					return nil, parseErr
-				}
-				endpoints = append(endpoints, endpoint)
-			}
-			return endpoints, nil
-		})
-	}
-	var ipcConf strings.Builder
-	ipcConf.WriteString(e.ipcConf)
+	ipcConf := e.ipcConf
 	for _, peer := range e.peers {
-		ipcConf.WriteString(peer.GenerateIpcLines())
+		ipcConf += peer.GenerateIpcLines()
 	}
-	err = wgDevice.IpcSet(ipcConf.String())
+	err = wgDevice.IpcSet(ipcConf)
 	if err != nil {
-		wgDevice.Close()
-		return E.Cause(err, "setup wireguard: \n", ipcConf.String())
+		return E.Cause(err, "setup wireguard: \n", ipcConf)
 	}
 	e.device = wgDevice
 	e.pause = service.FromContext[pause.Manager](e.options.Context)
 	if e.pause != nil {
 		e.pauseCallback = e.pause.RegisterCallback(e.onPauseUpdated)
 	}
-	e.allowedIPs = wgDevice.AllowedIPs()
 	return nil
 }
 
@@ -277,55 +209,20 @@ func (e *Endpoint) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 }
 
 func (e *Endpoint) Close() error {
+	if e.device != nil {
+		e.device.Close()
+	}
 	if e.pauseCallback != nil {
 		e.pause.UnregisterCallback(e.pauseCallback)
-		e.pauseCallback = nil
 	}
-	if e.egressPool != nil {
-		e.egressPool.Close()
-		e.egressPool = nil
-	}
-	e.stateAccess.Lock()
-	defer e.stateAccess.Unlock()
-	if e.device != nil {
-		e.device.Down()
-		e.device.Close()
-		e.device = nil
-		return nil
-	}
-	return e.tunDevice.Close()
-}
-
-func (e *Endpoint) Lookup(address netip.Addr) *device.Peer {
-	if e.allowedIPs == nil {
-		return nil
-	}
-	return e.allowedIPs.LookupFromPacket(netip.Addr{}, address, nil)
-}
-
-func (e *Endpoint) BindUpdate() error {
-	if e.device == nil {
-		return nil
-	}
-	return e.device.BindUpdate()
+	return nil
 }
 
 func (e *Endpoint) onPauseUpdated(event int) {
 	switch event {
-	case pause.EventNetworkPause, pause.EventNetworkWake:
-		go e.updateNetworkPause()
-	}
-}
-
-func (e *Endpoint) updateNetworkPause() {
-	e.stateAccess.Lock()
-	defer e.stateAccess.Unlock()
-	if e.device == nil {
-		return
-	}
-	if e.pause.IsNetworkPaused() {
+	case pause.EventDevicePaused, pause.EventNetworkPause:
 		e.device.Down()
-	} else {
+	case pause.EventDeviceWake, pause.EventNetworkWake:
 		e.device.Up()
 	}
 }
@@ -341,19 +238,18 @@ type peerConfig struct {
 }
 
 func (c peerConfig) GenerateIpcLines() string {
-	var ipcLines strings.Builder
-	ipcLines.WriteString("\npublic_key=" + c.publicKeyHex)
+	ipcLines := "\npublic_key=" + c.publicKeyHex
 	if c.endpoint.IsValid() {
-		ipcLines.WriteString("\nendpoint=" + c.endpoint.String())
+		ipcLines += "\nendpoint=" + c.endpoint.String()
 	}
 	if c.preSharedKeyHex != "" {
-		ipcLines.WriteString("\npreshared_key=" + c.preSharedKeyHex)
+		ipcLines += "\npreshared_key=" + c.preSharedKeyHex
 	}
 	for _, allowedIP := range c.allowedIPs {
-		ipcLines.WriteString("\nallowed_ip=" + allowedIP.String())
+		ipcLines += "\nallowed_ip=" + allowedIP.String()
 	}
 	if c.keepalive > 0 {
-		ipcLines.WriteString("\npersistent_keepalive_interval=" + F.ToString(c.keepalive))
+		ipcLines += "\npersistent_keepalive_interval=" + F.ToString(c.keepalive)
 	}
-	return ipcLines.String()
+	return ipcLines
 }

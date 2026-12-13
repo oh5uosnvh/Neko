@@ -1,11 +1,17 @@
 package io.nekohasekai.sagernet.group
 
 import io.nekohasekai.sagernet.SagerNet
-import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.StringReader
 import java.util.Properties
+import okio.utf8Size
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.nodes.MappingNode
+import org.yaml.snakeyaml.nodes.ScalarNode
 
 /**
  * Metadata and raw body of a locally persisted subscription configuration snapshot,
@@ -15,14 +21,20 @@ import java.util.Properties
  * @property content Raw downloaded or user-edited subscription configuration text.
  * @property userAgent HTTP `User-Agent` that produced this snapshot (or `"local-edit"`).
  * @property updatedAtMs Epoch timestamp in milliseconds when the snapshot was written.
+ * @property ownedProfileIds Ordered IDs created by the import of this document into a basic group.
+ * @property editorYaml Optional YAML view retained alongside a plain node-list edit.
  */
-data class StoredSubscriptionConfig(
+class StoredSubscriptionConfig(
     val groupId: Long,
     val content: String,
     val userAgent: String,
     val updatedAtMs: Long,
+    val ownedProfileIds: List<Long> = emptyList(),
+    val editorYaml: String? = null,
+    private val storedSizeBytes: Int? = null,
 ) {
-    val sizeBytes: Int get() = content.toByteArray(Charsets.UTF_8).size
+    val sizeBytes: Int get() = storedSizeBytes ?: content.utf8Size().toInt()
+    internal val configurationText: String get() = editorYaml ?: content
 }
 
 /**
@@ -32,45 +44,105 @@ data class StoredSubscriptionConfig(
  */
 class SubscriptionConfigFileStore(private val baseDirectory: File) {
 
+    @Synchronized
+    fun readImportedHosts(groupId: Long): String? = importedHostsFile(groupId).takeIf {
+        groupId > 0L && it.isFile && it.length() <= MAX_CONFIG_BYTES
+    }?.let { runCatching { it.readText() }.getOrNull() }
+
+    @Synchronized
+    fun saveImportedHosts(groupId: Long, content: String) {
+        require(groupId > 0L)
+        val bytes = content.encodeToByteArray()
+        require(bytes.size <= MAX_CONFIG_BYTES)
+        ensureDirectory()
+        writeAtomically(importedHostsFile(groupId)) { it.write(bytes) }
+    }
+
     /**
      * Atomically writes [content] and its metadata for [groupId].
      *
      * @throws IllegalArgumentException if [groupId] is non-positive or [content] exceeds [MAX_CONFIG_BYTES].
      */
+    @Synchronized
     fun save(
         groupId: Long,
         content: String,
         userAgent: String,
-        updatedAtMs: Long = System.currentTimeMillis(),
+        updatedAtMs: Long? = null,
+        ownedProfileIds: List<Long> = emptyList(),
+        editorYaml: String? = null,
     ) {
         require(groupId > 0L) { "groupId must be positive" }
+        require(ownedProfileIds.size <= MAX_OWNED_PROFILES && ownedProfileIds.all { it > 0L })
         val encoded = content.toByteArray(Charsets.UTF_8)
         require(encoded.size <= MAX_CONFIG_BYTES) {
             "Subscription configuration exceeds 8 MiB limit"
         }
+        val yaml = editorYaml?.encodeToByteArray()
+        require(yaml == null || yaml.size <= MAX_CONFIG_BYTES) { "Retained YAML exceeds 8 MiB limit" }
+        val timestamp = updatedAtMs ?: nextTimestamp(groupId)
         ensureDirectory()
-        writeAtomically(configFile(groupId), encoded)
-        val props = Properties().apply {
-            setProperty("userAgent", userAgent)
-            setProperty("updatedAtMs", updatedAtMs.toString())
+        writeAtomically(snapshotFile(groupId)) { stream ->
+            DataOutputStream(stream).apply {
+                writeInt(SNAPSHOT_VERSION)
+                writeLong(timestamp)
+                writeUTF(userAgent)
+                writeInt(ownedProfileIds.size)
+                ownedProfileIds.forEach(::writeLong)
+                writeInt(encoded.size)
+                write(encoded)
+                writeInt(yaml?.size ?: -1)
+                if (yaml != null) write(yaml)
+                flush()
+            }
         }
-        val metaBytes = ByteArrayOutputStream().also { out ->
-            props.store(out, null)
-        }.toByteArray()
-        writeAtomically(metaFile(groupId), metaBytes)
+        configFile(groupId).delete()
+        metaFile(groupId).delete()
+    }
+
+    // The editor uses this value as a revision. Same-millisecond writes and clock rollback
+    // must still invalidate drafts opened against the preceding source.
+    private fun nextTimestamp(groupId: Long): Long {
+        val previous = read(groupId)?.updatedAtMs ?: 0L
+        check(previous < Long.MAX_VALUE) { "Configuration revision exhausted" }
+        return maxOf(System.currentTimeMillis(), previous + 1L)
     }
 
     /**
      * Reads the persisted subscription configuration for [groupId], or returns `null` if none exists.
      */
+    @Synchronized
     fun read(groupId: Long): StoredSubscriptionConfig? {
         if (groupId <= 0L) return null
+        val snapshot = snapshotFile(groupId)
+        if (snapshot.isFile) return runCatching {
+            DataInputStream(snapshot.inputStream().buffered()).use { input ->
+                val version = input.readInt()
+                check(version in 1..SNAPSHOT_VERSION)
+                val timestamp = input.readLong()
+                val userAgent = input.readUTF()
+                val ownedProfileIds = if (version >= 2) {
+                    val count = input.readInt()
+                    check(count in 0..MAX_OWNED_PROFILES)
+                    List(count) { input.readLong().also { check(it > 0L) } }
+                } else emptyList()
+                val size = input.readInt()
+                check(size in 0..MAX_CONFIG_BYTES)
+                val body = ByteArray(size).also(input::readFully)
+                val editorYaml = if (version < 3) null else input.readInt().let { size ->
+                    check(size in -1..MAX_CONFIG_BYTES)
+                    if (size < 0) null else ByteArray(size).also(input::readFully).decodeToString()
+                }
+                check(input.read() == -1)
+                StoredSubscriptionConfig(groupId, body.decodeToString(), userAgent, timestamp, ownedProfileIds, editorYaml, size)
+            }
+        }.getOrNull()
         val file = configFile(groupId)
         if (!file.isFile || file.length() > MAX_CONFIG_BYTES) return null
         val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return null
         val props = metaFile(groupId).takeIf { it.isFile }?.let { mf ->
             runCatching {
-                Properties().apply { load(StringReader(mf.readText(Charsets.UTF_8))) }
+                Properties().apply { mf.inputStream().use { load(it) } }
             }.getOrNull()
         }
         val userAgent = props?.getProperty("userAgent").orEmpty()
@@ -87,7 +159,25 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
     /**
      * Returns `true` if a local configuration file exists for [groupId].
      */
-    fun exists(groupId: Long): Boolean = groupId > 0L && configFile(groupId).isFile
+    @Synchronized
+    fun exists(groupId: Long): Boolean = groupId > 0L &&
+        (snapshotFile(groupId).isFile || configFile(groupId).isFile)
+
+    /** Includes unreadable and incomplete legacy snapshots, but not separate imported Hosts. */
+    @Synchronized
+    internal fun hasSourceFiles(groupId: Long): Boolean = groupId > 0L &&
+        (snapshotFile(groupId).exists() || configFile(groupId).exists() || metaFile(groupId).exists())
+
+    @Synchronized
+    fun restore(groupId: Long, previous: StoredSubscriptionConfig?) {
+        if (previous != null) {
+            save(groupId, previous.content, previous.userAgent, previous.updatedAtMs, previous.ownedProfileIds, previous.editorYaml)
+        } else {
+            snapshotFile(groupId).delete()
+            configFile(groupId).delete()
+            metaFile(groupId).delete()
+        }
+    }
 
     /**
      * Returns `true` if the stored configuration for [groupId] was manually edited by the user.
@@ -98,16 +188,20 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
     /**
      * Deletes any persisted configuration and metadata files for [groupId].
      */
+    @Synchronized
     fun delete(groupId: Long) {
         if (groupId <= 0L) return
+        runCatching { snapshotFile(groupId).delete() }
         runCatching { configFile(groupId).delete() }
         runCatching { metaFile(groupId).delete() }
+        runCatching { importedHostsFile(groupId).delete() }
     }
 
     /**
      * Deletes all cached subscription configuration and metadata files across all groups
      * (used during full database reset / backup restore to prevent group ID cross-contamination).
      */
+    @Synchronized
     fun deleteAll() {
         if (!baseDirectory.isDirectory) return
         baseDirectory.listFiles()?.forEach { file ->
@@ -119,6 +213,10 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
 
     private fun configFile(groupId: Long): File = File(baseDirectory, "group_${groupId}.conf")
 
+    private fun snapshotFile(groupId: Long): File = File(baseDirectory, "group_${groupId}.snapshot")
+
+    private fun importedHostsFile(groupId: Long): File = File(baseDirectory, "group_${groupId}.hosts")
+
     private fun metaFile(groupId: Long): File = File(baseDirectory, "group_${groupId}.meta.json")
 
     private fun ensureDirectory() {
@@ -128,19 +226,16 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
         restrictToOwner(baseDirectory, allowExecute = true)
     }
 
-    private fun writeAtomically(target: File, bytes: ByteArray) {
+    private fun writeAtomically(target: File, write: (FileOutputStream) -> Unit) {
         val tempFile = File.createTempFile(".${target.name}.", ".tmp", baseDirectory)
         try {
+            restrictToOwner(tempFile, allowExecute = false)
             FileOutputStream(tempFile).use { stream ->
-                stream.write(bytes)
+                write(stream)
                 stream.fd.sync()
             }
-            restrictToOwner(tempFile, allowExecute = false)
-            if (target.exists() && !target.delete()) {
-                error("Unable to overwrite ${target.name}")
-            }
+            // Same-directory rename replaces the old generation without an unlink gap.
             check(tempFile.renameTo(target)) { "Unable to commit ${target.name}" }
-            restrictToOwner(target, allowExecute = false)
         } finally {
             if (tempFile.exists()) tempFile.delete()
         }
@@ -159,6 +254,8 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
     }
 
     companion object {
+        private const val SNAPSHOT_VERSION = 3
+        private const val MAX_OWNED_PROFILES = 1_000_000
         const val MAX_CONFIG_BYTES = 8 * 1024 * 1024
         const val LOCAL_EDIT_USER_AGENT = "local-edit"
     }
@@ -169,21 +266,48 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
  */
 object SubscriptionConfigStore {
     const val LOCAL_EDIT_USER_AGENT = SubscriptionConfigFileStore.LOCAL_EDIT_USER_AGENT
+    const val IMPORT_USER_AGENT = "imported"
 
-    private val yamlDnsHeaderRegex = Regex("""(?m)^[\t ]*(?:dns|"dns"|'dns')[\t ]*:""")
-    private val surgeGeneralRegex = Regex("""(?im)^[\t ]*(?:doh-server|dns-server)[\t ]*=""")
+    private val surgeGeneralRegex = Regex("""(?im)^[\t ]*(?:doh-server|dns-server|encrypted-dns-server)[\t ]*=""")
+
+    private fun dnsRange(content: String): IntRange? {
+        val cleaned = content.removePrefix("\uFEFF")
+        val root = runCatching {
+            Yaml(LoaderOptions().apply {
+                maxAliasesForCollections = 8
+                nestingDepthLimit = 20
+            }).compose(StringReader(cleaned)) as? MappingNode
+        }.getOrNull() ?: return null
+        val entry = root.value.firstOrNull { (it.keyNode as? ScalarNode)?.value == "dns" } ?: return null
+        val bom = content.length - cleaned.length
+        // SnakeYAML mark indices count Unicode code points, EditText indices are UTF-16.
+        val start = cleaned.offsetByCodePoints(0, entry.keyNode.startMark.index) + bom
+        val end = cleaned.offsetByCodePoints(0, entry.valueNode.endMark.index) + bom
+        return (start until end).takeUnless { it.isEmpty() }
+    }
 
     private val delegate by lazy {
         SubscriptionConfigFileStore(File(SagerNet.application.noBackupFilesDir, "subscription_configs"))
     }
 
-    fun save(groupId: Long, content: String, userAgent: String) {
-        delegate.save(groupId, content, userAgent)
+    fun save(
+        groupId: Long, content: String, userAgent: String, ownedProfileIds: List<Long> = emptyList(),
+        editorYaml: String? = null,
+    ) {
+        delegate.save(groupId, content, userAgent, ownedProfileIds = ownedProfileIds, editorYaml = editorYaml)
     }
+
+    internal fun restore(groupId: Long, previous: StoredSubscriptionConfig?) = delegate.restore(groupId, previous)
+
+    internal fun readImportedHosts(groupId: Long): String? = delegate.readImportedHosts(groupId)
+
+    internal fun saveImportedHosts(groupId: Long, content: String) = delegate.saveImportedHosts(groupId, content)
 
     fun read(groupId: Long): StoredSubscriptionConfig? = delegate.read(groupId)
 
     fun exists(groupId: Long): Boolean = delegate.exists(groupId)
+
+    internal fun hasSourceFiles(groupId: Long): Boolean = delegate.hasSourceFiles(groupId)
 
     fun isLocalEdit(groupId: Long): Boolean = delegate.isLocalEdit(groupId)
 
@@ -200,9 +324,7 @@ object SubscriptionConfigStore {
      * directive (Surge `.conf`) inside [content], or `-1` if not present.
      */
     fun findDnsSectionOffset(content: String): Int {
-        yamlDnsHeaderRegex.find(content)?.let { return it.range.first }
-        surgeGeneralRegex.find(content)?.let { return it.range.first }
-        return -1
+        return dnsRange(content)?.first ?: surgeGeneralRegex.find(content)?.range?.first ?: -1
     }
 
     /**
@@ -210,43 +332,16 @@ object SubscriptionConfigStore {
      * for quick inspection inside the Private DNS manager dialog.
      */
     fun extractDnsSectionSnippet(content: String): String? {
-        val cleaned = content.removePrefix("\uFEFF")
-        val yamlMatch = Regex("""(?m)^([\t ]*)(?:dns|"dns"|'dns')[\t ]*:""").find(cleaned)
-        if (yamlMatch != null) {
-            val baseIndent = yamlMatch.groupValues[1].length
-            val lines = cleaned.substring(yamlMatch.range.first).lineSequence().toList()
-            val collected = ArrayList<String>()
-            for ((idx, line) in lines.withIndex()) {
-                if (idx == 0) {
-                    collected.add(line)
-                    continue
-                }
-                if (collected.size >= 60) {
-                    collected.add("  # ...")
-                    break
-                }
-                val trimmed = line.trim()
-                if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                    collected.add(line)
-                    continue
-                }
-                val indent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
-                if (indent <= baseIndent && !trimmed.startsWith("-") && !trimmed.startsWith("}")) {
-                    break
-                }
-                collected.add(line)
-                if (indent <= baseIndent && trimmed.startsWith("}")) {
-                    break
-                }
-            }
-            return collected.joinToString("\n").trim().takeIf { it.isNotEmpty() }
+        dnsRange(content)?.let { range ->
+            val end = minOf(range.last + 1, range.first + 16_384)
+            val lines = content.substring(range.first, end).lineSequence().take(61).toList()
+            return lines.take(60).joinToString("\n").trimEnd() +
+                if (lines.size > 60 || end <= range.last) "\n…" else ""
         }
-        val surgeLines = cleaned.lineSequence()
+        val surgeLines = content.removePrefix("\uFEFF").lineSequence()
             .map { it.trim() }
             .filter {
-                it.startsWith("doh-server", ignoreCase = true) ||
-                    it.startsWith("dns-server", ignoreCase = true) ||
-                    it.startsWith("encrypted-dns-server", ignoreCase = true)
+                surgeGeneralRegex.containsMatchIn(it)
             }
             .take(20)
             .toList()

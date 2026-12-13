@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_unified_webdav_settings">WebDAV 设置</string>
+    <string name="backup_unified_server">服务器地址</string>
+    <string name="backup_unified_username">用户名</string>
+    <string name="backup_unified_password">密码</string>
+    <string name="backup_unified_path">备份目录</string>
+    <string name="backup_unified_test">测试连接和备份目录</string>
+    <string name="backup_unified_test_success">WebDAV 连接和备份目录已就绪</string>
+    <string name="backup_unified_test_failed">WebDAV 测试失败：%1$s</string>
+    <string name="backup_unified_upload">备份到 WebDAV</string>
+    <string name="backup_unified_download">从 WebDAV 恢复</string>
+    <string name="backup_unified_upload_success">备份上传成功</string>
+    <string name="backup_unified_select">选择备份（最新在前）</string>
+    <string name="backup_unified_no_files">未找到 JSON 或 ZIP 备份</string>
+    <string name="backup_unified_privacy">备份未加密，可能包含节点密码、私有 DNS 和 WebDAV 凭据。请使用可信服务器和 HTTPS。原始订阅缓存文件不在备份范围内。</string>
+    <string name="backup_import_overwrite">覆盖导入备份</string>
+    <string name="backup_import_append">追加导入备份</string>
+    <string name="backup_import_append_summary">分组、配置和规则将添加到现有条目之后。全局设置保持原样，无法追加。</string>
+    <string name="backup_import_append_success">已追加导入备份</string>
+    <string name="backup_import_recovery">恢复兼容条目</string>
+    <string name="backup_import_recovery_summary">预览并追加兼容条目，跳过不支持的条目，保留现有数据和全局设置。</string>
+    <string name="backup_import_recovery_counts">分组：可恢复 %1$d，跳过 %2$d\n配置：可恢复 %3$d，跳过 %4$d\n规则：可恢复 %5$d，跳过 %6$d\n已清除缺失的分组代理引用：%7$d</string>
+    <string name="backup_import_recovery_empty">没有可恢复的条目</string>
+    <string name="backup_import_recovery_failed">无法追加恢复的条目，未修改任何数据。</string>
+</resources>

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="subscription_refresh_download_failed">Subscription download failed. Check the link and your connection.</string>
+    <string name="subscription_refresh_proxy_download_failed">Subscription download via proxy failed. Check whether your proxy can reach the subscription URL. No direct connection was attempted.</string>
+    <string name="subscription_refresh_parse_failed">Subscription parsing failed. Check the response format. Existing nodes and DNS were kept.</string>
     <string name="group_dns_candidates_title">Subscription DNS candidates</string>
     <string name="group_dns_candidates_summary">Read the original source and pick resolvers for this group only</string>
     <string name="group_dns_candidates_loading">Reading DNS settings from the subscription…</string>
@@ -9,7 +12,7 @@
     <string name="group_dns_candidates_no_dns_meta">The original subscription returned no Clash DNS settings when requested as Clash Meta. It may be a nodes-only URL. Use a full Clash profile or enter Node Domain DNS manually.</string>
     <string name="group_dns_candidates_no_dns_file">The selected file contains no Clash DNS settings. Use a full Clash profile or enter Node Domain DNS manually.</string>
     <string name="group_dns_candidates_empty">The Clash DNS section has no resolver entries to display.</string>
-    <string name="group_dns_candidates_auto_missing">No supported node resolver was supplied for automatic adoption. Existing nodes and DNS were kept. Open Subscription DNS candidates or enter Node Domain DNS manually.</string>
+    <string name="group_dns_candidates_auto_missing">The subscription no longer supplies a supported DoH policy for its node domains. Existing nodes and DNS were kept. Review candidates in the DoH and Hosts Manager or set Node Domain DNS manually.</string>
     <string name="group_dns_candidates_refresh_failed">Could not download or parse the subscription. Existing nodes and DNS were kept.</string>
     <string name="group_dns_candidates_help">Choose trusted endpoints in the order they should be tried. Use selection replaces Node Domain DNS for this group; apply group settings to save. Clash rules and global DNS are not imported. URLs may contain private credentials.</string>
     <string name="group_dns_candidates_truncated">Only the first %1$d entries are shown.</string>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="duplicate_group_scan">Find duplicate groups</string>
+    <string name="duplicate_group_title">Duplicate groups</string>
+    <string name="duplicate_group_scanning">Checking group configurations…</string>
+    <string name="duplicate_group_empty">No duplicate groups found.</string>
+    <string name="duplicate_group_scan_failed">Could not check groups. Try again.</string>
+    <string name="duplicate_group_rescan">Scan again</string>
+    <string name="duplicate_group_back">Back to duplicate groups</string>
+    <string name="duplicate_group_unavailable">This group is no longer available.</string>
+    <plurals name="duplicate_group_copies">
+        <item quantity="one">%d duplicate group</item>
+        <item quantity="other">%d duplicate groups</item>
+    </plurals>
+    <item name="duplicate_group_result_list" type="id" />
+    <item name="duplicate_group_primary" type="id" />
+    <string name="duplicate_group_detail_title">Duplicate group details</string>
+    <string name="duplicate_group_exit">Close duplicate review</string>
+    <string name="duplicate_group_delete">Delete duplicate copies</string>
+    <string name="duplicate_group_delete_all">Delete all duplicate copies</string>
+    <string name="duplicate_group_confirm_delete">Delete the %1$d duplicate copies of “%2$s” and their configurations? The primary group is kept. You can undo this action.</string>
+    <string name="duplicate_group_confirm_delete_all">Delete all %1$d duplicate copies and their configurations? Every primary group is kept. You can undo this action.</string>
+    <string name="duplicate_group_summary">%1$s: %2$s</string>
+    <item name="duplicate_group_toolbar" type="id" />
+    <item name="duplicate_group_status" type="id" />
+    <item name="duplicate_group_rescan" type="id" />
+    <item name="duplicate_group_edit" type="id" />
+    <item name="duplicate_group_delete" type="id" />
+    <item name="duplicate_group_names" type="id" />
+    <item name="duplicate_group_detail_list" type="id" />
+</resources>

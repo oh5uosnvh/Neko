@@ -17,6 +17,11 @@ class OutboundPreference
         setEntryValues(R.array.outbound_value)
     }
 
+    // A profile is a second-level choice: selecting this row again opens the picker.
+    override fun allowReselect(value: String): Boolean = key == io.nekohasekai.sagernet.Key.ROUTE_OUTBOUND && value == "3"
+
+    fun refreshProfileSummary() = notifyChanged()
+
     override fun getSummary(): CharSequence? {
         if (value == "3") {
             val routeOutbound = DataStore.profileCacheStore.getLong(key + "Long") ?: 0

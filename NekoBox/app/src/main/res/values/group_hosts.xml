@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_dns_hosts_manager_title">DoH and hosts · %1$s</string>
+    <string name="group_hosts_title">Hosts mapping · %1$s</string>
+    <string name="group_hosts_entry">Hosts mapping</string>
+    <string name="group_hosts_help">YAML mapping: domain → IP list or one domain alias. Supports exact names, +.suffix, .suffix and *.one-level patterns. Local overrides replace imported hosts; they are not included in public shares or config exports.</string>
+    <string name="group_hosts_inherit">Use hosts from the local subscription snapshot</string>
+    <string name="group_hosts_apply">Replace dial address with mapped target</string>
+    <string name="group_hosts_restore_help">Off restores the original dial address, not DNS rules. Both modes keep domain mapping active in DNS. Multi-IP entries keep all addresses in the resolver; SNI and transport Host retain the original identity. Stored node addresses are never overwritten.</string>
+    <string name="group_hosts_clear">Clear mappings</string>
+    <string name="group_hosts_invalid">Invalid domain mapping. Check YAML, IPs, duplicate names and cyclic aliases.</string>
+    <string name="group_hosts_save_failed">Could not save domain mapping.</string>
+    <string name="group_hosts_no_groups">Create an ordinary or subscription group first.</string>
+</resources>

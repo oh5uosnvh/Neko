@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The toggle always uses the original night palette. -->
+    <color name="vpn_bar_panel">#FFFFFF</color>
+    <color name="vpn_bar_text">#191B20</color>
+    <color name="vpn_bar_muted">#62656D</color>
+    <color name="vpn_bar_idle_color">#858A94</color>
+    <color name="vpn_bar_green">#168449</color>
+    <color name="vpn_bar_yellow">#886100</color>
+    <color name="vpn_bar_red">#C63636</color>
+    <string name="vpn_bar_cancel_restart">Cancel restart</string>
+    <string name="vpn_bar_start">Start VPN</string>
+    <string name="vpn_bar_stop">Stop VPN</string>
+    <string name="vpn_bar_proxy_start">Start local proxy</string>
+    <string name="vpn_bar_proxy_stop">Stop local proxy</string>
+    <string name="vpn_tun_not_established">Android VPN tunnel was not established.</string>
+    <string name="vpn_tun_required">VPN mode requires exactly one TUN inbound in the final configuration.</string>
+    <string name="vpn_bar_idle">Disconnected</string>
+    <string name="vpn_bar_connecting">Connecting</string>
+    <string name="vpn_bar_connected">Connected</string>
+    <string name="vpn_bar_sync">Syncing service</string>
+    <string name="vpn_bar_refresh">Refresh service status</string>
+    <string name="vpn_bar_start_delayed">Still connecting</string>
+    <string name="vpn_bar_stop_delayed">Still stopping</string>
+    <string name="vpn_bar_stopping">Stopping</string>
+    <string name="vpn_bar_failed">Failed</string>
+    <string name="vpn_bar_latency">%1$s ms</string>
+    <string name="vpn_bar_latency_checking">Testing…</string>
+    <string name="vpn_bar_latency_dns">DNS lookup failed</string>
+    <string name="vpn_bar_latency_closed">Connection closed</string>
+    <string name="vpn_bar_latency_canceled">Test canceled</string>
+    <string name="vpn_bar_latency_network_timeout">Network readiness timed out</string>
+    <string name="vpn_bar_download">Download: %1$s</string>
+    <string name="vpn_bar_upload">Upload: %1$s</string>
+    <string name="vpn_bar_direct_download">Direct download: %1$s</string>
+    <string name="vpn_bar_direct_upload">Direct upload: %1$s</string>
+    <!-- 76dp panel with its 14dp bottom gap and 6dp clearance for the last card. -->
+    <dimen name="vpn_bar_scroll_clearance">96dp</dimen>
+    <item type="id" name="vpn_bar_status" />
+    <item type="id" name="vpn_bar_status_dot" />
+    <item type="id" name="vpn_bar_delay" />
+    <item type="id" name="vpn_bar_delay_indicator" />
+    <item type="id" name="vpn_bar_down_arrow" />
+    <item type="id" name="vpn_bar_up_arrow" />
+    <item type="id" name="vpn_bar_toggle" />
+    <item type="id" name="vpn_bar_readouts" />
+</resources>

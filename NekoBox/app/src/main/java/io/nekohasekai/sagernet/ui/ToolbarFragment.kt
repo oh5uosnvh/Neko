@@ -24,6 +24,7 @@ open class ToolbarFragment : Fragment {
         super.onViewCreated(view, savedInstanceState)
         toolbar = view.findViewById(R.id.toolbar)
         toolbar.setNavigationIcon(R.drawable.ic_navigation_menu)
+        toolbar.setNavigationContentDescription(R.string.topbar_drawer_desc)
         toolbar.setNavigationOnClickListener {
             (activity as? MainActivity)?.binding?.drawerLayout?.openDrawer(GravityCompat.START)
         }
@@ -43,6 +44,15 @@ open class ToolbarFragment : Fragment {
                 ViewCompat.requestApplyInsets(appBar)
             }
         }
+    }
+
+    override fun onCreateAnimator(transit: Int, enter: Boolean, nextAnim: Int): android.animation.Animator? {
+        val page = view
+        val host = activity as? MainActivity
+        return if (page != null && host != null)
+            host.pageSlideTransition.create(page, enter, nextAnim)
+                ?: super.onCreateAnimator(transit, enter, nextAnim)
+        else super.onCreateAnimator(transit, enter, nextAnim)
     }
 
     open fun onKeyDown(ketCode: Int, event: KeyEvent) = false

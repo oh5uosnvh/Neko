@@ -43,17 +43,16 @@ func geositeExport(category string) error {
 		outputFile   *os.File
 		outputWriter io.Writer
 	)
-	switch commandGeositeExportOutput {
-	case "stdout":
+	if commandGeositeExportOutput == "stdout" {
 		outputWriter = os.Stdout
-	case commandGeositeExportDefaultOutput:
+	} else if commandGeositeExportOutput == commandGeositeExportDefaultOutput {
 		outputFile, err = os.Create("geosite-" + category + ".json")
 		if err != nil {
 			return err
 		}
 		defer outputFile.Close()
 		outputWriter = outputFile
-	default:
+	} else {
 		outputFile, err = os.Create(commandGeositeExportOutput)
 		if err != nil {
 			return err

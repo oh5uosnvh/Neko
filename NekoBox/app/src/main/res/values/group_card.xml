@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subscription_card_quota">Used %1$s/%2$s</string>
+    <string name="subscription_card_expiry" translatable="false">%1$s · %2$s</string>
+
+    <style name="Widget.NekoPro.GroupSubscriptionActionLabel" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_gravity">center</item>
+        <item name="android:paddingStart">3dp</item>
+        <item name="android:paddingEnd">3dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textAppearance">?android:attr/textAppearanceSmall</item>
+        <item name="android:textColor">?android:attr/textColorSecondary</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+</resources>

@@ -3,7 +3,7 @@ package option
 import (
 	"context"
 
-	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing/common/json"
 )
 
@@ -12,16 +12,23 @@ type DirectInboundOptions struct {
 	Network         NetworkList `json:"network,omitempty"`
 	OverrideAddress string      `json:"override_address,omitempty"`
 	OverridePort    uint16      `json:"override_port,omitempty"`
+  Fragment        *Fragment `json:"fragment,omitempty"`
+}
+
+type Fragment struct {
+	Length   string `json:"length"`
+	Interval string `json:"interval"`
 }
 
 type _DirectOutboundOptions struct {
 	DialerOptions
 	// Deprecated: Use Route Action instead
-	OverrideAddress string `json:"override_address,omitempty" schema:"omit"`
+	OverrideAddress string `json:"override_address,omitempty"`
 	// Deprecated: Use Route Action instead
-	OverridePort uint16 `json:"override_port,omitempty" schema:"omit"`
+	OverridePort uint16 `json:"override_port,omitempty"`
 	// Deprecated: removed
-	ProxyProtocol uint8 `json:"proxy_protocol,omitempty" schema:"omit"`
+	ProxyProtocol uint8 `json:"proxy_protocol,omitempty"`
+	Fragment *Fragment `json:"fragment,omitempty"`
 }
 
 type DirectOutboundOptions _DirectOutboundOptions
@@ -31,9 +38,8 @@ func (d *DirectOutboundOptions) UnmarshalJSONContext(ctx context.Context, conten
 	if err != nil {
 		return err
 	}
-	//nolint:staticcheck
 	if d.OverrideAddress != "" || d.OverridePort != 0 {
-		return E.New("destination override fields in direct outbound are deprecated in sing-box 1.11.0 and removed in sing-box 1.13.0, use route options instead")
+		deprecated.Report(ctx, deprecated.OptionDestinationOverrideFields)
 	}
 	return nil
 }

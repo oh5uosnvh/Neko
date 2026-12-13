@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_export_yaml">Export as YAML</string>
+    <string name="group_export_yaml_empty">This group has no nodes to export.</string>
+    <string name="group_export_yaml_unsupported">None of this group’s nodes can be exported faithfully to Clash/Mihomo YAML. Export links to keep them.</string>
+    <string name="group_export_yaml_partial">Some nodes (%1$d) could not be converted faithfully to Clash/Mihomo YAML. Export the remaining nodes?</string>
+    <string name="group_export_yaml_continue">Export supported nodes</string>
+</resources>

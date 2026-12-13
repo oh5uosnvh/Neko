@@ -13,6 +13,9 @@ abstract class AbstractBean : Serializable(), Cloneable {
     @JvmField var name: String? = null
     @JvmField var customOutboundJson: String? = null
     @JvmField var customConfigJson: String? = null
+    @JvmField var mappedOriginalAddress: String? = null
+    @JvmField var mappedTargetAddress: String? = null
+    @JvmField var mappedIdentityFields: String? = null
 
     @JvmField @Transient var finalAddress: String? = null
     @JvmField @Transient var finalPort: Int = 0
@@ -44,20 +47,36 @@ abstract class AbstractBean : Serializable(), Cloneable {
 
     override fun serializeToBuffer(output: ByteBufferOutput) {
         serialize(output)
-        output.writeInt(1)
+        output.writeInt(if (mappedOriginalAddress == null) 1 else 4)
         if (serializeWithoutNameLocal.get() != true) {
             output.writeString(name)
         }
         output.writeString(customOutboundJson)
         output.writeString(customConfigJson)
+        if (mappedOriginalAddress != null) {
+            output.writeString(null)
+            output.writeString(null)
+            output.writeString(mappedOriginalAddress)
+            output.writeString(mappedTargetAddress)
+            output.writeString(mappedIdentityFields)
+        }
     }
 
-    override fun deserializeFromBuffer(input: ByteBufferInput) {
+    override fun deserializeFromBuffer(input: ByteBufferInput) = readBuffer(input, null)
+
+    internal fun readBuffer(input: ByteBufferInput, checkBackupTrailer: ((Int, String?, String?) -> Unit)?) {
         deserialize(input)
         val extraVersion = input.readInt()
+        if (checkBackupTrailer != null) require(extraVersion in 0..4) { "Unsupported profile data version" }
         name = input.readString()
         customOutboundJson = input.readString()
         customConfigJson = input.readString()
+        val snapshot = if (extraVersion >= 2) input.readString() else null // pre26 subscription DNS metadata
+        val source = if (extraVersion >= 3) input.readString() else null
+        checkBackupTrailer?.invoke(extraVersion, snapshot, source)
+        mappedOriginalAddress = if (extraVersion >= 3) input.readString()?.takeIf { it.isNotBlank() } else null
+        mappedTargetAddress = if (extraVersion >= 3) input.readString()?.takeIf { it.isNotBlank() } else null
+        mappedIdentityFields = if (extraVersion >= 3) input.readString() else null
     }
 
     open fun serialize(output: ByteBufferOutput) {

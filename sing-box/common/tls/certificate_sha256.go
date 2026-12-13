@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"slices"
 
-	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	E "github.com/sagernet/sing/common/exceptions"
 )
@@ -20,9 +19,7 @@ func checkCertificateSHA256Support(options option.OutboundTLSOptions) error {
 	if options.Reality != nil && options.Reality.Enabled {
 		return errCertificateSHA256Reality
 	}
-	if options.Engine != "" && options.Engine != C.TLSEngineGo {
-		return E.New("certificate_sha256 is unsupported in TLS engine: ", options.Engine)
-	}
+
 	return nil
 }
 
@@ -37,8 +34,8 @@ func newCertificateSHA256Verifier(options option.OutboundTLSOptions) (func([][]b
 		return nil, E.New("certificate_sha256 conflicts with certificate or certificate_path")
 	}
 	// Keep a stale or mistyped DER pin from being masked by a matching SPKI pin.
-	if len(options.CertificatePublicKeySHA256) > 0 {
-		return nil, E.New("certificate_sha256 conflicts with certificate_public_key_sha256")
+	if options.PeerCertificateFingerprint != "" {
+		return nil, E.New("certificate_sha256 conflicts with peer fingerprint")
 	}
 	pins := make([][sha256.Size]byte, len(options.CertificateSHA256))
 	for i, pin := range options.CertificateSHA256 {

@@ -1,5 +1,6 @@
 package moe.matsuri.nb4a.proxy
 
+import androidx.preference.PreferenceDataStore
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import io.nekohasekai.sagernet.database.DataStore
@@ -17,26 +18,28 @@ class PreferenceBinding(
     val type: Int = Type.Text,
     var fieldName: String,
     var bean: Any? = null,
-    var pf: PreferenceFragmentCompat? = null
+    var pf: PreferenceFragmentCompat? = null,
+    private val cacheOverride: PreferenceDataStore? = null,
 ) {
+    private val cache get() = cacheOverride ?: DataStore.profileCacheStore
 
     var cacheName = fieldName
     var disable = false
 
     fun readStringFromCache(): String {
-        return DataStore.profileCacheStore.getString(cacheName) ?: ""
+        return cache.getString(cacheName, null) ?: ""
     }
 
     fun readBoolFromCache(): Boolean {
-        return DataStore.profileCacheStore.getBoolean(cacheName, false)
+        return cache.getBoolean(cacheName, false)
     }
 
     fun readIntFromCache(): Int {
-        return DataStore.profileCacheStore.getInt(cacheName, 0)
+        return cache.getInt(cacheName, 0)
     }
 
     fun readStringToIntFromCache(): Int {
-        val value = DataStore.profileCacheStore.getString(cacheName)?.toIntOrNull() ?: 0
+        val value = cache.getString(cacheName, null)?.toIntOrNull() ?: 0
 //        Logs.d("readStringToIntFromCache $value $cacheName -> $fieldName")
         return value
     }
@@ -89,23 +92,23 @@ class PreferenceBinding(
             Type.Text -> {
                 if (value is String) {
 //                    Logs.d("writeToCache TEXT $value $cacheName -> $fieldName")
-                    DataStore.profileCacheStore.putString(cacheName, value)
+                    cache.putString(cacheName, value)
                 }
             }
             Type.TextToInt -> {
                 if (value is Int) {
 //                    Logs.d("writeToCache TEXT2INT $value $cacheName -> $fieldName")
-                    DataStore.profileCacheStore.putString(cacheName, value.toString())
+                    cache.putString(cacheName, value.toString())
                 }
             }
             Type.Int -> {
                 if (value is Int) {
-                    DataStore.profileCacheStore.putInt(cacheName, value)
+                    cache.putInt(cacheName, value)
                 }
             }
             Type.Bool -> {
                 if (value is Boolean) {
-                    DataStore.profileCacheStore.putBoolean(cacheName, value)
+                    cache.putBoolean(cacheName, value)
                 }
             }
         }

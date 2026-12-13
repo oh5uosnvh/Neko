@@ -2,6 +2,14 @@
 
 本文件归档 **NekoPro** 历次版本的完整改动日志。当前最新正式版说明亦可参见 [`README.md`](README.md)。
 
+### v1.15.0-mg.19 正式版改动日志
+
+- 重启、配置/路由模式变更和非 selector 节点切换执行完整的 VPN 停止、清理、关闭状态确认后再启动；selector 仅在同组明确启用时允许热切换。
+- URLTest 与 TCPing 统一遵循杂项设置中的并发数与超时；移除 URLTest 额外的 4/8 路并发封顶。
+- Android 15 模拟器回归验证 VPN 重启停止窗口、取消重启、智能/全局模式流量、selector/full-rebuild 节点切换及 64 路 URLTest。
+- 安装包：arm64-v8a，包名 `mod.nb4a.mg`，版本 `Neko-Pro-1.5.0-mg-starifly.9`，versionCode 860；可覆盖安装同签名的 versionCode 855。
+- APK SHA-256 与签名状态以正式发布附件中的 `SHA256SUMS.txt` 和 CI 验证记录为准。
+
 ### v1.5.0 正式版改动日志 (2026-11-29)
 
 - **核心网络栈升级：`SagerNet/sing-box` `v1.14.4 → v1.14.6`（全量合入上游 162 项提交并完整保留 NekoPro 本地补丁）**

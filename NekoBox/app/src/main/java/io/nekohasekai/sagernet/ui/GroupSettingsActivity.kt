@@ -2,35 +2,43 @@ package io.nekohasekai.sagernet.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
+import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Parcelable
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
-import android.view.WindowManager
-import android.widget.CheckBox
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.LayoutRes
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.preference.*
 import com.github.shadowsocks.plugin.Empty
 import com.github.shadowsocks.plugin.fragment.AlertDialogFragment
+import io.nekohasekai.sagernet.GroupOrder
 import io.nekohasekai.sagernet.GroupType
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.bg.SubscriptionUpdater
 import io.nekohasekai.sagernet.database.*
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
-import io.nekohasekai.sagernet.group.ClashDnsCandidates
-import io.nekohasekai.sagernet.group.RawUpdater
+import io.nekohasekai.sagernet.group.GroupUpdater
+import io.nekohasekai.sagernet.group.BatchGroupImport
+import io.nekohasekai.sagernet.group.SubscriptionNames
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.applyDefaultValues
 import io.nekohasekai.sagernet.ktx.onMainDispatcher
@@ -38,9 +46,8 @@ import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import io.nekohasekai.sagernet.widget.ListListener
 import io.nekohasekai.sagernet.widget.OutboundPreference
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import moe.matsuri.nb4a.ui.SimpleMenuPreference
 
@@ -53,15 +60,61 @@ class GroupSettingsActivity(
     private lateinit var frontProxyPreference: OutboundPreference
     private lateinit var landingProxyPreference: OutboundPreference
     private var savedAdoptedDns: Boolean = false
+    private var initialNodeDnsText: String = ""
     private var savedSubscriptionLink: String = ""
-    private var loadingDnsCandidates = false
-    private var dnsCandidatesDialog: AlertDialog? = null
+    private val batchLinks by lazy { intent.getStringArrayListExtra(EXTRA_BATCH_LINKS).orEmpty() }
+    private val batchFiles by lazy { IntentCompat.getParcelableArrayListExtra(intent, EXTRA_BATCH_FILES, Uri::class.java).orEmpty() }
+    private val batchType get() = when {
+        batchLinks.isNotEmpty() -> GroupType.SUBSCRIPTION
+        batchFiles.isNotEmpty() -> GroupType.BASIC
+        else -> null
+    }
+    private val batchSave by lazy { ViewModelProvider(this)[BatchSave::class.java] }
+
+    class BatchSave : ViewModel() {
+        sealed interface Status {
+            data object Idle : Status
+            data object Saving : Status
+            data object Failed : Status
+            data class Saved(val groupId: Long) : Status
+        }
+
+        val status = MutableStateFlow<Status>(Status.Idle)
+
+        fun start(template: ProxyGroup, links: List<String>, files: List<Uri>) {
+            if (status.value != Status.Idle) return
+            status.value = Status.Saving
+            viewModelScope.launch {
+                try {
+                    val created = BatchGroupImport.create(template, links, files)
+                    val first = created.first()
+                    runOnDefaultDispatcher {
+                        runCatching { GroupManager.iterator { groupRestored(first) } }
+                        if (links.isNotEmpty()) {
+                            runCatching { SubscriptionUpdater.reconfigureUpdater() }
+                            for (group in created) {
+                                try { GroupUpdater.executeUpdate(group, byUser = true) }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { /* A failed refresh must not block the next subscription. */ }
+                            }
+                        }
+                    }
+                    status.value = Status.Saved(first.id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    status.value = Status.Failed
+                }
+            }
+        }
+    }
 
     /** Populate the editor from Room, including manual DNS saved by older releases. */
     fun ProxyGroup.init() {
         DataStore.groupName = name ?: ""
         DataStore.groupType = type
-        DataStore.groupOrder = order
+        DataStore.groupOrder = if (order == GroupOrder.CUSTOM_MANUAL) GroupOrder.CUSTOM else
+            order.takeIf { it in GroupOrder.ORIGIN..GroupOrder.CUSTOM } ?: GroupOrder.ORIGIN
         DataStore.groupIsSelector = isSelector
 
         DataStore.frontProxy = frontProxy
@@ -74,10 +127,20 @@ class GroupSettingsActivity(
         DataStore.subscriptionForceResolve = subscription.forceResolve!!
         DataStore.subscriptionDeduplication = subscription.deduplication!!
         DataStore.subscriptionUpdateWhenConnectedOnly = subscription.updateWhenConnectedOnly!!
-        DataStore.subscriptionUserAgent = subscription.customUserAgent!!
+        val customUserAgent = subscription.customUserAgent.orEmpty()
+        DataStore.subscriptionUserAgent = customUserAgent
+        // Old subscriptions had a custom UA but no preset mask. Keep it as an explicit override.
+        DataStore.subscriptionGroupUaMask = if (subscription.userAgentPresetMask == SubscriptionUserAgentDialog.INHERIT_GLOBAL &&
+            customUserAgent.isNotBlank()
+        ) 0 else subscription.userAgentPresetMask
         DataStore.subscriptionAutoUpdate = subscription.autoUpdate!!
         DataStore.subscriptionAutoUpdateDelay = subscription.autoUpdateDelay!!
-        DataStore.subscriptionNodeDns = manualNodeDns().orEmpty()
+        initialNodeDnsText = (manualNodeDns() ?: if (dohEnabled && dohOverride == null &&
+            type == GroupType.SUBSCRIPTION && subscription.autoAdoptNodeDns == true)
+            subscription.adoptedNodeDns else null).orEmpty()
+        DataStore.subscriptionNodeDns = initialNodeDnsText
+        DataStore.groupDirectDns = directDnsOverride.orEmpty()
+        DataStore.groupConnectionTestOverride = connectionTestOverride
         DataStore.subscriptionAutoAdoptNodeDns = subscription.autoAdoptNodeDns == true
         savedAdoptedDns = !subscription.adoptedNodeDns.isNullOrBlank()
         savedSubscriptionLink = subscription.link.orEmpty()
@@ -85,42 +148,52 @@ class GroupSettingsActivity(
 
     /** Store the group preference independently of the subscription source. */
     fun ProxyGroup.serialize() {
-        name = DataStore.groupName.takeIf { it.isNotBlank() } ?: "My group"
-        type = DataStore.groupType
-        order = DataStore.groupOrder
+        type = batchType ?: DataStore.groupType
+        if (order != GroupOrder.CUSTOM_MANUAL || DataStore.groupOrder != GroupOrder.CUSTOM) {
+            order = DataStore.groupOrder
+        }
         isSelector = DataStore.groupIsSelector
 
         frontProxy = if (DataStore.frontProxyTmp == 3) DataStore.frontProxy else -1
         landingProxy = if (DataStore.landingProxyTmp == 3) DataStore.landingProxy else -1
 
         val isSubscription = type == GroupType.SUBSCRIPTION
-        if (isSubscription) {
-            subscription = (subscription ?: SubscriptionBean().applyDefaultValues()).apply {
-                if (link != DataStore.subscriptionLink) {
-                    // An adopted resolver and cached raw config belong to the exact old source.
-                    adoptedNodeDns = ""
-                    subscriptionUserinfo = ""
-                    if (id > 0L) {
-                        io.nekohasekai.sagernet.group.SubscriptionConfigStore.delete(id)
-                    }
-                }
-                link = DataStore.subscriptionLink
-                forceResolve = DataStore.subscriptionForceResolve
-                deduplication = DataStore.subscriptionDeduplication
-                updateWhenConnectedOnly = DataStore.subscriptionUpdateWhenConnectedOnly
-                customUserAgent = DataStore.subscriptionUserAgent
-                autoUpdate = DataStore.subscriptionAutoUpdate
-                autoUpdateDelay = DataStore.subscriptionAutoUpdateDelay
-                autoAdoptNodeDns = DataStore.subscriptionAutoAdoptNodeDns
+        name = SubscriptionNames.explicitTitle(DataStore.groupName) ?: if (isSubscription) {
+            SubscriptionNames.fromUrl(DataStore.subscriptionLink)
+        } else name
+        // Keep the subscription source and its settings independently of the active
+        // group type. Switching to Local must not destroy the URL or its preferences.
+        val savedSubscription = subscription ?: if (DataStore.subscriptionLink.isNotBlank()) {
+            SubscriptionBean().applyDefaultValues()
+        } else null
+        subscription = savedSubscription?.apply {
+            if (link != DataStore.subscriptionLink) {
+                // An adopted resolver and cached raw config belong to the exact old source.
+                adoptedNodeDns = ""
+                subscriptionUserinfo = ""
+                if (id > 0L) io.nekohasekai.sagernet.group.SubscriptionConfigStore.delete(id)
             }
-        } else {
-            // A basic group has no subscription DNS or cached remote config state.
-            subscription = null
-            if (id > 0L) {
-                io.nekohasekai.sagernet.group.SubscriptionConfigStore.delete(id)
+            link = DataStore.subscriptionLink
+            forceResolve = DataStore.subscriptionForceResolve
+            deduplication = DataStore.subscriptionDeduplication
+            updateWhenConnectedOnly = DataStore.subscriptionUpdateWhenConnectedOnly
+            userAgentPresetMask = DataStore.subscriptionGroupUaMask
+            customUserAgent = if (userAgentPresetMask == SubscriptionUserAgentDialog.INHERIT_GLOBAL) {
+                ""
+            } else {
+                DataStore.subscriptionUserAgent
             }
+            autoUpdate = DataStore.subscriptionAutoUpdate
+            autoUpdateDelay = DataStore.subscriptionAutoUpdateDelay
+            autoAdoptNodeDns = DataStore.subscriptionAutoAdoptNodeDns
         }
-        saveManualNodeDns(DataStore.subscriptionNodeDns)
+        if (DataStore.subscriptionNodeDns.trim() != initialNodeDnsText.trim()) {
+            val editedDns = DataStore.subscriptionNodeDns
+            saveManualNodeDns(editedDns)
+            if (editedDns.isBlank()) dohOverride = ""
+        }
+        directDnsOverride = DataStore.groupDirectDns.trim().takeIf { it.isNotEmpty() }
+        connectionTestOverride = DataStore.groupConnectionTestOverride
     }
 
     fun needSave(): Boolean {
@@ -133,6 +206,37 @@ class GroupSettingsActivity(
         rootKey: String?,
     ) {
         addPreferencesFromResource(R.xml.group_preferences)
+        if (batchType != null) {
+            findPreference<Preference>(Key.GROUP_NAME)?.apply {
+                setTitle(R.string.batch_group_name_prefix)
+                summaryProvider = null
+                setSummary(R.string.batch_group_name_hint)
+            }
+            findPreference<Preference>(Key.GROUP_TYPE)?.isVisible = false
+            findPreference<Preference>(Key.SUBSCRIPTION_LINK)?.isVisible = false
+            findPreference<Preference>("editSubscriptionConfig")?.isVisible = false
+        }
+
+        val probe = findPreference<Preference>(Key.GROUP_CONNECTION_TEST_URL)!!
+        fun updateProbeSummary() {
+            probe.summary = io.nekohasekai.sagernet.bg.proto.LatencySettings
+                .readGroupAddress(DataStore.groupConnectionTestOverride)?.url
+                ?: getString(R.string.latency_group_inherited, DataStore.connectionTestURL)
+        }
+        updateProbeSummary()
+        probe.setOnPreferenceClickListener {
+            val settings = io.nekohasekai.sagernet.bg.proto.LatencySettings
+            SettingsPreferenceFragment.showLatencyAddressDialog(requireContext(),
+                settings.readGroupAddress(DataStore.groupConnectionTestOverride), groupOnly = true) { address ->
+                val stored = settings.writeGroupAddress(address)
+                if (stored != DataStore.groupConnectionTestOverride) {
+                    DataStore.groupConnectionTestOverride = stored
+                    DataStore.dirty = true
+                    updateProbeSummary()
+                }
+            }
+            true
+        }
 
         frontProxyPreference = findPreference(Key.GROUP_FRONT_PROXY)!!
         frontProxyPreference.apply {
@@ -168,11 +272,25 @@ class GroupSettingsActivity(
         val groupType = findPreference<SimpleMenuPreference>(Key.GROUP_TYPE)!!
         val groupSubscription = findPreference<PreferenceCategory>(Key.GROUP_SUBSCRIPTION)!!
         val subscriptionUpdate = findPreference<PreferenceCategory>(Key.SUBSCRIPTION_UPDATE)!!
+        val subscriptionUserAgent = SubscriptionUserAgentDialog.bind(
+            host = this,
+            group = true,
+            globalMask = { DataStore.subscriptionUaMask },
+            mask = { DataStore.subscriptionGroupUaMask },
+            custom = { DataStore.subscriptionUserAgent },
+        ) { mask, custom ->
+            if (DataStore.subscriptionGroupUaMask != mask || DataStore.subscriptionUserAgent != custom) {
+                DataStore.subscriptionGroupUaMask = mask
+                DataStore.subscriptionUserAgent = custom
+                DataStore.dirty = true
+            }
+        }
 
         fun updateGroupType(groupType: Int = DataStore.groupType) {
             val isSubscription = groupType == GroupType.SUBSCRIPTION
             groupSubscription.isVisible = isSubscription
             subscriptionUpdate.isVisible = isSubscription
+            subscriptionUserAgent.isVisible = isSubscription
         }
         updateGroupType()
         groupType.setOnPreferenceChangeListener { _, newValue ->
@@ -210,13 +328,6 @@ class GroupSettingsActivity(
             editText.minLines = 3
             editText.maxLines = 8
             editText.gravity = android.view.Gravity.TOP or android.view.Gravity.START
-            // Protect credential-bearing DoH URLs against screenshots/recents thumbnails.
-            editText.post {
-                val dialogFragment = supportFragmentManager.findFragmentByTag(
-                    "androidx.preference.PreferenceFragment.DIALOG"
-                ) as? androidx.fragment.app.DialogFragment
-                dialogFragment?.dialog?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
         }
         findPreference<EditTextPreference>(Key.SUBSCRIPTION_NODE_DNS)?.setOnPreferenceChangeListener { _, newValue ->
             // 多端点容错：每行一个端点，第一行为主端点，其余为镜像。任一行非法即拒绝保存。
@@ -233,12 +344,6 @@ class GroupSettingsActivity(
                 // Resolver paths can contain credentials; errors must not echo the entered URL.
                 Toast.makeText(this@GroupSettingsActivity, R.string.group_node_dns_invalid, Toast.LENGTH_SHORT).show()
             }.isSuccess
-        }
-        findPreference<Preference>("groupDnsCandidates")?.setOnPreferenceClickListener {
-            // Reset any prior single-client UA override when starting a fresh inspection.
-            dnsCandidateUserAgents = null
-            loadDnsCandidates(this)
-            true
         }
         findPreference<Preference>("editSubscriptionConfig")?.setOnPreferenceClickListener {
             val currentGroupId = DataStore.editingId
@@ -257,204 +362,26 @@ class GroupSettingsActivity(
             }
             true
         }
+        findPreference<EditTextPreference>(Key.GROUP_DIRECT_DNS)?.setOnBindEditTextListener { input ->
+            input.setSingleLine(false)
+        }
+        findPreference<EditTextPreference>(Key.GROUP_DIRECT_DNS)?.setOnPreferenceChangeListener { _, value ->
+            val valid = runCatching {
+                (value as? String).orEmpty().split(',', '\n').map(String::trim).filter(String::isNotEmpty).forEach {
+                    moe.matsuri.nb4a.SingBoxDnsServerParser.parse(it, "dns-direct-validate")
+                }
+            }.isSuccess
+            if (!valid) Toast.makeText(this@GroupSettingsActivity, R.string.group_direct_dns_invalid, Toast.LENGTH_SHORT).show()
+            valid
+        }
+        findPreference<Preference>("groupDnsManager")?.apply {
+            isVisible = DataStore.editingId > 0
+            setOnPreferenceClickListener {
+                PrivateDnsDialogHelper.showManagerForGroup(this@GroupSettingsActivity, DataStore.editingId)
+                true
+            }
+        }
         updateNodeDnsStatus(this)
-    }
-
-    private fun loadDnsCandidates(fragment: PreferenceFragmentCompat) {
-        if (loadingDnsCandidates) return
-        val link = DataStore.subscriptionLink
-        if (link.isBlank()) return
-        val isConnected = DataStore.serviceState.connected
-        val confirm = !isConnected &&
-            (link.startsWith("http://", ignoreCase = true) || DataStore.subscriptionUpdateWhenConnectedOnly)
-        if (confirm) {
-            dnsCandidatesDialog = AlertDialog.Builder(this).setMessage(R.string.update_subscription_warning)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.group_dns_candidates_load) { _, _ ->
-                    if (link == DataStore.subscriptionLink) {
-                        fetchDnsCandidates(fragment, link, forceProxy = DataStore.serviceState.connected)
-                    }
-                }.show()
-        } else {
-            // Lock forceProxy when connected so a mid-loop VPN drop fails closed instead of leaking direct.
-            fetchDnsCandidates(fragment, link, forceProxy = isConnected)
-        }
-    }
-
-    /** Populated when the user picks a specific client UA for one inspection. */
-    private var dnsCandidateUserAgents: List<String>? = null
-
-    /** The preferences fragment that owns the DNS row, reused by follow-up dialogs. */
-    private var dnsCandidateFragment: PreferenceFragmentCompat? = null
-
-    private fun fetchDnsCandidates(
-        fragment: PreferenceFragmentCompat,
-        link: String,
-        forceProxy: Boolean,
-    ) {
-        dnsCandidateFragment = fragment
-        loadingDnsCandidates = true
-        updateNodeDnsStatus(fragment)
-        val customUserAgent = DataStore.subscriptionUserAgent.trim().takeIf { it.isNotEmpty() }
-        val userAgents = dnsCandidateUserAgents ?: RawUpdater.DNS_CANDIDATE_USER_AGENTS
-        val currentGroupId = DataStore.editingId
-        lifecycleScope.launch {
-            val profile = try {
-                withContext(Dispatchers.IO) {
-                    RawUpdater.inspectSubscriptionDns(
-                        link = link,
-                        userAgents = userAgents,
-                        forceProxy = forceProxy,
-                        customUserAgent = if (dnsCandidateUserAgents == null) customUserAgent else null,
-                        groupId = currentGroupId,
-                        preferCached = dnsCandidateUserAgents == null && link == savedSubscriptionLink,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null // Don't expose the request URL or a credential-bearing YAML exception.
-            } finally {
-                loadingDnsCandidates = false
-                if (!isFinishing && !isDestroyed) updateNodeDnsStatus(fragment)
-            }
-            if (isFinishing || isDestroyed || link != DataStore.subscriptionLink ||
-                DataStore.groupType != GroupType.SUBSCRIPTION) return@launch
-            val isRemoteSubscription = !link.startsWith("content://")
-            when {
-                profile == null -> showDnsCandidatesMessage(
-                    R.string.group_dns_candidates_failed,
-                    allowClientSwitch = isRemoteSubscription,
-                )
-                profile.malformed -> showDnsCandidatesMessage(R.string.group_dns_candidates_malformed)
-                !profile.hasDns -> showDnsCandidatesMessage(
-                    if (!isRemoteSubscription) R.string.group_dns_candidates_no_dns_file
-                    else R.string.group_dns_candidates_no_dns_meta,
-                    allowClientSwitch = isRemoteSubscription,
-                )
-                profile.rows.isEmpty() -> showDnsCandidatesMessage(R.string.group_dns_candidates_empty)
-                else -> showDnsCandidatesPicker(fragment, link, profile)
-            }
-        }
-    }
-
-    /**
-     * Show an inspection result. When the provider answered with a nodes-only body, offer a
-     * client switch: some providers only serialize the DNS section for specific clients, and
-     * guessing on their behalf is never safe.
-     */
-    private fun showDnsCandidatesMessage(message: Int, allowClientSwitch: Boolean = false) {
-        val builder = AlertDialog.Builder(this).setTitle(R.string.group_dns_candidates_title)
-            .setMessage(message).setPositiveButton(android.R.string.ok, null)
-        if (allowClientSwitch) {
-            builder.setNeutralButton(R.string.group_dns_candidates_pick_client) { _, _ ->
-                showDnsClientPicker()
-            }
-        }
-        dnsCandidatesDialog = builder.show()
-    }
-
-    /** Let the user choose which client the subscription should think is downloading it. */
-    private fun showDnsClientPicker() {
-        val labels = arrayOf(
-            getString(R.string.group_dns_client_flclash),
-            getString(R.string.group_dns_client_verge),
-            getString(R.string.group_dns_client_meta),
-            getString(R.string.group_dns_client_nekopro),
-        )
-        val agents = RawUpdater.DNS_CANDIDATE_USER_AGENTS
-        dnsCandidatesDialog = AlertDialog.Builder(this)
-            .setTitle(R.string.group_dns_candidates_pick_client)
-            .setItems(labels) { _, which ->
-                dnsCandidateUserAgents = listOfNotNull(agents.getOrNull(which))
-                showCandidatesAfterClientPick()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun showCandidatesAfterClientPick() {
-        val fragment = dnsCandidateFragment ?: return
-        // Route through loadDnsCandidates so updateWhenConnectedOnly, http:// warnings,
-        // and the loadingDnsCandidates re-entrancy guard are enforced consistently.
-        loadDnsCandidates(fragment)
-    }
-
-    private fun showDnsCandidatesPicker(
-        fragment: PreferenceFragmentCompat, link: String, profile: ClashDnsCandidates.Profile,
-    ) {
-        val padding = (24 * resources.displayMetrics.density).toInt()
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padding, padding / 2, padding, padding / 2)
-        }
-        fun paragraph(text: CharSequence) = TextView(this).apply {
-            this.text = text
-            setPadding(0, padding / 4, 0, padding / 4)
-        }.also { content.addView(it) }
-        paragraph(getText(R.string.group_dns_candidates_help))
-        if (profile.truncated) paragraph(getString(R.string.group_dns_candidates_truncated, ClashDnsCandidates.MAX_ROWS))
-
-        val selectable = profile.rows.mapNotNull { it.selectable }.toSet()
-        val selected = DataStore.subscriptionNodeDns.lineSequence().map { it.trim() }
-            .filter { it in selectable }.toCollection(linkedSetOf())
-        val boxes = mutableListOf<Pair<String, CheckBox>>()
-        val dialog = AlertDialog.Builder(this).setTitle(R.string.group_dns_candidates_title)
-            .setView(ScrollView(this).apply { addView(content) })
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.group_dns_candidates_use, null)
-            .create()
-        fun updateOrder() {
-            val order = selected.withIndex().associate { it.value to it.index + 1 }
-            for ((endpoint, box) in boxes) {
-                val index = order[endpoint]
-                box.isChecked = index != null
-                box.text = if (index == null) endpoint else getString(R.string.group_dns_candidates_order, index, endpoint)
-            }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = selected.isNotEmpty()
-        }
-
-        var previousCategory: ClashDnsCandidates.Category? = null
-        for (row in profile.rows) {
-            if (row.category != previousCategory) {
-                paragraph(row.category.key).setTypeface(null, android.graphics.Typeface.BOLD)
-                previousCategory = row.category
-            }
-            row.policy?.let { paragraph(getString(R.string.group_dns_candidates_policy, it)) }
-            val endpoint = row.selectable
-            if (endpoint != null) {
-                val box = CheckBox(this).apply {
-                    setOnClickListener {
-                        if (isChecked) selected.add(endpoint) else selected.remove(endpoint)
-                        updateOrder()
-                    }
-                }
-                content.addView(box)
-                boxes.add(endpoint to box)
-            } else {
-                val reason = when (row.status) {
-                    ClashDnsCandidates.Status.SELF_REFERENCE -> R.string.group_dns_candidates_self
-                    ClashDnsCandidates.Status.LOCAL -> R.string.group_dns_candidates_local
-                    ClashDnsCandidates.Status.UNSUPPORTED -> R.string.group_dns_candidates_unsupported
-                    ClashDnsCandidates.Status.UNSAFE -> R.string.group_dns_candidates_unsafe
-                    else -> R.string.group_dns_candidates_invalid
-                }
-                val label = row.label
-                paragraph(if (label == null) getText(reason) else getString(R.string.group_dns_candidates_unavailable, label, getText(reason)))
-            }
-        }
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            if (selected.isNotEmpty() && DataStore.subscriptionLink == link && DataStore.groupType == GroupType.SUBSCRIPTION) {
-                fragment.findPreference<EditTextPreference>(Key.SUBSCRIPTION_NODE_DNS)?.text = selected.joinToString("\n")
-                DataStore.dirty = true
-                updateNodeDnsStatus(fragment)
-            }
-            dialog.dismiss()
-        }
-        updateOrder()
-        dnsCandidatesDialog = dialog
     }
 
     /** Show the source of the yet-to-be-saved DNS setting, never its credential-bearing URL. */
@@ -476,10 +403,6 @@ class GroupSettingsActivity(
             else -> R.string.group_node_dns_waiting
         }
         fragment.findPreference<Preference>("subscriptionNodeDnsStatus")?.setSummary(status)
-        fragment.findPreference<Preference>("groupDnsCandidates")?.apply {
-            isEnabled = !loadingDnsCandidates && DataStore.subscriptionLink.isNotBlank()
-            setSummary(if (loadingDnsCandidates) R.string.group_dns_candidates_loading else R.string.group_dns_candidates_summary)
-        }
     }
 
     class UnsavedChangesDialogFragment : AlertDialogFragment<Empty, Empty>() {
@@ -503,10 +426,15 @@ class GroupSettingsActivity(
         override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
             setTitle(R.string.delete_group_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
+                val host = requireActivity()
+                val id = arg.groupId
                 runOnDefaultDispatcher {
-                    GroupManager.deleteGroup(arg.groupId)
+                    val removed = GroupManager.deleteGroupUndoable(id) != null
+                    onMainDispatcher {
+                        if (removed) host.finish()
+                        else Toast.makeText(host, R.string.durable_delete_unavailable, Toast.LENGTH_LONG).show()
+                    }
                 }
-                requireActivity().finish()
             }
             setNegativeButton(R.string.no, null)
         }
@@ -514,16 +442,57 @@ class GroupSettingsActivity(
 
     companion object {
         const val EXTRA_GROUP_ID = "id"
+        internal const val EXTRA_CREATED_GROUP_ID = "created_group_id"
+        internal const val EXTRA_SUBSCRIPTION_LINK = "subscription_link"
+        internal const val EXTRA_SUGGESTED_NAME = "suggested_subscription_name"
+        private const val EXTRA_BATCH_LINKS = "batch_subscription_links"
+        private const val EXTRA_BATCH_FILES = "batch_local_sources"
+
+        internal fun batchIntent(context: Context, links: List<String> = emptyList(), files: List<Uri> = emptyList()): Intent {
+            require(links.isNotEmpty() xor files.isNotEmpty())
+            require(links.size <= 64 && files.size <= 64 && links.all { it.length <= 4096 } && links.sumOf(String::length) <= 65536)
+            require(files.all { it.scheme == "content" && it.toString().length <= 4096 } && files.sumOf { it.toString().length } <= 65536)
+            return Intent(context, GroupSettingsActivity::class.java).apply {
+                if (links.isNotEmpty()) putStringArrayListExtra(EXTRA_BATCH_LINKS, ArrayList(links))
+                if (files.isNotEmpty()) {
+                    putParcelableArrayListExtra(EXTRA_BATCH_FILES, ArrayList(files))
+                    clipData = ClipData.newRawUri("", files.first()).apply {
+                        files.drop(1).forEach { addItem(ClipData.Item(it)) }
+                    }
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+        }
     }
 
     @SuppressLint("CommitTransaction")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (ConfigurationEditorMotion.isEntry(this)) onBackPressedDispatcher.addCallback(this) { onSupportNavigateUp() }
         setSupportActionBar(findViewById(R.id.toolbar))
         supportActionBar?.apply {
-            setTitle(R.string.group_settings)
+            setTitle(if (batchType == null) R.string.group_settings else R.string.batch_group_settings_title)
             setDisplayHomeAsUpEnabled(true)
             setHomeAsUpIndicator(R.drawable.ic_navigation_close)
+        }
+
+        if (batchType != null) lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                batchSave.status.collect { status ->
+                    invalidateOptionsMenu()
+                    when (status) {
+                        BatchSave.Status.Failed -> {
+                            Toast.makeText(this@GroupSettingsActivity, R.string.batch_group_save_failed, Toast.LENGTH_LONG).show()
+                            batchSave.status.value = BatchSave.Status.Idle
+                        }
+                        is BatchSave.Status.Saved -> {
+                            setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_CREATED_GROUP_ID, status.groupId))
+                            finish()
+                        }
+                        else -> Unit
+                    }
+                }
+            }
         }
 
         if (savedInstanceState == null) {
@@ -531,7 +500,13 @@ class GroupSettingsActivity(
             DataStore.editingId = editingId
             runOnDefaultDispatcher {
                 if (editingId == 0L) {
-                    ProxyGroup().init()
+                    val link = intent.getStringExtra(EXTRA_SUBSCRIPTION_LINK)?.takeIf { it.isNotBlank() }
+                    if (batchType != null) ProxyGroup(type = checkNotNull(batchType)).init()
+                    else if (link == null) ProxyGroup().init()
+                    else ProxyGroup(name = intent.getStringExtra(EXTRA_SUGGESTED_NAME) ?: SubscriptionNames.fromUrl(link),
+                        type = GroupType.SUBSCRIPTION).apply {
+                        subscription = SubscriptionBean().applyDefaultValues().apply { this.link = link }
+                    }.init()
                 } else {
                     val entity = SagerDatabase.groupDao.getById(editingId)
                     if (entity == null) {
@@ -580,14 +555,57 @@ class GroupSettingsActivity(
 
     /** Save the user's explicit resolver without performing a subscription refresh. */
     suspend fun saveAndExit() {
+        if (batchType != null) {
+            onMainDispatcher { startBatchSave() }
+            return
+        }
         val editingId = DataStore.editingId
+        if (editingId in GroupUpdater.updating) {
+            onMainDispatcher { Toast.makeText(this@GroupSettingsActivity, R.string.group_settings_updating, Toast.LENGTH_SHORT).show() }
+            return
+        }
         if (editingId == 0L) {
-            GroupManager.createGroup(ProxyGroup().apply { serialize() })
+            val group = GroupManager.createGroup(ProxyGroup().apply { serialize() })
+            if (group.type == GroupType.SUBSCRIPTION && !group.subscription?.link.isNullOrBlank()) {
+                GroupUpdater.startUpdate(group, true)
+            }
+            onMainDispatcher {
+                setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_CREATED_GROUP_ID, group.id))
+                finish()
+            }
+            return
         } else if (needSave()) {
             val entity = SagerDatabase.groupDao.getById(editingId)
-            if (entity != null) GroupManager.updateGroup(entity.apply { serialize() })
+            if (entity != null) {
+                val oldType = entity.type
+                val oldLink = entity.subscription?.link.orEmpty()
+                val oldServerDns = entity.manualNodeDns()
+                val oldDirectDns = entity.directDnsOverride
+                GroupManager.updateGroup(entity.apply { serialize() })
+                if (oldType == GroupType.SUBSCRIPTION && entity.type != GroupType.SUBSCRIPTION) {
+                    SubscriptionUpdater.reconfigureUpdater()
+                }
+                if (DataStore.serviceState.connected &&
+                    (oldServerDns != entity.manualNodeDns() || oldDirectDns != entity.directDnsOverride)
+                ) onMainDispatcher { SagerNet.reloadService() }
+                val linkChanged = entity.type == GroupType.SUBSCRIPTION &&
+                    entity.subscription?.link.orEmpty() != oldLink
+                val becameSubscription = entity.type == GroupType.SUBSCRIPTION && oldType != GroupType.SUBSCRIPTION
+                if ((linkChanged || becameSubscription) && !entity.subscription?.link.isNullOrBlank()) {
+                    GroupUpdater.startUpdate(entity, true)
+                }
+            }
         }
         finish()
+    }
+
+    private fun startBatchSave() {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved || batchSave.status.value != BatchSave.Status.Idle) return
+        val template = ProxyGroup().apply {
+            serialize()
+            name = SubscriptionNames.explicitTitle(DataStore.groupName)
+        }
+        batchSave.start(template, batchLinks, batchFiles)
     }
 
     private fun childFragment(): MyPreferenceFragmentCompat? =
@@ -595,6 +613,10 @@ class GroupSettingsActivity(
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.profile_config_menu, menu)
+        if (batchType != null) {
+            menu.findItem(R.id.action_delete)?.isVisible = false
+            menu.findItem(R.id.action_apply)?.isEnabled = batchSave.status.value == BatchSave.Status.Idle
+        }
         return true
     }
 
@@ -606,22 +628,23 @@ class GroupSettingsActivity(
     }
 
     override fun onBackPressed() {
+        if (batchType != null && batchSave.status.value == BatchSave.Status.Saving) return
         if (needSave()) {
             UnsavedChangesDialogFragment().apply { key() }.show(supportFragmentManager, null)
         } else super.onBackPressed()
     }
 
     override fun onSupportNavigateUp(): Boolean {
+        if (batchType != null && batchSave.status.value == BatchSave.Status.Saving) return true
         if (needSave()) {
             UnsavedChangesDialogFragment().apply { key() }.show(supportFragmentManager, null)
-        } else if (!super.onSupportNavigateUp()) {
+        } else if (ConfigurationEditorMotion.isEntry(this) || !super.onSupportNavigateUp()) {
             finish()
         }
         return true
     }
 
     override fun onDestroy() {
-        dnsCandidatesDialog?.dismiss()
         DataStore.profileCacheStore.unregisterChangeListener(this)
         super.onDestroy()
     }
@@ -629,10 +652,6 @@ class GroupSettingsActivity(
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
         if (key != Key.PROFILE_DIRTY) {
             DataStore.dirty = true
-        }
-        if (key == Key.SUBSCRIPTION_LINK) {
-            // Reset any manually chosen inspection UA when the subscription URL changes.
-            dnsCandidateUserAgents = null
         }
         if (key == Key.SUBSCRIPTION_NODE_DNS || key == Key.SUBSCRIPTION_AUTO_ADOPT_NODE_DNS || key == Key.SUBSCRIPTION_LINK) {
             runOnUiThread {
@@ -644,7 +663,7 @@ class GroupSettingsActivity(
         }
     }
 
-    class MyPreferenceFragmentCompat : PreferenceFragmentCompat() {
+    class MyPreferenceFragmentCompat : Pre26PreferenceFragment() {
 
         var activity: GroupSettingsActivity? = null
 
@@ -667,7 +686,6 @@ class GroupSettingsActivity(
         override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
             super.onViewCreated(view, savedInstanceState)
 
-            SurgePreferenceStyler.applyTo(this)
             ViewCompat.setOnApplyWindowInsetsListener(listView, ListListener)
         }
 

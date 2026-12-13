@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="batch_group_settings_title">New groups</string>
+    <string name="batch_group_name_prefix">Group name prefix</string>
+    <string name="batch_group_name_hint">Optional. Groups are named from each source.</string>
+    <string name="batch_group_save_failed">Batch import failed. Check the sources and try again.</string>
+</resources>

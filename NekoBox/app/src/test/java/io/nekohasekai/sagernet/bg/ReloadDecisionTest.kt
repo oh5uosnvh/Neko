@@ -16,6 +16,13 @@ class ReloadDecisionTest {
     }
 
     @Test
+    fun missingOrRejectedSelectorMemberFallsBackToRebuild() {
+        assertFalse(ReloadDecision.selectMember(null) { error("no member") })
+        assertFalse(ReloadDecision.selectMember("B") { false })
+        assertTrue(ReloadDecision.selectMember("B") { it == "B" })
+    }
+
+    @Test
     fun selectorSkipRequiresMatchingFingerprint() {
         assertTrue(ReloadDecision.shouldSelectOnly(ReloadReason.SelectorOnly(7), "same", "same"))
         assertFalse(ReloadDecision.shouldSelectOnly(ReloadReason.SelectorOnly(7), "old", "new"))

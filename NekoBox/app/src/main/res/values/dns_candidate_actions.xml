@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="dns_candidate_clear" type="id" />
+    <item name="dns_candidate_smart" type="id" />
+    <string name="group_dns_candidates_smart">Smart</string>
+</resources>

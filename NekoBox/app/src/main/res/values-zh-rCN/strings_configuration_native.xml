@@ -1,0 +1,16 @@
+<resources>
+    <string name="group_reorder_handle">拖动排序</string>
+    <string name="group_reorder_failed">排序保存失败，已恢复原顺序</string>
+    <string name="native_new_group">新建分组</string>
+    <string name="native_route_mode">路由模式</string>
+    <string name="native_test_all">测试全部</string>
+    <string name="native_test_failed">重测失败</string>
+    <string name="native_test_untested">测试未测</string>
+    <string name="native_test_empty">没有可测试的节点</string>
+    <string name="native_no_failed">没有失败的节点</string>
+    <string name="native_no_untested">没有未测试的节点</string>
+    <string name="native_group_deleted">已删除分组：%s</string>
+    <string name="native_group_cleared">已清空分组：%s</string>
+    <string name="native_export_file">导出到文件</string>
+    <string name="native_export_clipboard">导出到剪贴板</string>
+</resources>

@@ -2,12 +2,12 @@ package speedtest
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"sync"
 	"time"
 )
 
@@ -15,21 +15,24 @@ const UrlTestStandard_RTT = 0
 const UrlTestStandard_Handshake = 1
 const UrlTestStandard_FisrtHandshake = 2
 
-var errNoRedir = errors.New("no redir")
-
 func UrlTest(client *http.Client, link string, timeout int32, standard int) (int32, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Millisecond)
+	defer cancel()
+	return UrlTestContext(ctx, client, link, standard)
+}
+
+// UrlTestContext measures response headers without following redirects. The
+// caller's context limits both requests together, including dial, DNS, and TLS.
+func UrlTestContext(ctx context.Context, client *http.Client, link string, standard int) (int32, error) {
 	if client == nil {
 		return 0, fmt.Errorf("no client")
 	}
 	defer client.CloseIdleConnections()
 
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		return errNoRedir
+		return http.ErrUseLastResponse
 	}
 
-	var time_start time.Time
-	var hsk_end time.Time
-	var time_end time.Time
 	var times int
 
 	switch standard {
@@ -45,49 +48,54 @@ func UrlTest(client *http.Client, link string, timeout int32, standard int) (int
 		return 0, errors.New("unknown urltest standard")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Millisecond)
-	defer cancel()
-
+	// The release dialer reads this key. Derive from the caller's budget.
+	ctx = context.WithValue(ctx, "nb4a_no_concurrent_dial", true)
 	req, err := http.NewRequestWithContext(ctx, "GET", link, nil)
 	if err != nil {
 		return 0, err
 	}
 
-	trace := &httptrace.ClientTrace{
-		TLSHandshakeDone: func(cs tls.ConnectionState, err error) {
-			hsk_end = time.Now()
-		},
-		GotFirstResponseByte: func() {
-			time_end = time.Now()
-		},
-		WroteHeaders: func() {
-			hsk_end = time.Now()
-		},
-	}
-	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
-
+	var elapsed time.Duration
 	for i := 0; i < times; i++ {
-		time_start = time.Now()
-		resp, err := client.Do(req)
-		if err != nil {
-			if errors.Is(err, errNoRedir) {
-				err = nil
-			} else {
-				return 0, err
-			}
+		start := time.Now()
+		sample := req
+		var mu sync.Mutex
+		var firstByte time.Time
+		if standard != UrlTestStandard_RTT {
+			// Handshake modes retain their original first-byte endpoint.
+			trace := &httptrace.ClientTrace{GotFirstResponseByte: func() {
+				mu.Lock()
+				firstByte = time.Now()
+				mu.Unlock()
+			}}
+			sample = req.WithContext(httptrace.WithClientTrace(ctx, trace))
 		}
+		resp, err := client.Do(sample)
+		if err != nil {
+			return 0, err
+		}
+		end := time.Now() // Do has parsed a complete final response header.
 		resp.Body.Close()
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if standard == UrlTestStandard_RTT {
+			if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+				return 0, fmt.Errorf("URL test sample %d: HTTP %d", i+1, resp.StatusCode)
+			}
+			// The first request warms this private transport. Measure the
+			// second request through its final headers, including any redial
+			// if the endpoint could not keep the first connection alive.
+		} else {
+			mu.Lock()
+			if !firstByte.IsZero() {
+				end = firstByte
+			}
+			mu.Unlock()
+		}
+		elapsed = end.Sub(start)
 	}
-
-	if time_end.IsZero() {
-		time_end = time.Now()
-	}
-
-	if standard == UrlTestStandard_RTT {
-		time_start = hsk_end
-	}
-
-	return int32(time_end.Sub(time_start).Milliseconds()), nil
+	return int32(elapsed.Milliseconds()), nil
 }
 
 func TcpPing(address string, timeout int32) (ms int32, err error) {

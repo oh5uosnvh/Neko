@@ -1,0 +1,4 @@
+<resources>
+    <string name="menu_builtin_templates">Built-in templates</string>
+    <string name="group_order_custom">Custom order</string>
+</resources>

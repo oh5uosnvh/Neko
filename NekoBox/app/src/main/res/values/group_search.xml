@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="group_search_query" />
+    <string name="group_search_hint">Search group names…</string>
+    <string name="group_search_classify">Classify</string>
+    <string name="group_search_unclassified">Unclassified</string>
+    <string name="group_search_no_matches">No matching group names</string>
+    <string name="group_search_no_classified_matches">No groups match the preset naming patterns</string>
+    <string name="group_search_load_error">Could not load groups</string>
+    <string name="group_search_save_error">Could not save group order</string>
+</resources>

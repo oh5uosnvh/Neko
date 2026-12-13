@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <group android:checkableBehavior="single">
+    <group android:checkableBehavior="all">
         <item
             android:id="@+id/nav_configuration"
             android:icon="@drawable/ic_action_description"
@@ -25,20 +25,20 @@
 
     <group
         android:id="@+id/route_mode_group"
-        android:checkableBehavior="single">
+        android:checkableBehavior="all">
         <item
             android:id="@+id/nav_mode_rule"
             android:icon="@drawable/ic_maps_directions"
-            android:title="@string/route_mode_rule" />
+            android:title="@string/nav_smart_routing" />
         <item
             android:id="@+id/nav_mode_global"
             android:icon="@drawable/ic_file_cloud_queue"
-            android:title="@string/route_mode_global" />
+            android:title="@string/nav_global_proxy" />
     </group>
 
     <group
         android:id="@+id/misc"
-        android:checkableBehavior="single">
+        android:checkableBehavior="all">
         <item
             android:id="@+id/nav_logcat"
             android:icon="@drawable/ic_baseline_bug_report_24"
@@ -55,6 +55,10 @@
             android:id="@+id/nav_about"
             android:icon="@drawable/ic_baseline_info_24"
             android:title="@string/menu_about" />
+        <item
+            android:id="@+id/nav_builtin_templates"
+            android:icon="@drawable/ic_action_description"
+            android:title="@string/menu_builtin_templates" />
     </group>
 
 </menu>

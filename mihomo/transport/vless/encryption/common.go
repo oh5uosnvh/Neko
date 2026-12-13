@@ -72,7 +72,22 @@ func (c *CommonConn) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func (c *CommonConn) Read(b []byte) (int, error) {
+func (c *CommonConn) Read(b []byte) (n int, readErr error) {
+	if c.Client != nil {
+		// The first authenticated reply confirms resumption. If the peer drops
+		// the connection first, the next dial must be able to do a full handshake.
+		defer func() {
+			if readErr == nil || c.Client == nil {
+				return
+			}
+			client := c.Client
+			client.RWLock.Lock()
+			if bytes.HasPrefix(c.UnitedKey, client.PfsKey) {
+				client.Expire = time.Time{}
+			}
+			client.RWLock.Unlock()
+		}()
+	}
 	if len(b) == 0 {
 		return 0, nil
 	}
@@ -105,16 +120,10 @@ func (c *CommonConn) Read(b []byte) (int, error) {
 	l, err := DecodeHeader(peerHeader[:]) // l: 17~17000
 	if err != nil {
 		if c.Client != nil && errors.Is(err, ErrInvalidHeader) { // client's 0-RTT
-			c.Client.RWLock.Lock()
-			if bytes.HasPrefix(c.UnitedKey, c.Client.PfsKey) {
-				c.Client.Expire = time.Now() // expired
-			}
-			c.Client.RWLock.Unlock()
 			return 0, errors.New("new handshake needed")
 		}
 		return 0, err
 	}
-	c.Client = nil
 	if c.rawInput.Cap() < l {
 		c.rawInput.Grow(l) // no need to use sync.Pool, because we are always reading
 	}
@@ -137,6 +146,7 @@ func (c *CommonConn) Read(b []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	c.Client = nil // authenticated record received
 	if len(dst) > len(b) {
 		c.input.Reset(dst[copy(b, dst):])
 		dst = b // for len(dst)

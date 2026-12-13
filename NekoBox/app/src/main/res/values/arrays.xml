@@ -1,19 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <string-array name="speed_test_modes">
-        <item>@string/speed_test_mode_download_upload</item>
-        <item>@string/speed_test_mode_download</item>
-        <item>@string/speed_test_mode_upload</item>
-        <item>@string/speed_test_mode_simple_download</item>
-    </string-array>
-    <string-array name="speed_test_mode_values" translatable="false">
-        <item>download_upload</item>
-        <item>download</item>
-        <item>upload</item>
-        <item>simple_download</item>
-    </string-array>
-
     <string-array name="int_array_2">
         <item>0</item>
         <item>1</item>
@@ -486,8 +473,7 @@
         <item>@string/group_order_origin</item>
         <item>@string/group_order_by_name</item>
         <item>@string/group_order_by_delay</item>
-        <item>@string/group_order_by_download_speed</item>
-        <item>@string/group_order_by_upload_speed</item>
+        <item>@string/group_order_custom</item>
     </string-array>
 
     <string-array name="ssh_auth_type">

@@ -4,6 +4,7 @@ import io.nekohasekai.sagernet.*
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.GroupManager
 import io.nekohasekai.sagernet.database.ProxyGroup
+import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.database.SubscriptionBean
 import io.nekohasekai.sagernet.fmt.AbstractBean
 import io.nekohasekai.sagernet.fmt.http.HttpBean
@@ -15,6 +16,8 @@ import io.nekohasekai.sagernet.fmt.v2ray.StandardV2RayBean
 import io.nekohasekai.sagernet.fmt.v2ray.isTLS
 import io.nekohasekai.sagernet.ktx.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.*
@@ -27,7 +30,8 @@ abstract class GroupUpdater {
         proxyGroup: ProxyGroup,
         subscription: SubscriptionBean,
         userInterface: GroupManager.Interface?,
-        byUser: Boolean
+        byUser: Boolean,
+        forceProxy: Boolean,
     )
 
     data class Progress(
@@ -171,58 +175,122 @@ abstract class GroupUpdater {
         }
     }
 
+    enum class UpdateState { RUNNING, CANCELLING, FINISHING }
+
     companion object {
 
         val updating = Collections.synchronizedSet<Long>(mutableSetOf())
         val progress = Collections.synchronizedMap<Long, Progress>(mutableMapOf())
 
-        fun startUpdate(proxyGroup: ProxyGroup, byUser: Boolean) {
-            runOnDefaultDispatcher {
-                executeUpdate(proxyGroup, byUser)
+        private val runs = HashMap<Long, SubscriptionUpdateRun>()
+        private val states = MutableStateFlow<Map<Long, UpdateState>>(emptyMap())
+        /** Missing ID means idle. Non-refresh operations still use [updating] as a shared lock. */
+        val updateStates = states.asStateFlow()
+
+        fun isUpdateCancellable(groupId: Long): Boolean =
+            updateStates.value[groupId] == UpdateState.RUNNING
+
+        /** False if idle, already cancelling, or beyond the final cancellable checkpoint. */
+        fun cancelUpdate(groupId: Long): Boolean {
+            val run = synchronized(runs) { runs[groupId] } ?: return false
+            return run.cancel { setState(groupId, run, UpdateState.CANCELLING) }
+        }
+
+        private fun setState(groupId: Long, run: SubscriptionUpdateRun, state: UpdateState) {
+            synchronized(runs) {
+                if (runs[groupId] === run) states.value = states.value + (groupId to state)
             }
         }
 
-        suspend fun executeUpdate(proxyGroup: ProxyGroup, byUser: Boolean): Boolean {
-            return coroutineScope {
-                if (!updating.add(proxyGroup.id)) return@coroutineScope false
-                try {
-                    GroupManager.postReload(proxyGroup.id)
+        private fun reserve(groupId: Long): SubscriptionUpdateRun? = synchronized(runs) {
+            if (!updating.add(groupId)) return@synchronized null
+            SubscriptionUpdateRun().also { run ->
+                runs[groupId] = run
+                states.value = states.value + (groupId to UpdateState.RUNNING)
+            }
+        }
 
-                    val subscription = proxyGroup.subscription!!
-                    val connected = DataStore.serviceState.connected
+        fun startUpdate(proxyGroup: ProxyGroup, byUser: Boolean) {
+            // Reserve before dispatch so a tap immediately after starting can cancel this run.
+            val run = reserve(proxyGroup.id) ?: return
+            runOnDefaultDispatcher { executeReserved(proxyGroup, byUser, run) }
+        }
+
+        suspend fun executeUpdate(requestedGroup: ProxyGroup, byUser: Boolean): Boolean {
+            currentCoroutineContext().ensureActive()
+            val run = reserve(requestedGroup.id) ?: return false
+            return executeReserved(requestedGroup, byUser, run)
+        }
+
+        private suspend fun executeReserved(
+            requestedGroup: ProxyGroup, byUser: Boolean, run: SubscriptionUpdateRun,
+        ): Boolean {
+            val groupId = requestedGroup.id
+            try {
+                return withContext(run) {
+                    run.attach(coroutineContext.job)
+                    ensureActive()
+                    GroupManager.postReload(groupId)
+                    val proxyGroup = SagerDatabase.groupDao.getById(groupId) ?: return@withContext false
+                    val subscription = proxyGroup.subscription ?: return@withContext false
+                    val serviceState = DataStore.serviceState
+                    val connected = serviceState.connected
                     val userInterface = GroupManager.userInterface
 
                     if (!byUser && subscription.updateWhenConnectedOnly == true && !connected) {
-                        return@coroutineScope false
+                        return@withContext false
                     }
-
-                    if (byUser && (subscription.link?.startsWith("http://", ignoreCase = true) == true || subscription.updateWhenConnectedOnly == true) && !connected) {
+                    if (byUser && !connected && needsDisconnectedWarning(subscription.link, subscription.updateWhenConnectedOnly == true)) {
                         if (userInterface == null || !userInterface.confirm(app.getString(R.string.update_subscription_warning))) {
-                            return@coroutineScope false
+                            return@withContext false
                         }
                     }
 
-                    RawUpdater.doUpdate(proxyGroup, subscription, userInterface, byUser)
-                    true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    Logs.w(e)
-                    GroupManager.userInterface?.onUpdateFailure(proxyGroup, e.readableMessage)
-                    false
-                } finally {
-                    withContext(NonCancellable) {
-                        finishUpdate(proxyGroup)
+                    // Pin one route for the whole refresh, including all alternate User-Agents.
+                    // Connecting may already own mixedPort; never try it with a direct fallback.
+                    val forceProxy = serviceState.started || DataStore.serviceState.started
+                    try {
+                        RawUpdater.doUpdate(proxyGroup, subscription, userInterface, byUser, forceProxy)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ensureActive()
+                        // Cancellation and failure delivery race through the same decision point.
+                        sealUpdate(groupId, coroutineContext)
+                        Logs.w(e)
+                        GroupManager.userInterface?.onUpdateFailure(requestedGroup, e.readableMessage)
+                        return@withContext false
                     }
+                    true
                 }
+            } catch (e: CancellationException) {
+                // Card cancellation only cancels this attempt, not the WorkManager loop.
+                currentCoroutineContext().ensureActive()
+                return false
+            } finally {
+                withContext(NonCancellable) { finishUpdate(groupId, run) }
             }
         }
 
+        internal fun sealUpdate(groupId: Long, context: kotlin.coroutines.CoroutineContext) {
+            context.ensureActive()
+            val run = context[SubscriptionUpdateRun] ?: return
+            run.seal()
+            setState(groupId, run, UpdateState.FINISHING)
+        }
 
-        suspend fun finishUpdate(proxyGroup: ProxyGroup) {
-            updating.remove(proxyGroup.id)
-            progress.remove(proxyGroup.id)
-            GroupManager.postUpdate(proxyGroup)
+        internal fun needsDisconnectedWarning(link: String?, connectedOnly: Boolean): Boolean =
+            connectedOnly || link?.trim()?.startsWith("http://", ignoreCase = true) == true
+
+        private suspend fun finishUpdate(groupId: Long, run: SubscriptionUpdateRun) {
+            synchronized(runs) {
+                if (runs[groupId] !== run) return
+                progress.remove(groupId)
+                updating.remove(groupId)
+                runs.remove(groupId)
+                states.value = states.value - groupId
+            }
+            GroupManager.postUpdate(groupId)
         }
 
     }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_menu_update_subscription">@string/update_current_subscription</string>
+    <string name="config_menu_clear_info">Clear configuration info</string>
+    <string name="config_menu_clear_test_results">@string/connection_test_clear_results</string>
+    <string name="config_menu_delete_configs">Delete configurations</string>
+    <string name="config_menu_delete_unavailable">@string/connection_test_delete_unavailable</string>
+    <string name="config_menu_sort_by_delay">@string/group_order_by_delay</string>
+    <string name="config_menu_hide_timeouts">@string/node_hide_failed</string>
+    <string name="group_menu_export_config">Export configuration</string>
+    <string name="group_menu_export_clipboard">@string/action_export_clipboard</string>
+    <string name="group_menu_export_file">@string/action_export_file</string>
+    <string name="group_menu_export_yaml">@string/group_export_yaml</string>
+    <string name="group_replace_credentials">Replace uuid/pwd</string>
+    <string name="group_credentials_cycle">Cycle credentials across the group</string>
+    <string name="group_credentials_hint">One uuid/pwd per line</string>
+    <string name="group_credentials_save_failed">Could not update this group. Close and reopen the editor.</string>
+</resources>

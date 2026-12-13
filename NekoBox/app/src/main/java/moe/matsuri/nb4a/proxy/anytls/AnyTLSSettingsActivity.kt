@@ -10,6 +10,8 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.preference.EditTextPreferenceModifiers
 import io.nekohasekai.sagernet.ktx.applyDefaultValues
 import io.nekohasekai.sagernet.ui.profile.ProfileSettingsActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import moe.matsuri.nb4a.proxy.PreferenceBinding
 import moe.matsuri.nb4a.proxy.PreferenceBindingManager
 import moe.matsuri.nb4a.proxy.Type
@@ -26,12 +28,10 @@ class AnyTLSSettingsActivity : ProfileSettingsActivity<AnyTLSBean>() {
     private val alpn = pbm.add(PreferenceBinding(Type.Text, "alpn"))
     private val certificates = pbm.add(PreferenceBinding(Type.Text, "certificates"))
     private val certificateSha256 = pbm.add(PreferenceBinding(Type.Text, "certificateSha256"))
+    private val realityPubKey = pbm.add(PreferenceBinding(Type.Text, "realityPubKey"))
+    private val realityShortId = pbm.add(PreferenceBinding(Type.Text, "realityShortId"))
     private val allowInsecure = pbm.add(PreferenceBinding(Type.Bool, "allowInsecure"))
     private val utlsFingerprint = pbm.add(PreferenceBinding(Type.Text, "utlsFingerprint"))
-    private val idleSessionCheckInterval = pbm.add(PreferenceBinding(Type.Text, "idleSessionCheckInterval"))
-    private val idleSessionTimeout = pbm.add(PreferenceBinding(Type.Text, "idleSessionTimeout"))
-    private val minIdleSession = pbm.add(PreferenceBinding(Type.TextToInt, "minIdleSession"))
-    private val clientMetadata = pbm.add(PreferenceBinding(Type.Text, "clientMetadata"))
 
     override fun AnyTLSBean.init() {
         pbm.writeToCacheAll(this)
@@ -40,6 +40,22 @@ class AnyTLSSettingsActivity : ProfileSettingsActivity<AnyTLSBean>() {
     override fun AnyTLSBean.serialize() {
         pbm.fromCacheAll(this)
         this.certificateSha256 = parseAnyTLSCertificatePins(this.certificateSha256).joinToString("\n")
+    }
+
+    override suspend fun saveAndExit() {
+        val candidate = createEntity().apply {
+            echConfig = proxyEntity?.anyTLSBean?.echConfig
+            pbm.fromCacheAll(this)
+        }
+        try {
+            candidate.validateTlsSettings()
+        } catch (e: IllegalArgumentException) {
+            withContext(Dispatchers.Main) {
+                Toast.makeText(this@AnyTLSSettingsActivity, e.message, Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        super.saveAndExit()
     }
 
     override fun PreferenceFragmentCompat.createPreferences(
@@ -55,41 +71,14 @@ class AnyTLSSettingsActivity : ProfileSettingsActivity<AnyTLSBean>() {
         findPreference<EditTextPreference>("password")!!.apply {
             summaryProvider = PasswordSummaryProvider
         }
-        findPreference<EditTextPreference>("minIdleSession")?.apply {
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
-        }
-        val certPref = findPreference<EditTextPreference>(certificates.cacheName)
-        val pinPref = findPreference<EditTextPreference>(certificateSha256.cacheName)!!
-        certPref?.setOnPreferenceChangeListener { _, value ->
-            val newPem = (value as? String).orEmpty().trim()
-            if (newPem.isNotEmpty() && !pinPref.text.isNullOrBlank()) {
-                Toast.makeText(
-                    context,
-                    "Clear SHA-256 certificate pin before setting custom PEM certificates",
-                    Toast.LENGTH_LONG,
-                ).show()
-                false
-            } else {
-                true
-            }
-        }
-        pinPref.apply {
+        findPreference<EditTextPreference>(certificateSha256.cacheName)!!.apply {
             setOnBindEditTextListener { editText ->
                 editText.inputType = InputType.TYPE_CLASS_TEXT or
                     InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             }
             setOnPreferenceChangeListener { _, value ->
-                val raw = (value as? String).orEmpty()
-                if (raw.isNotBlank() && !certPref?.text.isNullOrBlank()) {
-                    Toast.makeText(
-                        context,
-                        "Clear custom PEM certificates before setting SHA-256 certificate pin",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    return@setOnPreferenceChangeListener false
-                }
                 try {
-                    parseAnyTLSCertificatePins(raw)
+                    parseAnyTLSCertificatePins(value as? String)
                     true
                 } catch (_: IllegalArgumentException) {
                     Toast.makeText(context, R.string.anytls_certificate_sha256_invalid, Toast.LENGTH_LONG).show()

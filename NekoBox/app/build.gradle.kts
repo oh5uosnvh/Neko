@@ -9,7 +9,33 @@ plugins {
 
 setupApp()
 
+// Pass the production-config export directory into the test worker explicitly.
+val exportScriptHostLibraryDir = providers.gradleProperty("exportScriptHostLibraryDir")
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    System.getenv("NEKOPRO_FIXTURE_DIR")?.let {
+        systemProperty("NEKOPRO_FIXTURE_DIR", it)
+    }
+    exportScriptHostLibraryDir.orNull?.let {
+        systemProperty("group.export.testNativeScript", "true")
+        systemProperty("java.library.path", it)
+    }
+}
+
 android {
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/export-conversion/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    defaultConfig {
+        testInstrumentationRunner = if (providers.gradleProperty("foregroundCrashProbe").orNull == "true")
+            "io.nekohasekai.sagernet.utils.ForegroundCrashProbe"
+        else
+            "androidx.test.runner.AndroidJUnitRunner"
+    }
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
     }
@@ -63,6 +89,7 @@ dependencies {
 
     implementation("com.github.jenly1314:zxing-lite:2.1.1")
     implementation("com.blacksquircle.ui:editorkit:2.6.0")
+    implementation("io.github.Rosemoe.sora-editor:editor:0.23.4")
     implementation("com.blacksquircle.ui:language-base:2.6.0")
     implementation("com.blacksquircle.ui:language-json:2.6.0")
 
@@ -85,6 +112,11 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.room:room-testing:2.6.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("androidx.room:room-testing:2.6.1")
 
@@ -102,4 +134,56 @@ tasks.register<Exec>("ensureGeoAssets") {
 }
 tasks.named("preBuild") {
     dependsOn("ensureGeoAssets")
+}
+// Generate the in-window reveal at 25 ms steps, retaining the duration/25 - 1 index.
+// This resource animates only content, never the activity surface.
+abstract class GeneratePageWindowAnimations : DefaultTask() {
+    @get:org.gradle.api.tasks.InputFiles
+    @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+    abstract val templates: ConfigurableFileCollection
+
+    @get:org.gradle.api.tasks.Input
+    abstract val timings: ListProperty<Int>
+
+    @get:org.gradle.api.tasks.OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val output = outputDirectory.get().asFile
+        output.deleteRecursively()
+        val anim = output.resolve("anim").apply { mkdirs() }
+        val values = output.resolve("values").apply { mkdirs() }
+        val arrays = buildString {
+            appendLine("<resources>")
+            for (template in templates.files.sortedBy { it.name }) {
+                val source = template.readText()
+                val defaultMs = 375
+                val duration = Regex("android:duration=\"(\\d+)\"")
+                val direction = template.nameWithoutExtension.substringAfterLast('_')
+                appendLine("    <array name=\"ui_page_${direction}_animations\">")
+                for (ms in timings.get()) {
+                    val name = if (ms == defaultMs) template.nameWithoutExtension else "ui_page_${direction}_${ms}ms"
+                    if (ms != defaultMs) {
+                        anim.resolve("$name.xml").writeText(duration.replace(source) { match ->
+                            "android:duration=\"${match.groupValues[1].toInt() * ms / defaultMs}\""
+                        })
+                    }
+                    appendLine("        <item>@anim/$name</item>")
+                }
+                appendLine("    </array>")
+            }
+            appendLine("</resources>")
+        }
+        values.resolve("page_window_animations.xml").writeText(arrays)
+    }
+}
+
+val generatePageWindowAnimations = tasks.register<GeneratePageWindowAnimations>("generatePageWindowAnimations") {
+    templates.from("src/main/res/anim/ui_page_content_enter.xml")
+    timings.set((25..1000 step 25).toList())
+    outputDirectory.set(layout.buildDirectory.dir("generated/res/pageWindowAnimations"))
+}
+androidComponents.onVariants { variant ->
+    variant.sources.res?.addGeneratedSourceDirectory(generatePageWindowAnimations, GeneratePageWindowAnimations::outputDirectory)
 }

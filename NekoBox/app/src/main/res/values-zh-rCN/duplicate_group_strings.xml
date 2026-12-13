@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="duplicate_group_scan">扫描重复分组</string>
+    <string name="duplicate_group_title">重复分组</string>
+    <string name="duplicate_group_scanning">正在检测重复分组配置…</string>
+    <string name="duplicate_group_empty">未发现重复分组配置</string>
+    <string name="duplicate_group_scan_failed">无法完成扫描，请重试。</string>
+    <string name="duplicate_group_rescan">重新扫描</string>
+    <string name="duplicate_group_back">返回重复分组结果</string>
+    <string name="duplicate_group_unavailable">此分组已不可用。</string>
+    <plurals name="duplicate_group_copies">
+        <item quantity="other">%d 个重复配置组</item>
+    </plurals>
+    <string name="duplicate_group_detail_title">重复分组详情</string>
+    <string name="duplicate_group_exit">关闭去重审阅</string>
+    <string name="duplicate_group_delete">删除重复分组</string>
+    <string name="duplicate_group_delete_all">删除全部重复分组</string>
+    <string name="duplicate_group_confirm_delete">删除「%2$s」的 %1$d 个重复分组及其配置？主分组会保留，此操作可撤销。</string>
+    <string name="duplicate_group_confirm_delete_all">删除全部 %1$d 个重复分组及其配置？各主分组都会保留，此操作可撤销。</string>
+    <string name="duplicate_group_summary">%1$s：%2$s</string>
+</resources>

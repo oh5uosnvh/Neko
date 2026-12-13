@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="configuration_card_top_padding">4dp</dimen>
+</resources>

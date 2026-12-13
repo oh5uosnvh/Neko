@@ -1,5 +1,6 @@
 package io.nekohasekai.sagernet.ui
 
+import io.nekohasekai.sagernet.group.GroupDnsManagement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,6 +11,18 @@ import org.junit.Test
  * setting must round-trip through the same parsing used by the config builder.
  */
 class GroupDnsInputRegressionTest {
+
+    @Test
+    fun validationReportsThePhysicalLineAndRedactsTheEndpoint() {
+        val error = runCatching {
+            GroupDnsManagement.validateDoh("\nhttps://valid.example/dns-query\n\nhttps://bad.example:65536/private-fixture")
+        }.exceptionOrNull() as GroupDnsManagement.InvalidDns
+        assertEquals(4, error.lineNumber)
+        assertEquals("Invalid DNS on line 4", error.message)
+        GroupDnsManagement.validateDoh(null)
+        GroupDnsManagement.validateDoh("")
+        GroupDnsManagement.validateDoh("https://primary.example/dns-query\nhttps://mirror.example/dns-query")
+    }
 
     private fun endpoints(raw: String): List<String> =
         raw.split('\n').map { it.trim() }.filter { it.isNotEmpty() }

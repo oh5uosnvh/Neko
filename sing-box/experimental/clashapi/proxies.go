@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -45,14 +46,7 @@ func findProxyByName(server *Server) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			name := r.Context().Value(CtxKeyProxyName).(string)
-			var proxy adapter.Outbound
-			var exist bool
-			if name == "GLOBAL" {
-				proxy = server.outbound.Default()
-				exist = proxy != nil
-			} else {
-				proxy, exist = server.outbound.Outbound(name)
-			}
+			proxy, exist := server.outbound.Outbound(name)
 			if !exist {
 				render.Status(r, http.StatusNotFound)
 				render.JSON(w, r, ErrNotFound)
@@ -76,18 +70,14 @@ func proxyInfo(server *Server, detour adapter.Outbound) *badjson.JSONObject {
 	info.Put("type", clashType)
 	info.Put("name", detour.Tag())
 	info.Put("udp", common.Contains(detour.Network(), N.NetworkUDP))
-	delayHistory := server.urlTestHistory.LoadURLTestHistory(group.RealTag(detour, N.NetworkTCP))
+	delayHistory := server.urlTestHistory.LoadURLTestHistory(adapter.OutboundTag(detour))
 	if delayHistory != nil {
 		info.Put("history", []*adapter.URLTestHistory{delayHistory})
 	} else {
 		info.Put("history", []*adapter.URLTestHistory{})
 	}
 	if group, isGroup := detour.(adapter.OutboundGroup); isGroup {
-		var now string
-		if selected := group.Selected(N.NetworkTCP); selected != nil {
-			now = selected.Tag()
-		}
-		info.Put("now", now)
+		info.Put("now", group.Now())
 		info.Put("all", group.All())
 	}
 	return &info
@@ -194,37 +184,18 @@ func updateProxy(w http.ResponseWriter, r *http.Request) {
 	render.NoContent(w, r)
 }
 
-func groupContains(outboundManager adapter.OutboundManager, outboundGroup adapter.OutboundGroup, tag string, visited map[string]bool) bool {
-	for _, memberTag := range outboundGroup.All() {
-		if memberTag == tag {
-			return true
-		}
-		member, loaded := outboundManager.Outbound(memberTag)
-		if !loaded {
-			continue
-		}
-		if group.RealTag(member, N.NetworkTCP) == tag {
-			return true
-		}
-		memberGroup, isGroup := member.(adapter.OutboundGroup)
-		if !isGroup || visited[memberTag] {
-			continue
-		}
-		visited[memberTag] = true
-		if groupContains(outboundManager, memberGroup, tag, visited) {
-			return true
-		}
-	}
-	return false
-}
-
 func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		url := query.Get("url")
-		timeout, err := strconv.ParseInt(query.Get("timeout"), 10, 32)
-		if err != nil || timeout <= 0 {
-			timeout = 5000
+		if strings.HasPrefix(url, "http://") {
+			url = ""
+		}
+		timeout, err := strconv.ParseInt(query.Get("timeout"), 10, 16)
+		if err != nil {
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, ErrBadRequest)
+			return
 		}
 
 		proxy := r.Context().Value(CtxKeyProxy).(adapter.Outbound)
@@ -233,7 +204,7 @@ func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 
 		delay, err := urltest.URLTest(ctx, url, proxy)
 		defer func() {
-			realTag := group.RealTag(proxy, N.NetworkTCP)
+			realTag := group.RealTag(proxy)
 			if err != nil {
 				server.urlTestHistory.DeleteURLTestHistory(realTag)
 			} else {
@@ -241,16 +212,6 @@ func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 					Time:  time.Now(),
 					Delay: delay,
 				})
-			}
-			for _, detour := range server.outbound.Outbounds() {
-				urlTestGroup, isURLTestGroup := detour.(adapter.URLTestGroup)
-				if !isURLTestGroup {
-					continue
-				}
-				if !groupContains(server.outbound, urlTestGroup, realTag, map[string]bool{detour.Tag(): true}) {
-					continue
-				}
-				urlTestGroup.PerformUpdateCheck()
 			}
 		}()
 

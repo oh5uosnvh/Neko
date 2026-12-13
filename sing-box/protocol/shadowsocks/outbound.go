@@ -26,12 +26,6 @@ func RegisterOutbound(registry *outbound.Registry) {
 	outbound.Register[option.ShadowsocksOutboundOptions](registry, C.TypeShadowsocks, NewOutbound)
 }
 
-var (
-	_ adapter.OutboundWithMultiplex   = (*Outbound)(nil)
-	_ adapter.InterfaceUpdateListener = (*Outbound)(nil)
-	_ adapter.IdleConnectionKeeper    = (*Outbound)(nil)
-)
-
 type Outbound struct {
 	outbound.Adapter
 	logger          logger.ContextLogger
@@ -130,36 +124,14 @@ func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	}
 }
 
-func (h *Outbound) MultiplexEnabled() bool {
-	return h.multiplexDialer != nil
-}
-
-func (h *Outbound) InterfaceUpdated(ctx context.Context) {
+func (h *Outbound) InterfaceUpdated() {
 	if h.multiplexDialer != nil {
 		h.multiplexDialer.Reset()
 	}
 }
 
-func (h *Outbound) SetKeepIdleConnections(keep bool) {
-	if h.multiplexDialer != nil {
-		h.multiplexDialer.SetKeepIdleConnections(keep)
-	}
-}
-
-func (h *Outbound) CloseIdleConnections() {
-	if h.multiplexDialer != nil {
-		h.multiplexDialer.CloseIdleConnections()
-	}
-}
-
-func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
-	if stage != adapter.StartStateInitialize {
-		return nil
-	}
-	if h.multiplexDialer != nil {
-		scope.Add(h.multiplexDialer.Close)
-	}
-	return nil
+func (h *Outbound) Close() error {
+	return common.Close(common.PtrOrNil(h.multiplexDialer))
 }
 
 var _ N.Dialer = (*shadowsocksDialer)(nil)

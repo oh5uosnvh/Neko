@@ -40,6 +40,12 @@ class KeyValuePair() : Parcelable {
         @Query("SELECT * FROM `KeyValuePair` WHERE `key` = :key")
         operator fun get(key: String): KeyValuePair?
 
+        @Query("SELECT length(value) FROM `KeyValuePair` WHERE `key` = :key AND valueType = $TYPE_STRING")
+        fun stringByteCount(key: String): Int?
+
+        @Query("SELECT substr(value, :start, :length) FROM `KeyValuePair` WHERE `key` = :key AND valueType = $TYPE_STRING")
+        fun stringChunk(key: String, start: Int, length: Int): ByteArray?
+
         @Insert(onConflict = OnConflictStrategy.REPLACE)
         fun put(value: KeyValuePair): Long
 

@@ -1,0 +1,50 @@
+--- a/pkg/tcpip/transport/tcp/endpoint.go
++++ b/pkg/tcpip/transport/tcp/endpoint.go
+@@ -350,6 +350,10 @@
+ 	stack.TransportEndpointInfo
+ 	tcpip.DefaultSocketOptionsHandler
+ 
++	// Set before CreateEndpoint hands the connected endpoint to its caller.
++	// Ordinary accepted and actively opened sockets have no forwarder.
++	forwarder *Forwarder `state:"nosave"`
++
+ 	// EndpointEntry is used to queue endpoints for processing to the
+ 	// a given tcp processor goroutine.
+ 	//
+--- a/pkg/tcpip/transport/tcp/forwarder.go
++++ b/pkg/tcpip/transport/tcp/forwarder.go
+@@ -167,6 +167,9 @@
+ 		return nil, err
+ 	}
+ 
++	ep.mu.Lock()
++	ep.forwarder = f
++	ep.mu.Unlock()
+ 	return ep, nil
+ }
+ 
+--- a/pkg/tcpip/transport/tcp/connect.go
++++ b/pkg/tcpip/transport/tcp/connect.go
+@@ -1515,6 +1515,22 @@
+ 					}
+ 				}
+ 			}
++			// A forwarder's wildcard acceptor is not a StateListen endpoint.
++			// Only recycle for a valid opening SYN on an endpoint it created.
++			if f := e.forwarder; f != nil && s.csumValid && !s.flags.Intersects(header.TCPFlagAck|header.TCPFlagFin|header.TCPFlagRst) {
++				// No SYN-ACK for the next incarnation has been sent yet. Retire
++				// this generation's queue, including duplicate SYNs; draining it
++				// through the no-listener path would reset the new handshake.
++				e.segmentQueue.freeze()
++				for queued := e.segmentQueue.dequeue(); queued != nil; queued = e.segmentQueue.dequeue() {
++					queued.DecRef()
++				}
++				return false, func() {
++					// handleTimeWait has now unregistered e and released its lock.
++					defer s.DecRef()
++					f.HandlePacket(s.id, s.pkt)
++				}
++			}
+ 		}
+ 		if extTW {
+ 			extendTimeWait = true

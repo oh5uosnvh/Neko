@@ -10,6 +10,9 @@ sealed interface ReloadReason {
 }
 
 object ReloadDecision {
+    internal fun selectMember(tag: String?, select: (String) -> Boolean): Boolean =
+        !tag.isNullOrBlank() && select(tag)
+
     fun requiresFullRebuild(reason: ReloadReason): Boolean {
         return when (reason) {
             is ReloadReason.SelectorOnly -> false

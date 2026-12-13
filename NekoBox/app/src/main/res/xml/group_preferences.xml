@@ -18,7 +18,7 @@
     <moe.matsuri.nb4a.ui.SimpleMenuPreference
         app:defaultValue="0"
         app:entries="@array/group_orders"
-        app:entryValues="@array/int_array_5"
+        app:entryValues="@array/int_array_4"
         app:icon="@drawable/ic_baseline_low_priority_24"
         app:key="groupOrder"
         app:title="@string/group_order"
@@ -40,12 +40,6 @@
         app:key="groupLandingProxy"
         app:title="@string/landing_proxy"
         app:useSimpleSummaryProvider="true" />
-
-    <EditTextPreference
-        app:icon="@drawable/ic_action_dns"
-        app:key="subscriptionNodeDns"
-        app:summary="@string/subscription_node_dns_sum"
-        app:title="@string/subscription_node_dns" />
 
     <PreferenceCategory
         app:key="groupSubscription"
@@ -69,19 +63,6 @@
             app:summary="@string/deduplication_sum"
             app:title="@string/deduplication" />
 
-        <SwitchPreference
-            app:icon="@drawable/ic_action_dns"
-            app:key="subscriptionAutoAdoptNodeDns"
-            app:summary="@string/subscription_auto_adopt_node_dns_sum"
-            app:title="@string/subscription_auto_adopt_node_dns" />
-
-        <Preference
-            app:icon="@drawable/ic_action_dns"
-            app:key="groupDnsCandidates"
-            app:persistent="false"
-            app:summary="@string/group_dns_candidates_summary"
-            app:title="@string/group_dns_candidates_title" />
-
         <Preference
             app:icon="@drawable/ic_image_edit"
             app:key="editSubscriptionConfig"
@@ -89,11 +70,24 @@
             app:summary="@string/subscription_config_pref_summary"
             app:title="@string/subscription_config_view_edit" />
 
-        <Preference
-            app:key="subscriptionNodeDnsStatus"
-            app:selectable="false"
-            app:title="@string/subscription_node_dns_status" />
+    </PreferenceCategory>
 
+    <PreferenceCategory app:title="@string/group_custom_dns">
+        <EditTextPreference
+            app:key="subscriptionNodeDns"
+            app:iconSpaceReserved="true"
+            app:title="@string/group_custom_server_dns"
+            app:summary="@string/group_dns_multi_hint" />
+        <EditTextPreference
+            app:key="groupDirectDns"
+            app:iconSpaceReserved="true"
+            app:title="@string/group_custom_direct_dns"
+            app:summary="@string/group_dns_multi_hint" />
+        <Preference
+            app:key="groupDnsManager"
+            app:icon="@drawable/ic_action_dns"
+            app:persistent="false"
+            app:title="@string/group_dns_manager_title" />
     </PreferenceCategory>
 
     <PreferenceCategory
@@ -104,11 +98,6 @@
             app:key="subscriptionUpdateWhenConnectedOnly"
             app:summary="@string/update_when_connected_only_sum"
             app:title="@string/update_when_connected_only" />
-        <io.nekohasekai.sagernet.widget.UserAgentPreference
-            app:icon="@drawable/ic_baseline_grid_3x3_24"
-            app:key="subscriptionUserAgent"
-            app:title="@string/subscription_user_agent"
-            app:useSimpleSummaryProvider="true" />
         <SwitchPreference
             app:icon="@drawable/ic_baseline_flip_camera_android_24"
             app:key="subscriptionAutoUpdate"
@@ -121,4 +110,17 @@
             app:useSimpleSummaryProvider="true" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="@string/cag_misc">
+        <Preference
+            app:icon="@drawable/ic_baseline_grid_3x3_24"
+            app:key="subscriptionUserAgentDialog"
+            app:persistent="false"
+            app:title="@string/ua_title"
+            app:isPreferenceVisible="false" />
+        <Preference
+            app:icon="@drawable/ic_baseline_speed_24"
+            app:key="groupConnectionTestURL"
+            app:persistent="false"
+            app:title="@string/connection_test_url" />
+    </PreferenceCategory>
 </PreferenceScreen>

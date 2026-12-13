@@ -47,7 +47,31 @@ func ResetGeoipCache() {
 	geoipRulesCache = make(map[string][]option.HeadlessRule)
 }
 
+// Only an absent CN entry may fall back to the read-only APK database. Never
+// overwrite the selected provider's database or replace its existing matches.
 func loadGeoIPRules(reader *maxminddb.Reader, key, countryCode string) ([]option.HeadlessRule, error) {
+	rules, err := scanGeoIPRules(reader, key, countryCode)
+	if err != nil || len(rules) != 0 || key != "cn" || openPackagedGeoIP == nil {
+		if err == nil && len(rules) == 0 {
+			err = fmt.Errorf("no networks found for country code: %s", countryCode)
+		}
+		return rules, err
+	}
+	packaged, err := openPackagedGeoIP()
+	if err != nil {
+		return nil, fmt.Errorf("load packaged geoip:%s: %w", key, err)
+	}
+	defer packaged.Close()
+	rules, err = scanGeoIPRules(packaged, key, countryCode)
+	if err == nil && len(rules) == 0 {
+		err = fmt.Errorf("no networks found in provider or APK for country code: %s", countryCode)
+	}
+	return rules, err
+}
+
+var openPackagedGeoIP func() (*maxminddb.Reader, error)
+
+func scanGeoIPRules(reader *maxminddb.Reader, key, countryCode string) ([]option.HeadlessRule, error) {
 	networks := reader.Networks(maxminddb.SkipAliasedNetworks)
 	var (
 		ipNets          []*net.IPNet
@@ -60,7 +84,7 @@ func loadGeoIPRules(reader *maxminddb.Reader, key, countryCode string) ([]option
 		if err != nil {
 			return nil, fmt.Errorf("failed to get network: %w", err)
 		}
-		if nextCountryCode == key {
+		if strings.EqualFold(nextCountryCode, key) {
 			ipNets = append(ipNets, ipNet)
 		}
 	}
@@ -69,7 +93,7 @@ func loadGeoIPRules(reader *maxminddb.Reader, key, countryCode string) ([]option
 	}
 
 	if len(ipNets) == 0 {
-		return nil, fmt.Errorf("no networks found for country code: %s", countryCode)
+		return nil, nil
 	}
 
 	var headlessRule option.DefaultHeadlessRule

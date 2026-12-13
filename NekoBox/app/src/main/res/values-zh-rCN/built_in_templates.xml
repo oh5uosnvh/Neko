@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="built_in_templates_title">内置模板</string>
+    <string name="built_in_templates_back">返回</string>
+    <string name="built_in_templates_config">配置模板</string>
+    <string name="built_in_templates_region">地区映射</string>
+    <string name="built_in_templates_flag">旗帜映射</string>
+    <string name="built_in_templates_order">自定义排序</string>
+    <string name="built_in_templates_script">转换脚本</string>
+    <string name="built_in_templates_upload">上传</string>
+    <string name="built_in_templates_read_failed">无法打开模板</string>
+    <string name="built_in_templates_upload_failed">无法导入文件</string>
+    <string name="built_in_templates_save_failed">无法保存模板</string>
+    <string name="large_editor_close">关闭编辑器</string>
+    <string name="template_global_groups">应用全局分组</string>
+</resources>

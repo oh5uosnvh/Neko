@@ -1,7 +1,7 @@
 package option
 
 // VlessXHTTPOutboundOptions configures VLESS + XHTTP (SplitHTTP) outbound
-// backed by embedded Mihomo with sing-box Dialer & encrypted DNS integration.
+// using the native VLESS and XHTTP transport.
 type VlessXHTTPOutboundOptions struct {
 	DialerOptions
 	ServerOptions

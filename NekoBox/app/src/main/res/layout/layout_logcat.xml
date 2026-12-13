@@ -17,18 +17,20 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_margin="12dp"
-        app:cardBackgroundColor="@color/surge_surface"
-        app:cardCornerRadius="14dp"
+        app:cardBackgroundColor="@color/pre26_card_surface"
+        app:cardCornerRadius="@dimen/ui_unified_card_radius"
         app:cardElevation="0dp"
-        app:strokeColor="@color/card_stroke"
-        app:strokeWidth="1dp">
+        app:strokeWidth="0dp">
 
-        <ScrollView
+        <io.nekohasekai.sagernet.ui.AccentScrollView
             android:id="@+id/scroolview"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:padding="12dp">
+            android:paddingStart="12dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="12dp">
 
             <TextView
                 android:id="@+id/textview"
@@ -44,7 +46,7 @@
                 android:textIsSelectable="true"
                 android:textSize="12sp"
                 tools:ignore="LabelFor" />
-        </ScrollView>
+        </io.nekohasekai.sagernet.ui.AccentScrollView>
     </com.google.android.material.card.MaterialCardView>
 
 </LinearLayout>

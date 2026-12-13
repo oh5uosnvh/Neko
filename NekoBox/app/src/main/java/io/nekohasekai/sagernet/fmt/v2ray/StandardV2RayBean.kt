@@ -10,6 +10,7 @@ abstract class StandardV2RayBean : AbstractBean() {
 
     @JvmField var uuid: String? = null
     @JvmField var encryption: String? = null // or VLESS flow
+    @JvmField var vlessEncryption: String? = null // independent VLESS encryption, never flow
 
     // "V2Ray Transport" tcp/http/ws/quic/grpc/httpupgrade/xhttp
     @JvmField var type: String? = null
@@ -49,6 +50,7 @@ abstract class StandardV2RayBean : AbstractBean() {
     override fun initializeDefaultValues() {
         super.initializeDefaultValues()
         if (JavaUtil.isNullOrBlank(uuid)) uuid = ""
+        if (vlessEncryption == null) vlessEncryption = ""
         if (JavaUtil.isNullOrBlank(type)) type = "tcp"
         else if (type == "h2") type = "http"
         type = type!!.lowercase()
@@ -79,7 +81,7 @@ abstract class StandardV2RayBean : AbstractBean() {
     }
 
     override fun serialize(output: ByteBufferOutput) {
-        output.writeInt(7)
+        output.writeInt(8)
         super.serialize(output)
         output.writeString(uuid)
         output.writeString(encryption)
@@ -123,6 +125,7 @@ abstract class StandardV2RayBean : AbstractBean() {
         output.writeInt(muxConcurrency!!)
         output.writeString(xhttpMode)
         output.writeString(xhttpExtra)
+        output.writeString(vlessEncryption)
     }
 
     override fun deserialize(input: ByteBufferInput) {
@@ -207,6 +210,7 @@ abstract class StandardV2RayBean : AbstractBean() {
             xhttpExtra = input.readString()
             if (JavaUtil.isNullOrBlank(xhttpExtra)) xhttpExtra = ""
         }
+        vlessEncryption = if (version >= 8) input.readString() else ""
     }
 
     open fun applyFeatureSettings(other: StandardV2RayBean) {
@@ -224,12 +228,9 @@ abstract class StandardV2RayBean : AbstractBean() {
         xhttpExtra = other.xhttpExtra
     }
 
+    val isX365: Boolean
+        get() = this is VMessBean && (alterId == -2 || uuid?.endsWith("#x365", true) == true)
+
     val isVLESS: Boolean
-        get() {
-            if (this is VMessBean) {
-                val aid = (this as VMessBean).alterId
-                return aid != null && aid == -1
-            }
-            return false
-        }
+        get() = this is VMessBean && (alterId == -1 || isX365)
 }

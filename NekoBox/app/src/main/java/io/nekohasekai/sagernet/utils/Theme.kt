@@ -2,6 +2,7 @@ package io.nekohasekai.sagernet.utils
 
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
@@ -33,13 +34,36 @@ object Theme {
 
     private fun defaultTheme() = PINK_SSR
 
+    internal fun selectedColor(context: Context, selection: Int): Int = ThemeColor.customColor(selection)
+        ?: context.resources.getIntArray(R.array.material_colors).let { presets ->
+            presets[if (selection in 1..presets.size) selection - 1 else defaultTheme() - 1]
+        }
+
     fun apply(context: Context) {
-        context.setTheme(getTheme())
+        val selection = DataStore.appTheme
+        val custom = ThemeColor.customColor(selection)
+        context.setTheme(if (custom != null && applyCustomColors(context, custom)) {
+            R.style.Theme_SagerNet_Custom
+        } else getTheme(custom?.let { nearestPreset(context, it) } ?: selection))
     }
 
     fun applyDialog(context: Context) {
-        context.setTheme(getDialogTheme())
+        val selection = DataStore.appTheme
+        val custom = ThemeColor.customColor(selection)
+        context.setTheme(if (custom != null && applyCustomColors(context, custom)) {
+            R.style.Theme_SagerNet_Dialog_Custom
+        } else getDialogTheme(custom?.let { nearestPreset(context, it) } ?: selection))
     }
+
+    private fun applyCustomColors(context: Context, color: Int): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && ThemeColorResources.apply(context, color)
+
+    private fun nearestPreset(context: Context, color: Int): Int =
+        context.resources.getIntArray(R.array.material_colors).withIndex().minBy { (_, preset) ->
+            // Weight RGB distance toward green, then red, to better match perceived differences.
+            fun delta(shift: Int) = (color ushr shift and 0xff) - (preset ushr shift and 0xff)
+            3 * delta(16) * delta(16) + 6 * delta(8) * delta(8) + delta(0) * delta(0)
+        }.index + 1
 
     fun getTheme(): Int {
         return getTheme(DataStore.appTheme)

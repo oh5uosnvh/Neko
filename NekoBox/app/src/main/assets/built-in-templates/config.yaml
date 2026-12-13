@@ -1,0 +1,562 @@
+mixed-port: 7890
+allow-lan: true
+bind-address: '*'
+mode: rule
+log-level: info
+external-controller: 127.0.0.1:9090
+dns:
+  enable: true
+  ipv6: false
+  listen: 0.0.0.0:1053
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  use-hosts: true
+  respect-rules: true
+  # 必须添加 fake-ip-filter，防止部分应用/本地系统服务断网
+  fake-ip-filter:
+    - '*.lan'
+    - '*.localdomain'
+    - '*.example'
+    - '*.invalid'
+    - '*.localhost'
+    - '*.test'
+    - '*.local'
+    - '*.home.arpa'
+    - time.*.com
+    - time.*.gov
+    - time.*.edu.cn
+    - time.*.apple.com
+    - stun.*.*
+    - localhost.ptlogin2.qq.com
+    - +.srv.nintendo.net
+    - +.stun.playstation.net
+    - xbox.*.microsoft.com
+    - '*.*.xboxlive.com'
+  # 代理节点本身域名的解析必须使用国内DNS
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+    - 114.114.114.114
+  # 国内直连域名解析
+  nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+    - 114.114.114.114
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+    geosite:
+      - gfw
+    ipcidr:
+      - 240.0.0.0/4
+  # 核心修复：海外域名使用 TCP/TLS 加密解析，防止 GFW 污染导致打不开网页
+  fallback:
+    - tcp://1.1.1.1
+    - tcp://8.8.8.8
+    - tls://1.0.0.1
+    - tls://dns.google
+
+# -------------------- 节点填入区 ------------------
+proxies:
+
+# -------------------- 策略组 --------------------
+proxy-groups:
+  - name: 🚀 节点选择
+    type: select
+    proxies:
+
+  # --- 独立服务策略组 (完全匹配 INJECT_NODES_GROUPS) ---
+  - name: 📲 Telegram
+    type: select
+    proxies: [🚀 节点选择]
+
+  - name: 📺 YouTube
+    type: select
+    proxies: [🚀 节点选择]
+
+  - name: 🇬 谷歌服务
+    type: select
+    proxies: [🚀 节点选择]
+
+  - name: 🐦 Twitter
+    type: select
+    proxies: [🚀 节点选择,]
+
+  - name: 📘 Facebook
+    type: select
+    proxies: [🚀 节点选择]
+
+  - name: 📸 Instagram
+    type: select
+    proxies: [🚀 节点选择]
+
+  - name: 🎵 TikTok
+    type: select
+    proxies: [🚀 节点选择]
+
+  - name: 🎥 Netflix
+    type: select
+    proxies: [🚀 节点选择]
+
+  - name: 🤖 OpenAI
+    type: select
+    proxies: [🚀 节点选择]
+
+  - name: 🍎 苹果服务
+    type: select
+    proxies: [🎯 全球直连, 🚀 节点选择]
+
+  - name: Ⓜ️ 微软服务
+    type: select
+    proxies: [🎯 全球直连, 🚀 节点选择]
+
+  - name: 🌍 国外媒体
+    type: select
+    proxies: [🚀 节点选择]
+
+  # --- 基础策略组 ---
+  - name: 🛑 广告拦截
+    type: select
+    proxies: [REJECT, DIRECT]
+
+  - name: 🎯 全球直连
+    type: select
+    proxies: [DIRECT]
+
+  - name: 🐟 漏网之鱼
+    type: select
+    proxies: [🚀 节点选择, 🎯 全球直连]
+
+# -------------------- 路由规则 --------------------
+rules:
+  - DOMAIN-SUFFIX,beizhi.dedyn.io,🚀 节点选择
+  - DOMAIN-SUFFIX,良心云.com,🚀 节点选择
+  - DOMAIN-SUFFIX,my.ihcloud.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,01.chynet.cv,🚀 节点选择
+  - DOMAIN-SUFFIX,02ddd.dklineo.top,🚀 节点选择
+  - DOMAIN-SUFFIX,1.yeshayun.com,🚀 节点选择
+  - DOMAIN-SUFFIX,1330695968-7sz3plu1mg.ap-shanghai.tencentscf.com,🚀 节点选择
+  - DOMAIN-SUFFIX,1ytapi.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,1ytapid.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,288811.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,3lcjqnejlt8iz5iq.tagss-verification.org,🚀 节点选择
+  - DOMAIN-SUFFIX,521wdy.xiongmao139.cn,🚀 节点选择
+  - DOMAIN-SUFFIX,7sucloud.net,🚀 节点选择
+  - DOMAIN-SUFFIX,905.jsy902.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,9dragonfly.com,🚀 节点选择
+  - DOMAIN-SUFFIX,9zh04bcvn6.iptests.net,🚀 节点选择
+  - DOMAIN-SUFFIX,a.boost1.shop,🚀 节点选择
+  - DOMAIN-SUFFIX,a10.danke.sbs,🚀 节点选择
+  - DOMAIN-SUFFIX,aa.lmscunb.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,aaa.kuaileiwww.com,🚀 节点选择
+  - DOMAIN-SUFFIX,aant.lovehuawei.sbs,🚀 节点选择
+  - DOMAIN-SUFFIX,abc.xhonor.top,🚀 节点选择
+  - DOMAIN-SUFFIX,aerilon.edgenodesud.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,ahxlm.lovehuawei.sbs,🚀 节点选择
+  - DOMAIN-SUFFIX,aicoffee.app,🚀 节点选择
+  - DOMAIN-SUFFIX,aoxvpn.com,🚀 节点选择
+  - DOMAIN-SUFFIX,api.2nsub.com,🚀 节点选择
+  - DOMAIN-SUFFIX,api.9dragonfly.com,🚀 节点选择
+  - DOMAIN-SUFFIX,api.ahxwwl.com,🚀 节点选择
+  - DOMAIN-SUFFIX,api.anxuan007.com,🚀 节点选择
+  - DOMAIN-SUFFIX,api.bluetileapp.org,🚀 节点选择
+  - DOMAIN-SUFFIX,api.cocoduck.app,🚀 节点选择
+  - DOMAIN-SUFFIX,api.creamapp.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,api.edgenovayun.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,api.efanyunapi.com,🚀 节点选择
+  - DOMAIN-SUFFIX,api.gemai.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,api.gpt.ge,🚀 节点选择
+  - DOMAIN-SUFFIX,api.haita.io,🚀 节点选择
+  - DOMAIN-SUFFIX,api.jsymbapi.com,🚀 节点选择
+  - DOMAIN-SUFFIX,api.mg-ninja.dev,🚀 节点选择
+  - DOMAIN-SUFFIX,api.nekocloud.top,🚀 节点选择
+  - DOMAIN-SUFFIX,api.suli.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,api.viewturbo.com,🚀 节点选择
+  - DOMAIN-SUFFIX,api.yzt.lol,🚀 节点选择
+  - DOMAIN-SUFFIX,api1.1000ws.best,🚀 节点选择
+  - DOMAIN-SUFFIX,api2026.wdy66.cn,🚀 节点选择
+  - DOMAIN-SUFFIX,apiserver.cloudrung.com,🚀 节点选择
+  - DOMAIN-SUFFIX,apiweb.liangxin.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,app.wdycenter.com,🚀 节点选择
+  - DOMAIN-SUFFIX,appnew.download-hiccup.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,b.flyintpro02.com,🚀 节点选择
+  - DOMAIN-SUFFIX,b.youtulink3.top,🚀 节点选择
+  - DOMAIN-SUFFIX,b8cfff2a4jquxdbmwbaj.wgetcloud.org,🚀 节点选择
+  - DOMAIN-SUFFIX,bbb.p1cloudapi.top,🚀 节点选择
+  - DOMAIN-SUFFIX,bitss.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,board.suyou.org,🚀 节点选择
+  - DOMAIN-SUFFIX,cafe1.scarlett-quinn.com,🚀 节点选择
+  - DOMAIN-SUFFIX,candytally.cyou,🚀 节点选择
+  - DOMAIN-SUFFIX,cdn.yepfast.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,cdn.yooo2.com,🚀 节点选择
+  - DOMAIN-SUFFIX,cdn3.beibeicloud.shop,🚀 节点选择
+  - DOMAIN-SUFFIX,center.wdycenter.com,🚀 节点选择
+  - DOMAIN-SUFFIX,china_69yun.337979.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,chinasummitone.com,🚀 节点选择
+  - DOMAIN-SUFFIX,chyss.one,🚀 节点选择
+  - DOMAIN-SUFFIX,client.meslapp.com,🚀 节点选择
+  - DOMAIN-SUFFIX,clisbsbssb.nobbcdfzgzy.sbs,🚀 节点选择
+  - DOMAIN-SUFFIX,cloudfisher.net,🚀 节点选择
+  - DOMAIN-SUFFIX,comsla-1.dog-sla01.store,🚀 节点选择
+  - DOMAIN-SUFFIX,console.anrunnetwork.com,🚀 节点选择
+  - DOMAIN-SUFFIX,d271gefropqypb.cloudfront.net,🚀 节点选择
+  - DOMAIN-SUFFIX,d3s66o00glkevp.cloudfront.net,🚀 节点选择
+  - DOMAIN-SUFFIX,dashboard.besttelecom.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,dashsrc.dualnet.io,🚀 节点选择
+  - DOMAIN-SUFFIX,debian12.trafficmanager.net,🚀 节点选择
+  - DOMAIN-SUFFIX,dhh.moe,🚀 节点选择
+  - DOMAIN-SUFFIX,dl.playerstation.net,🚀 节点选择
+  - DOMAIN-SUFFIX,docs-ayucloud.com,🚀 节点选择
+  - DOMAIN-SUFFIX,dycdn.tapcloud.me,🚀 节点选择
+  - DOMAIN-SUFFIX,dyun.one,🚀 节点选择
+  - DOMAIN-SUFFIX,easy.tunnlesssss.sbs,🚀 节点选择
+  - DOMAIN-SUFFIX,easylink.bar,🚀 节点选择
+  - DOMAIN-SUFFIX,efanyun.net,🚀 节点选择
+  - DOMAIN-SUFFIX,eigen.colacloudnet.com,🚀 节点选择
+  - DOMAIN-SUFFIX,fastupapp.com,🚀 节点选择
+  - DOMAIN-SUFFIX,fbapi.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,fbapid.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,fcapi.apiv2.a047.com,🚀 节点选择
+  - DOMAIN-SUFFIX,fcapid.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,fd1.yoututz.top,🚀 节点选择
+  - DOMAIN-SUFFIX,feeds.viking-links.tech,🚀 节点选择
+  - DOMAIN-SUFFIX,feiniaoyun.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,flapi.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,ft-sub.tutunode.com,🚀 节点选择
+  - DOMAIN-SUFFIX,ftzapi.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,g.just4test.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,givememoney.besttelecom.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,go.chynet.net,🚀 节点选择
+  - DOMAIN-SUFFIX,gsoubox.cloud,🚀 节点选择
+  - DOMAIN-SUFFIX,hd.yingzi01.com,🚀 节点选择
+  - DOMAIN-SUFFIX,hello-yundong.com,🚀 节点选择
+  - DOMAIN-SUFFIX,hitun.io,🚀 节点选择
+  - DOMAIN-SUFFIX,hongxingdl.one,🚀 节点选择
+  - DOMAIN-SUFFIX,ii.xn--kivs29bwisigh.com,🚀 节点选择
+  - DOMAIN-SUFFIX,ikuuu.win,🚀 节点选择
+  - DOMAIN-SUFFIX,kcyun.org,🚀 节点选择
+  - DOMAIN-SUFFIX,kendeji.io,🚀 节点选择
+  - DOMAIN-SUFFIX,kitty.work,🚀 节点选择
+  - DOMAIN-SUFFIX,ktmgroup-host.com,🚀 节点选择
+  - DOMAIN-SUFFIX,kuaileihuiyuan.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,lignjiz7.nygo.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,llgapi.tannel.asia,🚀 节点选择
+  - DOMAIN-SUFFIX,lmesa.apiv2.a047.com,🚀 节点选择
+  - DOMAIN-SUFFIX,lmesa.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,login.wdyserver.com,🚀 节点选择
+  - DOMAIN-SUFFIX,m.bbpasec.net,🚀 节点选择
+  - DOMAIN-SUFFIX,m.mmomm.io,🚀 节点选择
+  - DOMAIN-SUFFIX,march.grayfoxcloud.com,🚀 节点选择
+  - DOMAIN-SUFFIX,maying.co,🚀 节点选择
+  - DOMAIN-SUFFIX,mi.le.mileyun-cloud.com,🚀 节点选择
+  - DOMAIN-SUFFIX,miaomiaowu114514.icu,🚀 节点选择
+  - DOMAIN-SUFFIX,mitce.io,🚀 节点选择
+  - DOMAIN-SUFFIX,n.yinsu.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,nclink.bysubink.com,🚀 节点选择
+  - DOMAIN-SUFFIX,neko.22na.cn,🚀 节点选择
+  - DOMAIN-SUFFIX,networks.grayfoxcloud.de,🚀 节点选择
+  - DOMAIN-SUFFIX,new1.yuyan.co,🚀 节点选择
+  - DOMAIN-SUFFIX,newsite.sntp.uk,🚀 节点选择
+  - DOMAIN-SUFFIX,okokcloud.net,🚀 节点选择
+  - DOMAIN-SUFFIX,openapi.wcloud.me,🚀 节点选择
+  - DOMAIN-SUFFIX,oss.smjc-oss.com,🚀 节点选择
+  - DOMAIN-SUFFIX,panel.luyuyun.pro,🚀 节点选择
+  - DOMAIN-SUFFIX,picscdn.346234.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,pilot.bbneonfetch.com,🚀 节点选择
+  - DOMAIN-SUFFIX,pipa.dklineo.top,🚀 节点选择
+  - DOMAIN-SUFFIX,platform.deepseek.com,🚀 节点选择
+  - DOMAIN-SUFFIX,pluto.ftbftb.top,🚀 节点选择
+  - DOMAIN-SUFFIX,portal.yep.top,🚀 节点选择
+  - DOMAIN-SUFFIX,quantstreamd.com,🚀 节点选择
+  - DOMAIN-SUFFIX,qytapi.apiv2.a047.com,🚀 节点选择
+  - DOMAIN-SUFFIX,qytapid.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,re.ed-novas.com,🚀 节点选择
+  - DOMAIN-SUFFIX,re.ednovas.life,🚀 节点选择
+  - DOMAIN-SUFFIX,readapi.zziot.life,🚀 节点选择
+  - DOMAIN-SUFFIX,renzhe.cloud,🚀 节点选择
+  - DOMAIN-SUFFIX,routeapi.trafficmanager.net,🚀 节点选择
+  - DOMAIN-SUFFIX,sakuracat.link,🚀 节点选择
+  - DOMAIN-SUFFIX,sanfen.gonghailin.xin,🚀 节点选择
+  - DOMAIN-SUFFIX,scapi.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,seele.upnc.cn,🚀 节点选择
+  - DOMAIN-SUFFIX,server.wandayun.com,🚀 节点选择
+  - DOMAIN-SUFFIX,su.xankuai.com,🚀 节点选择
+  - DOMAIN-SUFFIX,sub-1.smjcdh.top,🚀 节点选择
+  - DOMAIN-SUFFIX,sub.yztcloud.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,suuuuuuub.besttelecom.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,tapcloud.me,🚀 节点选择
+  - DOMAIN-SUFFIX,tiangoujiasu.com,🚀 节点选择
+  - DOMAIN-SUFFIX,tigr.icu,🚀 节点选择
+  - DOMAIN-SUFFIX,tntapi.web.ak005.com,🚀 节点选择
+  - DOMAIN-SUFFIX,to.chynet.net,🚀 节点选择
+  - DOMAIN-SUFFIX,to5sy84s.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,tomatocloud.me,🚀 节点选择
+  - DOMAIN-SUFFIX,train.suuwu.de,🚀 节点选择
+  - DOMAIN-SUFFIX,tyxivpkctdlkyajxsqwf.supabase.co,🚀 节点选择
+  - DOMAIN-SUFFIX,uniclashapi.jjidcefapi.net,🚀 节点选择
+  - DOMAIN-SUFFIX,users.rabbit08.pro,🚀 节点选择
+  - DOMAIN-SUFFIX,vpn07.com,🚀 节点选择
+  - DOMAIN-SUFFIX,vx.yeshayun.com,🚀 节点选择
+  - DOMAIN-SUFFIX,wcloud.me,🚀 节点选择
+  - DOMAIN-SUFFIX,wd-gold.net,🚀 节点选择
+  - DOMAIN-SUFFIX,web.vtpro.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,www.aptvpn.org,🚀 节点选择
+  - DOMAIN-SUFFIX,www.asiassn.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.blnew.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.google.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.gozhuifeng.club,🚀 节点选择
+  - DOMAIN-SUFFIX,www.hongx.sbs,🚀 节点选择
+  - DOMAIN-SUFFIX,www.huabanmao.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.kuailei6.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,www.kuaiyin002.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.mojie.nl,🚀 节点选择
+  - DOMAIN-SUFFIX,www.nthu.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,www.okanc.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.okanc.net,🚀 节点选择
+  - DOMAIN-SUFFIX,www.onesy1.cc,🚀 节点选择
+  - DOMAIN-SUFFIX,www.paopao.dog,🚀 节点选择
+  - DOMAIN-SUFFIX,www.taishan.pro,🚀 节点选择
+  - DOMAIN-SUFFIX,www.tzvbmunh.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.xiaodiqiuyi.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.yingzi01.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.yingzisub123.com,🚀 节点选择
+  - DOMAIN-SUFFIX,www.zzsj.pro,🚀 节点选择
+  - DOMAIN-SUFFIX,x.compasssec.net,🚀 节点选择
+  - DOMAIN-SUFFIX,xcsuburl.kilxs.cn,🚀 节点选择
+  - DOMAIN-SUFFIX,xcvpn.us,🚀 节点选择
+  - DOMAIN-SUFFIX,xgclient.tsklaoenwkq.com,🚀 节点选择
+  - DOMAIN-SUFFIX,xn--30rs3bu7r87f.com,🚀 节点选择
+  - DOMAIN-SUFFIX,xn--9kqu2hq6w62mcf6a.net,🚀 节点选择
+  - DOMAIN-SUFFIX,xn--9kqz23b19z.com,🚀 节点选择
+  - DOMAIN-SUFFIX,xn--dgtr4ppoz.com,🚀 节点选择
+  - DOMAIN-SUFFIX,xn--tfrza853d44tvst.xyz,🚀 节点选择
+  - DOMAIN-SUFFIX,xsus.qpjmqx.cn,🚀 节点选择
+  - DOMAIN-SUFFIX,yy-efhvclgdxf.ap-northeast-1.fcapp.run,🚀 节点选择
+  - DOMAIN-SUFFIX,yy.mcwy.pro,🚀 节点选择
+  - DOMAIN-SUFFIX,yztcloud.cn,🚀 节点选择
+  - IP-CIDR,103.118.42.128/32,🚀 节点选择,no-resolve
+  - IP-CIDR,103.26.8.169/32,🚀 节点选择,no-resolve
+  - IP-CIDR,103.41.7.33/32,🚀 节点选择,no-resolve
+  - IP-CIDR,118.25.51.23/32,🚀 节点选择,no-resolve
+  - IP-CIDR,119.29.253.57/32,🚀 节点选择,no-resolve
+  - IP-CIDR,120.24.25.90/32,🚀 节点选择,no-resolve
+  - IP-CIDR,120.48.131.248/32,🚀 节点选择,no-resolve
+  - IP-CIDR,122.51.211.253/32,🚀 节点选择,no-resolve
+  - IP-CIDR,129.204.130.162/32,🚀 节点选择,no-resolve
+  - IP-CIDR,133.242.177.143/32,🚀 节点选择,no-resolve
+  - IP-CIDR,154.31.116.209/32,🚀 节点选择,no-resolve
+  - IP-CIDR,175.178.250.28/32,🚀 节点选择,no-resolve
+  - IP-CIDR,20.247.41.80/32,🚀 节点选择,no-resolve
+  - IP-CIDR,20.255.191.148/32,🚀 节点选择,no-resolve
+  - IP-CIDR,20.255.60.19/32,🚀 节点选择,no-resolve
+  - IP-CIDR,34.150.93.246/32,🚀 节点选择,no-resolve
+  - IP-CIDR,43.154.124.197/32,🚀 节点选择,no-resolve
+  - IP-CIDR,43.99.38.20/32,🚀 节点选择,no-resolve
+  - IP-CIDR,43.99.57.200/32,🚀 节点选择,no-resolve
+  - IP-CIDR,45.115.39.153/32,🚀 节点选择,no-resolve
+  - IP-CIDR,47.102.24.129/32,🚀 节点选择,no-resolve
+  - IP-CIDR,47.107.164.162/32,🚀 节点选择,no-resolve
+  - IP-CIDR,47.115.49.124/32,🚀 节点选择,no-resolve
+  - IP-CIDR,47.243.27.225/32,🚀 节点选择,no-resolve
+  - IP-CIDR,47.97.81.77/32,🚀 节点选择,no-resolve
+  - IP-CIDR,64.186.228.21/32,🚀 节点选择,no-resolve
+  - IP-CIDR,8.138.238.184/32,🚀 节点选择,no-resolve
+  - IP-CIDR,8.148.156.225/32,🚀 节点选择,no-resolve
+  - IP-CIDR,8.217.87.245/32,🚀 节点选择,no-resolve
+  - IP-CIDR,8.218.159.132/32,🚀 节点选择,no-resolve
+  - IP-CIDR,80.251.211.18/32,🚀 节点选择,no-resolve
+  - DOMAIN-SUFFIX,github.com,🚀 节点选择
+  - DOMAIN-SUFFIX,github.io,🚀 节点选择
+  - DOMAIN-SUFFIX,githubusercontent.com,🚀 节点选择
+  - DOMAIN-SUFFIX,githubassets.com,🚀 节点选择
+  - DOMAIN-KEYWORD,github,🚀 节点选择
+  - DOMAIN-SUFFIX,pangolin-sdk-toutiao.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,pangolin-sdk-toutiao-b.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,pglstatp-toutiao.com,🛑 广告拦截
+  - DOMAIN,pangolin.snssdk.com,🛑 广告拦截
+  - DOMAIN,ad.toutiao.com,🛑 广告拦截
+  - DOMAIN,toblog.ctobsnssdk.com,🛑 广告拦截
+  - DOMAIN,gssdk.zjbyte.com,🛑 广告拦截
+  - DOMAIN,mon.zijieapi.com,🛑 广告拦截
+  - DOMAIN-REGEX,^ads.*\.bytedance\.com$,🛑 广告拦截
+  - DOMAIN-REGEX,^stat.*\.bytedance\.com$,🛑 广告拦截
+  - DOMAIN,p.pangle.io,🛑 广告拦截
+  - DOMAIN,is.snssdk.com,🛑 广告拦截
+  - DOMAIN,log.snssdk.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,gdt.qq.com,🛑 广告拦截
+  - DOMAIN,sdk.e.qq.com,🛑 广告拦截
+  - DOMAIN,pgdt.gtimg.cn,🛑 广告拦截
+  - DOMAIN,adsmind.gdtimg.com,🛑 广告拦截
+  - DOMAIN,vlive.qq.com,🛑 广告拦截
+  - DOMAIN,btrace.qq.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,e.kuaishou.com,🛑 广告拦截
+  - DOMAIN,adukwai.com,🛑 广告拦截
+  - DOMAIN,open.e.kuaishou.com,🛑 广告拦截
+  - DOMAIN,yx.e.kuaishou.com,🛑 广告拦截
+  - DOMAIN,mobads.baidu.com,🛑 广告拦截
+  - DOMAIN,mobads-logs.baidu.com,🛑 广告拦截
+  - DOMAIN,wn.pos.baidu.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,bce.baidu.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,sigmob.cn,🛑 广告拦截
+  - DOMAIN-SUFFIX,mintegral.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,mintegral.net,🛑 广告拦截
+  - DOMAIN-KEYWORD,ad.iqiyi.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,cupid.iqiyi.com,🛑 广告拦截
+  - DOMAIN-KEYWORD,atm.youku.com,🛑 广告拦截
+  - DOMAIN,ad.youku.com,🛑 广告拦截
+  - DOMAIN,ad.mgtv.com,🛑 广告拦截
+  - DOMAIN,da.mgtv.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,doubleclick.net,🛑 广告拦截
+  - DOMAIN-SUFFIX,googlesyndication.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,googleadservices.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,adnxs.com,🛑 广告拦截
+  - DOMAIN-SUFFIX,cnzz.com,🛑 广告拦截
+  - DST-PORT,123,🎯 全球直连
+  - RULE-SET,LocalAreaNetwork,🎯 全球直连
+  - RULE-SET,BanAD,🛑 广告拦截
+  - RULE-SET,AWAvenueAds,🛑 广告拦截
+  - RULE-SET,Google,🇬 谷歌服务
+  - RULE-SET,Twitter,🐦 Twitter
+  - RULE-SET,Facebook,📘 Facebook
+  - RULE-SET,Instagram,📸 Instagram
+  - RULE-SET,TikTok,🎵 TikTok
+  - RULE-SET,Telegram,📲 Telegram
+  - RULE-SET,YouTube,📺 YouTube
+  - RULE-SET,Netflix,🎥 Netflix
+  - RULE-SET,OpenAI,🤖 OpenAI
+  - RULE-SET,Claude,🤖 OpenAI
+  - RULE-SET,Gemini,🤖 OpenAI
+  - RULE-SET,Apple,🍎 苹果服务
+  - RULE-SET,Microsoft,Ⓜ️ 微软服务
+  - RULE-SET,ProxyMedia,🌍 国外媒体
+  - RULE-SET,ProxyClassical,🚀 节点选择
+  - RULE-SET,ChinaClassical,🎯 全球直连
+  - RULE-SET,ChinaCIDR,🎯 全球直连
+  - GEOIP,CN,🎯 全球直连
+  - MATCH,🐟 漏网之鱼
+
+rule-providers:
+  BanAD:
+    type: http
+    behavior: domain
+    interval: 86400
+    path: BanAD.yaml
+    url: https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/reject.txt
+  AWAvenueAds:
+    type: http
+    behavior: domain
+    format: yaml
+    interval: 86400
+    path: AWAvenueAds.yaml
+    url: https://fastly.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/Filters/AWAvenue-Ads-Rule-Clash.yaml
+  Google:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Google.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Google/Google.yaml
+  Twitter:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Twitter.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Twitter/Twitter.yaml
+  Facebook:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Facebook.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Facebook/Facebook.yaml
+  Instagram:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Instagram.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Instagram/Instagram.yaml
+  TikTok:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: TikTok.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/TikTok/TikTok.yaml
+  Telegram:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Telegram.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Telegram/Telegram.yaml
+  YouTube:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: YouTube.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/YouTube/YouTube.yaml
+  Netflix:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Netflix.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Netflix/Netflix.yaml
+  OpenAI:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: OpenAI.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/OpenAI/OpenAI.yaml
+  Claude:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Claude.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Claude/Claude.yaml
+  Gemini:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Gemini.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Gemini/Gemini.yaml
+  Apple:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Apple.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Apple/Apple.yaml
+  Microsoft:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: Microsoft.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Microsoft/Microsoft.yaml
+  LocalAreaNetwork:
+    type: http
+    behavior: classical
+    interval: 86400
+    path: LocalAreaNetwork.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/Lan/Lan.yaml
+  ProxyMedia:
+    type: http
+    behavior: classical
+    interval: 259200
+    path: ProxyMedia.yaml
+    url: https://fastly.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/GlobalMedia/GlobalMedia_Classical.yaml
+  ProxyClassical:
+    type: http
+    behavior: domain
+    interval: 86400
+    path: ProxyClassical.yaml
+    url: https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/proxy.txt
+  ChinaClassical:
+    type: http
+    behavior: domain
+    interval: 86400
+    path: ChinaClassical.yaml
+    url: https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt
+  ChinaCIDR:
+    type: http
+    behavior: ipcidr
+    interval: 86400
+    path: CNCIDR.yaml
+    url: https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/cncidr.txt

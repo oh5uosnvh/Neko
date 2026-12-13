@@ -28,6 +28,7 @@ abstract class StandardV2RaySettingsActivity : ProfileSettingsActivity<StandardV
     private val uuid = pbm.add(PreferenceBinding(Type.Text, "uuid"))
     private val username = pbm.add(PreferenceBinding(Type.Text, "username"))
     private val password = pbm.add(PreferenceBinding(Type.Text, "password"))
+    private val mpw = pbm.add(PreferenceBinding(Type.Text, "mpw"))
     private val alterId = pbm.add(PreferenceBinding(Type.TextToInt, "alterId"))
     private val encryption = pbm.add(PreferenceBinding(Type.Text, "encryption"))
     private val type = pbm.add(PreferenceBinding(Type.Text, "type"))
@@ -56,6 +57,7 @@ abstract class StandardV2RaySettingsActivity : ProfileSettingsActivity<StandardV
     private val muxConcurrency = pbm.add(PreferenceBinding(Type.TextToInt, "muxConcurrency"))
 
     private fun configureBeanBindings(bean: StandardV2RayBean) {
+        mpw.disable = bean !is TrojanBean
         if (bean is TrojanBean) {
             this@StandardV2RaySettingsActivity.uuid.fieldName = "password"
             this@StandardV2RaySettingsActivity.password.disable = true
@@ -135,6 +137,8 @@ abstract class StandardV2RaySettingsActivity : ProfileSettingsActivity<StandardV
         encryption.preference.isVisible = isVmess || isVless
         username.preference.isVisible = isHttp
         password.preference.isVisible = isHttp
+        mpw.preference.isVisible = bean is TrojanBean
+        mpw.preference.summaryProvider = PasswordSummaryProvider
 
         if (bean is TrojanBean) {
             uuid.preference.title = resources.getString(R.string.password)

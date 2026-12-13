@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="dialog_backdrop" />
+    <integer name="dialog_backdrop_dim_percent">16</integer>
+    <integer name="dialog_backdrop_enter_ms">180</integer>
+    <integer name="dialog_backdrop_exit_ms">150</integer>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="large_editor_action_text">#FFFFFFFF</color>
+    <color name="large_editor_input_outline">#FFFFFFFF</color>
+    <color name="large_editor_segment_selected">#FF55575E</color>
+    <color name="large_editor_trash">#FFFF6B6B</color>
+</resources>

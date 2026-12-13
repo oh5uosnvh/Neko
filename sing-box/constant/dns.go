@@ -16,25 +16,22 @@ const (
 
 const (
 	DNSTypeLegacy      = "legacy"
+	DNSTypeLegacyRcode = "legacy_rcode"
+	DNSTypeFallback    = "fallback"
 	DNSTypeUDP         = "udp"
 	DNSTypeTCP         = "tcp"
 	DNSTypeTLS         = "tls"
 	DNSTypeHTTPS       = "https"
-	DNSTypeFallback    = "fallback"
 	DNSTypeQUIC        = "quic"
 	DNSTypeHTTP3       = "h3"
 	DNSTypeLocal       = "local"
 	DNSTypeHosts       = "hosts"
 	DNSTypeFakeIP      = "fakeip"
 	DNSTypeDHCP        = "dhcp"
-	DNSTypeMDNS        = "mdns"
 	DNSTypeTailscale   = "tailscale"
-	DNSTypeOpenConnect = "openconnect"
-	DNSTypeOpenVPN     = "openvpn"
 )
 
 const (
 	DNSProviderAliDNS     = "alidns"
 	DNSProviderCloudflare = "cloudflare"
-	DNSProviderACMEDNS    = "acmedns"
 )

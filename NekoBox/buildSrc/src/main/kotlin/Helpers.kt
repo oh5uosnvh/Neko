@@ -94,7 +94,6 @@ fun Project.setupCommon() {
                     }
                 }
                 getByName("debug") {
-                    applicationIdSuffix = ".debug"
                     debuggable(true)
                     jniDebuggable(true)
                 }
@@ -154,6 +153,12 @@ fun Project.setupApp() {
     val pkgName = requireMetadata().getProperty("PACKAGE_NAME")
     val verName = requireMetadata().getProperty("VERSION_NAME")
     val verCode = (requireMetadata().getProperty("VERSION_CODE").toInt()) * 5
+    val apkAbis = when (val mode = providers.gradleProperty("nekoproCiAbiMode").orNull) {
+        null -> listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+        "arm64-candidate" -> listOf("arm64-v8a", "x86_64") // x86_64 signs the upgrade-smoke APK only.
+        "x86_64-emulator" -> listOf("x86_64")
+        else -> error("Unknown nekoproCiAbiMode: $mode")
+    }
     android.apply {
         defaultConfig {
             applicationId = pkgName
@@ -180,10 +185,7 @@ fun Project.setupApp() {
             reset()
             isEnable = true
             isUniversalApk = false
-            include("armeabi-v7a")
-            include("arm64-v8a")
-            include("x86")
-            include("x86_64")
+            include(*apkAbis.toTypedArray())
         }
 
         flavorDimensions += "vendor"

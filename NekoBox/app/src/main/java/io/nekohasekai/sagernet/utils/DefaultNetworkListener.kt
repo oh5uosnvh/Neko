@@ -1,7 +1,7 @@
 package io.nekohasekai.sagernet.utils
 
-import android.annotation.TargetApi
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -10,155 +10,140 @@ import android.os.Handler
 import android.os.Looper
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.ktx.Logs
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.channels.actor
-import kotlinx.coroutines.runBlocking
-import java.net.UnknownHostException
+import kotlinx.coroutines.withContext
 
 object DefaultNetworkListener {
-    private sealed class NetworkMessage {
-        class Start(val key: Any, val listener: (Network?) -> Unit) : NetworkMessage()
-        class Get : NetworkMessage() {
-            val response = CompletableDeferred<Network>()
-        }
-
-        class Stop(val key: Any) : NetworkMessage()
-
-        class Put(val network: Network) : NetworkMessage()
-        class Update(val network: Network) : NetworkMessage()
-        class Lost(val network: Network) : NetworkMessage()
-    }
-
-    private val networkActor = GlobalScope.actor<NetworkMessage>(Dispatchers.Unconfined) {
-        val listeners = mutableMapOf<Any, (Network?) -> Unit>()
-        var network: Network? = null
-        val pendingRequests = arrayListOf<NetworkMessage.Get>()
-        for (message in channel) when (message) {
-            is NetworkMessage.Start -> {
-                if (listeners.isEmpty()) register()
-                listeners[message.key] = message.listener
-                if (network != null) message.listener(network)
-            }
-            is NetworkMessage.Get -> {
-                check(listeners.isNotEmpty()) { "Getting network without any listeners is not supported" }
-                if (network == null) pendingRequests += message else message.response.complete(
-                    network
-                )
-            }
-            is NetworkMessage.Stop -> if (listeners.isNotEmpty() && // was not empty
-                listeners.remove(message.key) != null && listeners.isEmpty()
-            ) {
-                network = null
-                unregister()
-            }
-
-            is NetworkMessage.Put -> {
-                network = message.network
-                pendingRequests.forEach { it.response.complete(message.network) }
-                pendingRequests.clear()
-                listeners.values.forEach { it(network) }
-            }
-            is NetworkMessage.Update -> if (network == message.network) listeners.values.forEach {
-                it(
-                    network
-                )
-            }
-            is NetworkMessage.Lost -> if (network == message.network) {
-                network = null
-                listeners.values.forEach { it(null) }
-            }
-        }
-    }
-
-    suspend fun start(key: Any, listener: (Network?) -> Unit) =
-        networkActor.send(NetworkMessage.Start(key, listener))
-
-    @Suppress("DEPRECATION")
-    suspend fun get() = if (fallback) {
-        val net = if (Build.VERSION.SDK_INT >= 23) {
-            SagerNet.connectivity.activeNetwork
-        } else {
-            SagerNet.connectivity.allNetworks.firstOrNull { candidate ->
-                val caps = SagerNet.connectivity.getNetworkCapabilities(candidate)
-                caps != null &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-            }
-        }
-        net ?: throw UnknownHostException() // failed to listen, return current if available
-    } else NetworkMessage.Get().run {
-        networkActor.send(this)
-        response.await()
-    }
-
-    suspend fun stop(key: Any) = networkActor.send(NetworkMessage.Stop(key))
-
-    // NB: this runs in ConnectivityThread, and this behavior cannot be changed until API 26
-    private object Callback : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) =
-            runBlocking { networkActor.send(NetworkMessage.Put(network)) }
-
-        override fun onCapabilitiesChanged(
-            network: Network, networkCapabilities: NetworkCapabilities
-        ) { // it's a good idea to refresh capabilities
-            runBlocking { networkActor.send(NetworkMessage.Update(network)) }
-        }
-
-        override fun onLost(network: Network) =
-            runBlocking { networkActor.send(NetworkMessage.Lost(network)) }
-    }
-
-    private var fallback = false
-    private val request = NetworkRequest.Builder().apply {
-        addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
-        if (Build.VERSION.SDK_INT == 23) {  // workarounds for OEM bugs
-            removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            removeCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-        }
-    }.build()
+    // The service and its callbacks share one main-thread ordering, including on old Android.
     private val mainHandler = Handler(Looper.getMainLooper())
+    private class Listener(val beforeChange: () -> Unit, val published: (Network?, String?) -> Unit)
+    private val listeners = mutableMapOf<Any, Listener>()
+    private var registered: Callback? = null
+    private val current = UnderlaySnapshot<Network>()
+    // LinkProperties can name a device before NetworkInterface can resolve its index.
+    // Android need not send another properties change when that index becomes visible.
+    private val retryIndex: Runnable = Runnable {
+        if (registered != null && current.needsIndex) {
+            val publishedName = publishUnderlay()
+            if (publishedName != null) listeners.values.forEach { it.published(current.network, publishedName) }
+        }
+    }
+    private val request = NetworkRequest.Builder()
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        .build()
 
-    /**
-     * Unfortunately registerDefaultNetworkCallback is going to return VPN interface since Android P DP1:
-     * https://android.googlesource.com/platform/frameworks/base/+/dda156ab0c5d66ad82bdcf76cda07cbc0a9c8a2e
-     *
-     * This makes doing a requestNetwork with REQUEST necessary so that we don't get ALL possible networks that
-     * satisfies default network capabilities but only THE default network. Unfortunately, we need to have
-     * android.permission.CHANGE_NETWORK_STATE to be able to call requestNetwork.
-     *
-     * Source: https://android.googlesource.com/platform/frameworks/base/+/2df4c7d/services/core/java/com/android/server/ConnectivityService.java#887
-     */
-    private fun register() {
-        try {
-            fallback = false
-            when (Build.VERSION.SDK_INT) {
-                in 31..Int.MAX_VALUE -> @TargetApi(31) {
-                    SagerNet.connectivity.registerBestMatchingNetworkCallback(
-                        request, Callback, mainHandler
-                    )
+    suspend fun start(key: Any, beforeChange: () -> Unit = {}, listener: (Network?, String?) -> Unit) = withContext(Dispatchers.Main.immediate) {
+        if (registered == null) {
+            val callback = Callback()
+            val cm = SagerNet.connectivity
+            try {
+                when {
+                    Build.VERSION.SDK_INT >= 31 -> cm.registerBestMatchingNetworkCallback(request, callback, mainHandler)
+                    Build.VERSION.SDK_INT >= 26 -> cm.requestNetwork(request, callback, mainHandler)
+                    else -> cm.requestNetwork(request, callback)
                 }
-                in 28 until 31 -> @TargetApi(28) {  // we want REQUEST here instead of LISTEN
-                    SagerNet.connectivity.requestNetwork(request, Callback, mainHandler)
-                }
-                in 26 until 28 -> @TargetApi(26) {
-                    SagerNet.connectivity.registerDefaultNetworkCallback(Callback, mainHandler)
-                }
-                in 24 until 26 -> @TargetApi(24) {
-                    SagerNet.connectivity.registerDefaultNetworkCallback(Callback)
-                }
-                else -> {
-                    SagerNet.connectivity.requestNetwork(request, Callback)
-                    // known bug on API 23: https://stackoverflow.com/a/33509180/2245107
-                }
+                registered = callback
+            } catch (e: Exception) {
+                Logs.w(e) // Never substitute activeNetwork: it can be our own VPN.
             }
-        } catch (e: Exception) {
-            Logs.w(e)
-            fallback = true
+        }
+        listeners[key] = Listener(beforeChange, listener)
+        listener(current.network, publishUnderlay())
+    }
+
+    // Publish only the NOT_VPN network selected by ConnectivityManager. Without a valid
+    // interface index, report loss instead of guessing the first up interface (possibly tun0).
+    private fun publishUnderlay(): String? {
+        val name = current.name.takeIf { current.network != null }.orEmpty()
+        val index = if (name.isEmpty()) 0 else try {
+            java.net.NetworkInterface.getByName(name)?.index ?: 0
+        } catch (_: java.net.SocketException) { 0 }
+        val published = current.resolveIndex(index)
+        mainHandler.removeCallbacks(retryIndex)
+        if (registered != null && current.needsIndex) mainHandler.postDelayed(retryIndex, current.retryDelayMs)
+        libcore.Libcore.updateDefaultInterface(published.orEmpty(), index.coerceAtLeast(0))
+        return published
+    }
+
+    /** Called on the main thread before core teardown, never from the IO close worker. */
+    fun stop(key: Any) {
+        listeners.remove(key)
+        if (listeners.isEmpty()) {
+            val old = registered
+            registered = null
+            current.clear()
+            publishUnderlay()
+            if (old != null) try {
+                SagerNet.connectivity.unregisterNetworkCallback(old)
+            } catch (e: Exception) {
+                Logs.w(e)
+            }
         }
     }
 
-    private fun unregister() = SagerNet.connectivity.unregisterNetworkCallback(Callback)
+    private class Callback : ConnectivityManager.NetworkCallback() {
+        private fun dispatch(update: () -> Boolean) {
+            val deliver = Runnable {
+                if (registered === this && update()) {
+                    // Native interface publication can synchronously reset active connections.
+                    listeners.values.forEach { it.beforeChange() }
+                    val publishedName = publishUnderlay()
+                    listeners.values.forEach { it.published(current.network, publishedName) }
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) deliver.run() else mainHandler.post(deliver)
+        }
+
+        override fun onAvailable(network: Network) = dispatch {
+            // From O onward the ordered LinkProperties callback supplies the snapshot. Older
+            // versions do not guarantee it immediately follows onAvailable.
+            val initial = if (Build.VERSION.SDK_INT < 26) SagerNet.connectivity.getLinkProperties(network)?.interfaceName else null
+            current.available(network, initial)
+        }
+        override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) = dispatch {
+            current.properties(network, link.interfaceName)
+        }
+        override fun onLost(network: Network) = dispatch { current.lost(network) }
+    }
+}
+
+/** A late loss or LinkProperties callback from the previous default cannot undo a handover. */
+internal class UnderlaySnapshot<N : Any> {
+    var network: N? = null
+        private set
+    var name: String? = null
+        private set
+    fun available(next: N, initialName: String?): Boolean {
+        if (network == next) return false
+        retryDelayMs = 0L
+        network = next
+        name = initialName
+        return true
+    }
+    fun properties(source: N, newName: String?): Boolean {
+        if (network != source || name == newName) return false
+        name = newName
+        retryDelayMs = 0L
+        return true
+    }
+    fun lost(source: N): Boolean {
+        if (network != source) return false
+        clear()
+        return true
+    }
+    var retryDelayMs = 0L
+        private set
+    val needsIndex: Boolean get() = retryDelayMs > 0
+
+    fun resolveIndex(index: Int): String? {
+        val published = name?.takeIf { network != null && it.isNotEmpty() && index > 0 }
+        retryDelayMs = if (!name.isNullOrEmpty() && published == null) {
+            (retryDelayMs * 2).coerceIn(250L, 5_000L)
+        } else 0L
+        return published
+    }
+
+    fun clear() { network = null; name = null; retryDelayMs = 0L }
 }

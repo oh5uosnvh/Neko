@@ -1,6 +1,8 @@
 package io.nekohasekai.sagernet.group
 
-import android.annotation.SuppressLint
+import android.os.CancellationSignal
+import io.nekohasekai.sagernet.GroupOrder
+import io.nekohasekai.sagernet.GroupType
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.*
 import io.nekohasekai.sagernet.fmt.AbstractBean
@@ -17,11 +19,18 @@ import io.nekohasekai.sagernet.fmt.v2ray.StandardV2RayBean
 import io.nekohasekai.sagernet.fmt.v2ray.VMessBean
 import io.nekohasekai.sagernet.fmt.v2ray.isTLS
 import io.nekohasekai.sagernet.fmt.v2ray.setTLS
+import io.nekohasekai.sagernet.fmt.v2ray.usesVlessXhttpEch
 import io.nekohasekai.sagernet.fmt.wireguard.WireGuardBean
 import io.nekohasekai.sagernet.ktx.*
+import io.nekohasekai.sagernet.template.BuiltInTemplates
+import io.nekohasekai.sagernet.ui.GroupConfigSource
+import io.nekohasekai.sagernet.ui.LocalGroupDnsSource
 import libcore.Libcore
 import moe.matsuri.nb4a.Protocols
 import moe.matsuri.nb4a.proxy.anytls.AnyTLSBean
+import moe.matsuri.nb4a.proxy.anytls.readClashRealityOptions
+import moe.matsuri.nb4a.proxy.anytls.validateTlsSettings
+import io.nekohasekai.sagernet.fmt.shadowsocksr.parseClashShadowsocksR
 import moe.matsuri.nb4a.proxy.config.ConfigBean
 import moe.matsuri.nb4a.utils.Util
 import org.ini4j.Ini
@@ -35,258 +44,364 @@ import org.yaml.snakeyaml.error.YAMLException
 import java.io.StringReader
 import androidx.core.net.toUri
 import androidx.room.withTransaction
+import com.google.gson.JsonParser
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resumeWithException
 
 @Suppress("EXPERIMENTAL_API_USAGE")
 object RawUpdater : GroupUpdater() {
 
-    private const val CLASH_META_USER_AGENT = "clash-meta"
     private const val MAX_SUBSCRIPTION_BYTES = 8L * 1024 * 1024
     private const val MAX_YAML_ALIASES = 8
     private const val MAX_YAML_NESTING_DEPTH = 20
     private val KNOWN_UNSUPPORTED_CLASH_TYPES = setOf(
-        "ssr", "ssh", "shadowtls", "naive", "direct", "reject", "reject-drop", "pass", "dns",
+        "ssh", "shadowtls", "naive", "direct", "reject", "reject-drop", "pass", "dns",
     )
     private val HTML_DOCUMENT_PREFIX = Regex("""(?is)^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<script\b)""")
 
-    /**
-     * Default DNS-inspection clients, most reliable first. FlClash and Clash Verge are
-     * commonly served the complete profile, while plain `clash-meta` is often answered
-     * with a nodes-only payload.
-     */
-    internal val DNS_CANDIDATE_USER_AGENTS = ClashDnsCandidates.CLIENT_USER_AGENTS
-
     /** Reads a subscription HTTP response body capped at [MAX_SUBSCRIPTION_BYTES] (8 MiB). */
     private fun readBoundedResponseText(response: libcore.HTTPResponse): String =
-        response.getContentWithLimit(MAX_SUBSCRIPTION_BYTES).decodeToString()
+        response.getContentWithLimit(MAX_SUBSCRIPTION_BYTES).decodeToString(throwOnInvalidSequence = true)
 
     /** Detects HTML error/maintenance/challenge pages that must not be parsed as subscriptions. */
     private fun isLikelyHtmlDocument(text: String): Boolean =
         HTML_DOCUMENT_PREFIX.containsMatchIn(text.take(512))
 
-    @SuppressLint("Recycle")
-    private fun readSubscriptionFile(link: String): String =
-        app.contentResolver.openInputStream(link.toUri())?.bufferedReader()?.use { reader ->
-            val maxChars = 16 * 1024 * 1024
-            val text = StringBuilder()
-            val buffer = CharArray(8192)
-            var count: Int
-            while (reader.read(buffer).also { count = it } != -1) {
-                require(text.length + count <= maxChars) { "Subscription file exceeds 16 MB limit" }
-                text.append(buffer, 0, count)
+    private suspend fun readSubscriptionFile(link: String): String {
+        val signal = CancellationSignal()
+        val activeStream = java.util.concurrent.atomic.AtomicReference<java.io.InputStream?>()
+        return awaitRead({
+            signal.cancel()
+            runCatching { activeStream.getAndSet(null)?.close() }
+        }) { checkpoint ->
+            val asset = app.contentResolver.openAssetFileDescriptor(link.toUri(), "r", signal)
+                ?: error(app.getString(R.string.no_proxies_found_in_subscription))
+            asset.use {
+                it.createInputStream().use { stream ->
+                    activeStream.set(stream)
+                    val bytes = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        checkpoint()
+                        val count = stream.read(buffer)
+                        if (count == -1) break
+                        require(bytes.size() + count <= MAX_SUBSCRIPTION_BYTES) { "Configuration exceeds 8 MiB" }
+                        bytes.write(buffer, 0, count)
+                    }
+                    bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                }
             }
-            text.toString()
-        } ?: error(app.getString(R.string.no_proxies_found_in_subscription))
+        }
+    }
 
-    private inline fun <T> withSubscriptionResponse(
-        link: String, userAgent: String, forceProxy: Boolean, block: (libcore.HTTPResponse) -> T,
+    private suspend fun documentTitle(link: String): String? {
+        val signal = CancellationSignal()
+        val column = android.provider.OpenableColumns.DISPLAY_NAME
+        return awaitRead(signal::cancel) { checkpoint ->
+            val name = try {
+                app.contentResolver.query(link.toUri(), arrayOf(column), null, null, null, signal)?.use { cursor ->
+                    val index = cursor.getColumnIndex(column)
+                    if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+                }
+            } catch (_: RuntimeException) {
+                checkpoint() // A provider may serve the stream without exposing metadata.
+                null
+            }
+            SubscriptionNames.fromLocalFile(name)
+        }
+    }
+
+    // Keep the cancellation handler installed through the entire body read, and do not
+    // release the group lock until the I/O child has disposed of its resources.
+    private suspend fun <T> awaitRead(cancel: () -> Unit, read: (() -> Unit) -> T): T = coroutineScope {
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { cancel() }
+            launch(Dispatchers.IO) {
+                try {
+                    ensureActive()
+                    val result = read { ensureActive() }
+                    ensureActive()
+                    continuation.resumeWith(Result.success(result))
+                } catch (e: Exception) {
+                    continuation.resumeWithException(e)
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> withSubscriptionResponse(
+        link: String, userAgent: String, forceProxy: Boolean, remainingMillis: Long,
+        block: (libcore.HTTPResponse) -> T,
     ): T {
         val client = Libcore.newHttpClient()
         try {
-            if (forceProxy) {
-                client.forceSocks5(DataStore.mixedPort)
-            } else {
-                // Only attempt local mixedPort if NekoPro's service actually owns the port.
-                if (DataStore.serviceState.started) {
-                    client.trySocks5(DataStore.mixedPort)
-                }
-                client.tryH3Direct()
-            }
+            if (forceProxy) client.forceSocks5(DataStore.mixedPort) else client.tryH3Direct()
             if (DataStore.appTLSVersion == "1.3") client.restrictedTLS()
-            val response = client.newRequest().apply {
-                if (DataStore.allowInsecureOnRequest) allowInsecure()
-                setURL(link)
-                setUserAgent(userAgent)
-            }.execute()
-            return block(response)
+            val request = client.newRequestWithTimeout(remainingMillis)
+            try {
+                if (DataStore.allowInsecureOnRequest) request.allowInsecure()
+                request.setURL(link)
+                request.setUserAgent(userAgent)
+                return awaitRead(request::cancel) { checkpoint ->
+                    val result = block(request.execute())
+                    checkpoint()
+                    result
+                }
+            } finally {
+                request.cancel()
+            }
         } finally {
             client.close()
         }
     }
 
-    /** Read-only, on demand: same source/transport as refresh, without committing a node snapshot. */
-    internal suspend fun inspectSubscriptionDns(link: String): ClashDnsCandidates.Profile =
-        inspectSubscriptionDns(link, DNS_CANDIDATE_USER_AGENTS)
+    internal data class EditableGroupConfig(
+        val group: ProxyGroup,
+        val stored: StoredSubscriptionConfig?,
+        val draft: SubscriptionEditorFormat.Draft,
+        val canSave: Boolean = true,
+        val recovered: Boolean = false,
+        val recoveredRevision: Long? = null,
+        val excludedProfiles: Int = 0,
+        val sourceText: String = draft.text,
+    )
 
-    /**
-     * Read the DNS section using a caller-supplied UA order.
-     *
-     * Providers gate full profiles behind specific clients: `clash-meta` may return a
-     * nodes-only body while FlClash/Clash Verge receive the complete YAML. Try each UA in
-     * turn and keep the first response that actually carries a DNS section; a nodes-only
-     * answer from one client must not hide a complete one from the next.
-     *
-     * @param link Subscription URL (`http://`, `https://`, or `content://`).
-     * @param userAgents Ordered client identifiers; the first usable answer wins.
-     * @param forceProxy Locked proxy requirement across all UA attempts so mid-loop VPN drops fail closed.
-     * @param customUserAgent Optional group custom UA tried first when non-blank.
-     * @param groupId Optional group ID used to cache complete downloaded profiles locally.
-     * @param preferCached When `true`, returns selectable DNS candidates from the locally cached
-     * subscription file first before performing any network request.
-     * @throws Exception if every HTTP attempt failed with a network/TLS/HTTP error.
-     */
-    internal suspend fun inspectSubscriptionDns(
-        link: String,
-        userAgents: List<String>,
-        forceProxy: Boolean = DataStore.serviceState.connected,
-        customUserAgent: String? = null,
-        groupId: Long = 0L,
-        preferCached: Boolean = false,
-    ): ClashDnsCandidates.Profile {
-        currentCoroutineContext().ensureActive()
-        if (preferCached && groupId > 0L) {
-            SubscriptionConfigStore.read(groupId)?.let { cached ->
-                val parsedCached = ClashDnsCandidates.parseOrScanInteractive(cached.content)
-                if (parsedCached.hasDns && parsedCached.rows.any { it.selectable != null }) {
-                    return parsedCached
+    internal suspend fun loadEditableGroupConfig(groupId: Long): EditableGroupConfig? {
+        val group = SagerDatabase.groupDao.getById(groupId) ?: return null
+        if (group.type != GroupType.BASIC && group.type != GroupType.SUBSCRIPTION) return null
+        val stored = SubscriptionConfigStore.read(groupId)
+        if (stored != null) {
+            val retained = stored.editorYaml?.let(GroupConfigSource::storedYaml)
+            val yaml = retained ?: GroupConfigSource.storedYaml(stored.content)
+            if (yaml != null) {
+                // The primary link document owns the node list. A stale sidecar may supply
+                // YAML options, never extra nodes. Keep a matching original YAML verbatim.
+                val links = retained?.let { SubscriptionEditorFormat.storedLinks(stored.content) }
+                val draft = if (links == null) SubscriptionEditorFormat.Draft(yaml, SubscriptionEditorFormat.Format.YAML) else {
+                    val opened = SubscriptionEditorFormat.openLinks(links, retained)
+                    if (opened.format == SubscriptionEditorFormat.Format.YAML) opened
+                    else SubscriptionEditorFormat.prepare(opened)
                 }
+                return EditableGroupConfig(group, stored, draft)
             }
         }
-        if (link.startsWith("content://")) {
-            val content = readSubscriptionFile(link)
-            if (groupId > 0L && !SubscriptionConfigStore.isLocalEdit(groupId)) {
-                runCatching { SubscriptionConfigStore.save(groupId, content, "content-uri") }
-            }
-            return ClashDnsCandidates.parseOrScanInteractive(content)
-        }
-        require(link.startsWith("http://", true) || link.startsWith("https://", true))
-        val effectiveUserAgents = buildList {
-            customUserAgent?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
-            addAll(userAgents.ifEmpty { DNS_CANDIDATE_USER_AGENTS })
-        }.distinct()
-        var lastProfile: ClashDnsCandidates.Profile? = null
-        var lastError: Exception? = null
-        for (userAgent in effectiveUserAgents) {
-            currentCoroutineContext().ensureActive()
-            var downloadedBody: String? = null
-            val profile = try {
-                withSubscriptionResponse(link, userAgent, forceProxy) { response ->
-                    val body = readBoundedResponseText(response)
-                    downloadedBody = body
-                    ClashDnsCandidates.parseOrScanInteractive(body)
-                }
+        val profiles = SagerDatabase.proxyDao.getByGroup(groupId)
+        val oldLinks = stored?.content?.let(SubscriptionEditorFormat::storedLinks)
+        // Preserve native JSON text, including complete graphs in Basic groups.
+        if (stored != null && SubscriptionEditorFormat.looksLikeJson(stored.content) &&
+            !GroupConfigSource.isDnsFragment(stored.content)) {
+            val graph = try {
+                SubscriptionEditorFormat.open(stored.content, preserveJsonGraph = group.type == GroupType.BASIC)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                lastError = e
-                continue
+            } catch (_: Exception) {
+                null
             }
-            if (profile.hasDns && profile.rows.any { it.selectable != null }) {
-                if (groupId > 0L && !downloadedBody.isNullOrBlank() && !SubscriptionConfigStore.isLocalEdit(groupId)) {
-                    runCatching { SubscriptionConfigStore.save(groupId, downloadedBody!!, userAgent) }
-                }
-                return profile
-            }
-            if (lastProfile == null || (profile.hasDns && !lastProfile.hasDns)) {
-                lastProfile = profile
-            }
+            if (graph != null) return EditableGroupConfig(group, stored, graph, sourceText = stored.content)
         }
-        if (lastProfile == null && lastError != null) {
-            throw lastError
+        val sideband = stored?.configurationText?.takeIf(GroupConfigSource::isDnsFragment)
+        // A saved draft owns its recorded IDs only. Never adopt unrelated rows on reopen.
+        if (oldLinks != null && stored != null && (stored.ownedProfileIds.isNotEmpty() ||
+                stored.userAgent == SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT)) {
+            return EditableGroupConfig(group, stored, SubscriptionEditorFormat.openLinks(oldLinks, sideband))
         }
-        return lastProfile ?: ClashDnsCandidates.Profile(
-            emptyList(), emptyList(), false, false,
-        )
+        val recovered = RecoveredGroupConfig.from(profiles,
+            preserveNativeGraph = stored == null && group.type == GroupType.BASIC, retained = sideband)
+        val canReplaceSource = if (stored == null) !SubscriptionConfigStore.hasSourceFiles(groupId) else oldLinks != null
+        val canSave = canReplaceSource && (recovered != null || profiles.isEmpty() &&
+            (oldLinks != null || group.type == GroupType.SUBSCRIPTION && group.subscription != null))
+        val text = recovered?.content ?: oldLinks.orEmpty()
+        val draft = if (recovered == null && oldLinks != null) SubscriptionEditorFormat.openLinks(oldLinks, sideband)
+            else SubscriptionEditorFormat.open(text, sideband, preserveJsonGraph = group.type == GroupType.BASIC)
+        return EditableGroupConfig(group, stored, draft,
+            canSave, recovered = recovered != null,
+            recoveredRevision = if (recovered != null && canSave) RecoveredGroupConfig.revision(group, profiles) else null,
+            excludedProfiles = profiles.size - (recovered?.profileIds?.size ?: 0), sourceText = text)
     }
 
     /**
-     * Downloads the raw subscription text using modern Clash/FlClash User-Agents first so
-     * providers return the full YAML configuration (including `dns:` and protocol extensions).
+     * Validates and persists an editor draft with its node updates. For basic groups, the snapshot
+     * owns only the rows created by the last import.
      *
-     * @return Pair of `(rawConfigText, winningUserAgent)`.
-     */
-    internal suspend fun fetchSubscriptionConfigText(
-        link: String,
-        userAgents: List<String> = DNS_CANDIDATE_USER_AGENTS,
-        forceProxy: Boolean = DataStore.serviceState.connected,
-        customUserAgent: String? = null,
-    ): Pair<String, String> {
-        currentCoroutineContext().ensureActive()
-        if (link.startsWith("content://")) {
-            return readSubscriptionFile(link) to "content-uri"
-        }
-        require(link.startsWith("http://", true) || link.startsWith("https://", true))
-        val effectiveUserAgents = buildList {
-            customUserAgent?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
-            addAll(userAgents.ifEmpty { DNS_CANDIDATE_USER_AGENTS })
-            add(USER_AGENT)
-            add("v2rayN/7.8.2")
-            add("sing-box/1.14.0")
-        }.distinct()
-
-        var fallbackBody: Pair<String, String>? = null
-        var lastError: Exception? = null
-        for (userAgent in effectiveUserAgents) {
-            currentCoroutineContext().ensureActive()
-            try {
-                val candidateBody = withSubscriptionResponse(link, userAgent, forceProxy) { response ->
-                    readBoundedResponseText(response)
-                }
-                if (candidateBody.isBlank() || isLikelyHtmlDocument(candidateBody)) continue
-                val dnsProfile = ClashDnsCandidates.parseOrScanInteractive(candidateBody)
-                if (dnsProfile.hasDns) {
-                    return candidateBody to userAgent
-                }
-                if (fallbackBody == null) {
-                    val hasNodes = runCatching { !parseSubscription(candidateBody).isNullOrEmpty() }.getOrDefault(false)
-                    if (hasNodes) fallbackBody = candidateBody to userAgent
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-            }
-        }
-        fallbackBody?.let { return it }
-        if (lastError != null) throw lastError
-        error(app.getString(R.string.group_dns_candidates_failed))
-    }
-
-    /**
-     * Parses a locally edited subscription configuration file, persists it to
-     * [SubscriptionConfigStore], and atomically updates the group's nodes and adopted DNS.
-     *
-     * @return Number of parsed nodes committed into [proxyGroup].
+     * @return Number of nodes committed into [proxyGroup], or zero for an unowned legacy source.
      */
     suspend fun applyEditedSubscriptionConfig(
         proxyGroup: ProxyGroup,
         editedText: String,
         byUser: Boolean = true,
+        expectedSnapshotAtMs: Long? = null,
+        editorYaml: String? = null,
+        localDnsOverride: String? = null,
+        expectedRecoveredRevision: Long? = null,
     ): Int {
         currentCoroutineContext().ensureActive()
-        val subscription = proxyGroup.subscription
-            ?: SubscriptionBean().apply { initializeDefaultValues() }.also { proxyGroup.subscription = it }
-        val parsedProxies = parseSubscription(editedText).orEmpty()
-        if (parsedProxies.isEmpty()) {
-            error(app.getString(R.string.no_proxies_found_in_subscription))
+        val parsedProxies = validateEditableConfig(editedText, preserveJsonGraph = proxyGroup.type == GroupType.BASIC)
+        // A restored sidecar can be older than the link document. Do not publish two
+        // different node lists in a single snapshot.
+        if (editorYaml != null && !GroupConfigSource.isDnsFragment(editorYaml)) {
+            val retained = validateEditableConfig(editorYaml)
+            check(retained.size == parsedProxies.size && retained.indices.all {
+                SubscriptionEditorFormat.sameNode(retained[it], parsedProxies[it])
+            }) { "Retained YAML differs from edited nodes" }
         }
-        val adoptedNodeDnsCandidate = if (subscription.autoAdoptNodeDns == true && proxyGroup.manualNodeDns() == null) {
-            extractClashProxyServerNameservers(editedText)
-        } else {
-            emptyList()
+        check(updating.add(proxyGroup.id)) { "Group update in progress" }
+        val (group, count) = try {
+            val current = checkNotNull(SagerDatabase.groupDao.getById(proxyGroup.id))
+            check(current.type == proxyGroup.type)
+            val previous = SubscriptionConfigStore.read(current.id)
+            if (current.type == GroupType.BASIC || expectedRecoveredRevision != null || !previous?.ownedProfileIds.isNullOrEmpty()) {
+                current to commitImportedSnapshot(current.id, editedText, parsedProxies, expectedSnapshotAtMs, editorYaml,
+                    localDnsOverride, expectedRecoveredRevision)
+            } else {
+                check(current.type == GroupType.SUBSCRIPTION)
+                checkSnapshotRevision(current.id, SubscriptionConfigStore.read(current.id), expectedSnapshotAtMs)
+                val subscription = checkNotNull(current.subscription)
+                val adopted = if (subscription.autoAdoptNodeDns == true && current.dohOverride == null &&
+                    current.manualNodeDns() == null && localDnsOverride == null
+                ) {
+                    extractClashNameserverPolicyDoh(editorYaml ?: editedText, parsedProxies)
+                } else emptyList()
+                current to commitSubscriptionSnapshot(
+                    proxyGroup = current,
+                    subscription = subscription,
+                    initialProxies = parsedProxies,
+                    adoptedNodeDnsCandidate = adopted,
+                    userInterface = null,
+                    byUser = byUser,
+                    rawSource = editedText to SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT,
+                    editorYaml = editorYaml,
+                    localDnsOverride = localDnsOverride,
+                )
+            }
+        } finally {
+            updating.remove(proxyGroup.id)
         }
-        if (proxyGroup.id > 0L) {
-            SubscriptionConfigStore.save(proxyGroup.id, editedText, SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT)
+        GroupManager.postReload(group.id)
+        GroupManager.postUpdate(group)
+        return count
+    }
+
+    internal fun checkSnapshotRevision(groupId: Long, stored: StoredSubscriptionConfig?, expected: Long?) {
+        check(stored != null || !SubscriptionConfigStore.hasSourceFiles(groupId)) { "Unreadable configuration source" }
+        check(expected == null || (stored?.updatedAtMs ?: 0L) == expected) {
+            "The group configuration changed while this draft was open"
         }
-        return commitSubscriptionSnapshot(
-            proxyGroup = proxyGroup,
-            subscription = subscription,
-            initialProxies = parsedProxies,
-            adoptedNodeDnsCandidate = adoptedNodeDnsCandidate,
-            userInterface = GroupManager.userInterface,
-            byUser = byUser,
-            clearAdoptedDnsWhenEmpty = true,
-        )
+    }
+
+    private suspend fun commitImportedSnapshot(
+        groupId: Long, source: String, nodes: List<AbstractBean>, expectedSnapshotAtMs: Long?, editorYaml: String?,
+        localDnsOverride: String?, expectedRecoveredRevision: Long?,
+    ): Int {
+        if (expectedRecoveredRevision == null) BuiltInTemplates.formatImported(app, nodes)
+        var previous: StoredSubscriptionConfig? = null
+        var storedSource = false
+        return try {
+            SagerDatabase.instance.withTransaction {
+                val group = checkNotNull(SagerDatabase.groupDao.getById(groupId))
+                val stored = SubscriptionConfigStore.read(groupId)
+                previous = stored
+                checkSnapshotRevision(groupId, stored, expectedSnapshotAtMs)
+                val profiles = SagerDatabase.proxyDao.getByGroup(groupId)
+                val ownedIds = if (expectedRecoveredRevision != null) {
+                    check(stored == null || SubscriptionEditorFormat.storedLinks(stored.content) != null &&
+                        stored.editorYaml?.let(GroupConfigSource::storedYaml) == null) {
+                        "Cannot replace the original configuration from a recovered draft"
+                    }
+                    check(RecoveredGroupConfig.revision(group, profiles) == expectedRecoveredRevision) {
+                        "The group profiles changed while this draft was open"
+                    }
+                    RecoveredGroupConfig.editableRows(profiles).map { it.id }
+                } else {
+                    // A read-only legacy source can never gain ownership by editing its text.
+                    stored?.ownedProfileIds.orEmpty()
+                }
+                val sidebands = GroupYamlSidebands.read(editorYaml ?: source, allowFragment = editorYaml != null)
+                GroupDnsManagement.rememberEditorDns(group, localDnsOverride)
+                GroupDnsManagement.rememberSidebands(group, sidebands, stored, editor = true)
+                SagerDatabase.groupDao.updateGroup(group)
+                if (ownedIds.isEmpty()) {
+                    // Legacy saved sources carry no ownership. Do not infer ownership from card contents.
+                    SubscriptionConfigStore.save(groupId, source, SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT, editorYaml = editorYaml)
+                    storedSource = true
+                    return@withTransaction 0
+                }
+                val hosts = if (group.rewriteHosts) GroupDnsManagement.effectiveHosts(group, stored, sidebands) else emptyMap()
+                val byId = profiles.associateBy { it.id }
+                val existing = ownedIds.distinct().mapNotNull(byId::get)
+                fun identity(bean: AbstractBean) = ImportedConfigProfiles.Identity(
+                    bean.displayName(), GroupHostMapping.originalAddress(bean) to bean.serverPort, bean.javaClass,
+                )
+                val matches = ImportedConfigProfiles.matches(existing.map { identity(it.requireBean()) }, nodes.map(::identity))
+                var nextOrder = SagerDatabase.proxyDao.nextOrder(group.id) ?: 1L
+                val newIds = nodes.mapIndexed { index, bean ->
+                    val entity = matches[index]?.let(existing::get)
+                    val unchanged = expectedRecoveredRevision != null && entity?.requireBean()?.let {
+                        it.name == bean.name && it == bean
+                    } == true
+                    if (group.rewriteHosts && !unchanged) GroupHostMapping.rewrite(bean, hosts, true)
+                    if (entity == null) {
+                        SagerDatabase.proxyDao.addProxy(ProxyEntity(groupId = group.id, userOrder = nextOrder++).apply {
+                            putBean(bean)
+                        })
+                    } else {
+                        val old = entity.requireBean()
+                        // Recovered links contain their exact persisted overlays; replacing a link
+                        // explicitly may change or clear them. Imported YAML keeps local overlays.
+                        if (expectedRecoveredRevision == null) {
+                            bean.customOutboundJson = old.customOutboundJson
+                            bean.customConfigJson = old.customConfigJson
+                        }
+                        if (old.serverAddress != bean.serverAddress || old.serverPort != bean.serverPort) {
+                            GroupDnsManagement.clearEndpointCache(entity)
+                        }
+                        entity.putBean(bean)
+                        SagerDatabase.proxyDao.updateProxy(entity)
+                        entity.id
+                    }
+                }
+                // Preserve the document order across reopen/recovery while leaving unowned rows
+                // in their existing slots. The new slots allocated above belong to added nodes.
+                val kept = newIds.toHashSet()
+                val slots = SagerDatabase.proxyDao.getUserOrders(group.id).filter { it.id in kept }
+                    .map { it.userOrder }.sorted()
+                newIds.forEachIndexed { index, id -> SagerDatabase.proxyDao.updateUserOrder(group.id, id, slots[index]) }
+                val removed = existing.filter { it.id !in kept }
+                if (removed.isNotEmpty()) {
+                    val removedIds = removed.map { it.id }
+                    check(DurableDeleteManager.canDeleteProfiles(SagerDatabase.instance, removedIds)) {
+                        "This edit would remove an active or referenced profile"
+                    }
+                    SagerDatabase.proxyDao.deleteProxy(removed)
+                }
+                SubscriptionConfigStore.save(group.id, source, SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT, newIds, editorYaml)
+                storedSource = true
+                nodes.size
+            }
+        } catch (e: Throwable) {
+            if (storedSource) runCatching { SubscriptionConfigStore.restore(groupId, previous) }
+            throw e
+        }
     }
 
     override suspend fun doUpdate(
         proxyGroup: ProxyGroup,
         subscription: SubscriptionBean,
         userInterface: GroupManager.Interface?,
-        byUser: Boolean
+        byUser: Boolean,
+        forceProxy: Boolean,
     ) {
+        currentCoroutineContext().ensureActive()
         if (proxyGroup.id > 0L && SubscriptionConfigStore.isLocalEdit(proxyGroup.id)) {
             if (!byUser) {
                 Logs.d("Skipping background auto-update for locally edited subscription group ${proxyGroup.id}")
@@ -298,12 +413,17 @@ object RawUpdater : GroupUpdater() {
                 return
             }
         }
-        val link = subscription.link.orEmpty()
-        val requireAdoptedDns = proxyGroup.requiresNodeDnsAdoption()
+        val link = subscription.link.orEmpty().trim()
+        // Missing DNS does not invalidate a usable feed. Commit backfills the old snapshot
+        // before replacing it, independently of the group’s runtime/auto-adopt switches.
+        val adoptDns = subscription.autoAdoptNodeDns == true && proxyGroup.dohOverride == null &&
+            proxyGroup.manualNodeDns() == null
         var adoptedNodeDnsCandidate: List<String> = emptyList()
         var proxies: List<AbstractBean>
         var downloadedRawText: String? = null
+        var downloadedSidebands: GroupYamlSidebands? = null
         var winningUserAgent = ""
+        var suggestedTitle: String? = null
 
         if (link.startsWith("content://")) {
             val contentText = try {
@@ -321,88 +441,57 @@ object RawUpdater : GroupUpdater() {
                 error(app.getString(R.string.group_dns_candidates_refresh_failed))
             }
             if (proxies.isEmpty()) error(app.getString(R.string.no_proxies_found_in_subscription))
-            if (requireAdoptedDns) {
-                adoptedNodeDnsCandidate = extractClashProxyServerNameservers(contentText)
-                if (adoptedNodeDnsCandidate.isEmpty()) error(app.getString(R.string.group_dns_candidates_auto_missing))
-            }
+            if (adoptDns) adoptedNodeDnsCandidate = extractClashNameserverPolicyDoh(contentText, proxies)
             downloadedRawText = contentText
+            if (SubscriptionNames.needsTitle(proxyGroup.name)) {
+                suggestedTitle = SubscriptionNames.fromResponse(contentText, "", "") ?: documentTitle(link)
+            }
             winningUserAgent = "content-uri"
         } else {
-            // WHY: Always prioritize FlClash / Clash Verge / clash-meta User-Agents ahead of bare
-            // `NekoPro/Android/...` when no custom UA is configured. Otherwise commercial panels
-            // fall back to stripped Base64 node links without `dns:` or Clash protocol metadata.
-            val candidateUserAgents = buildList {
-                subscription.customUserAgent?.takeIf { it.isNotBlank() }?.let { add(it) }
-                addAll(DNS_CANDIDATE_USER_AGENTS)
-                if (!requireAdoptedDns) {
-                    add(USER_AGENT)
-                    add("v2rayN/7.8.2")
-                    add("sing-box/1.14.0")
-                }
-            }.distinct()
-
-            var validNodesWithoutDns = false
-            var lastUserinfo = ""
-            var lastDisposition = ""
-            proxies = emptyList()
-
-            val forceProxy = DataStore.serviceState.connected ||
-                (!byUser && subscription.updateWhenConnectedOnly == true)
-
-            for (candidate in candidateUserAgents) {
-                try {
-                    val accepted = withSubscriptionResponse(link, candidate, forceProxy) { response ->
-                        val responseText = readBoundedResponseText(response)
-                        val parsed = parseSubscription(responseText).orEmpty()
-                        if (parsed.isEmpty()) return@withSubscriptionResponse false
-
-                        val candidateDns = if (requireAdoptedDns) {
-                            extractClashProxyServerNameservers(responseText)
-                        } else {
-                            extractClashProxyServerNameservers(responseText)
-                        }
-                        if (requireAdoptedDns && candidateDns.isEmpty()) {
-                            validNodesWithoutDns = true
-                            return@withSubscriptionResponse false
-                        }
-
-                        lastUserinfo = Util.getStringBox(response.getHeader("Subscription-Userinfo"))
-                        if (proxyGroup.name?.startsWith("Subscription #") == true) {
-                            lastDisposition = Util.getStringBox(response.getHeader("content-disposition"))
-                        }
-                        proxies = parsed
-                        adoptedNodeDnsCandidate = if (subscription.autoAdoptNodeDns == true) candidateDns else emptyList()
-                        downloadedRawText = responseText
-                        winningUserAgent = candidate
-                        true
+            val userAgentWaves = SubscriptionUserAgentPolicy.waves(
+                groupMask = subscription.userAgentPresetMask,
+                groupCustom = subscription.customUserAgent,
+                globalMask = DataStore.subscriptionUaMask,
+                globalCustom = DataStore.subscriptionUaCustom,
+                defaultUserAgent = USER_AGENT,
+            )
+            val failedStages = mutableSetOf<SubscriptionRefreshSelector.Stage>()
+            val selected = SubscriptionRefreshSelector.select(
+                userAgentWaves, adoptDns, requireAdoptedDns = false,
+                fetch = { ua, remainingMillis ->
+                    withSubscriptionResponse(link, ua, forceProxy, remainingMillis) { response ->
+                        SubscriptionRefreshSelector.Response(
+                            readBoundedResponseText(response),
+                            Util.getStringBox(response.getHeader("Subscription-Userinfo")),
+                            Util.getStringBox(response.getHeader("profile-title")),
+                            Util.getStringBox(response.getHeader("content-disposition")),
+                        )
                     }
-                    if (accepted) break
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    Logs.d("Subscription response could not be downloaded or parsed")
-                }
+                },
+                parse = ::parseRefreshResponse,
+                addresses = GroupHostMapping::entryAddresses,
+                onFailure = { stage ->
+                    failedStages.add(stage)
+                    Logs.d("Subscription refresh failed at ${stage.name.lowercase()} (proxy required: $forceProxy)")
+                },
+            ) ?: error(app.getString(when {
+                SubscriptionRefreshSelector.Stage.PARSE in failedStages -> R.string.subscription_refresh_parse_failed
+                SubscriptionRefreshSelector.Stage.EMPTY in failedStages -> R.string.no_proxies_found_in_subscription
+                forceProxy -> R.string.subscription_refresh_proxy_download_failed
+                else -> R.string.subscription_refresh_download_failed
+            }))
+
+            proxies = selected.nodes
+            adoptedNodeDnsCandidate = selected.adoptedDns
+            downloadedRawText = selected.response.body
+            downloadedSidebands = selected.sidebands
+            winningUserAgent = selected.userAgent
+            if (SubscriptionNames.needsTitle(proxyGroup.name)) {
+                suggestedTitle = SubscriptionNames.fromResponse(
+                    selected.response.body, selected.response.title, selected.response.disposition,
+                )
             }
-
-            if (proxies.isEmpty()) {
-                if (validNodesWithoutDns) error(app.getString(R.string.group_dns_candidates_auto_missing))
-                error(app.getString(R.string.group_dns_candidates_refresh_failed))
-            }
-
-            subscription.subscriptionUserinfo = lastUserinfo
-
-            if (proxyGroup.name?.startsWith("Subscription #") == true && lastDisposition.isNotBlank()) {
-                val remoteName = Util.decodeFilename(lastDisposition)
-                if (remoteName.isNotBlank()) {
-                    proxyGroup.name = remoteName
-                }
-            }
-        }
-
-        if (proxyGroup.id > 0L && !downloadedRawText.isNullOrEmpty()) {
-            runCatching {
-                SubscriptionConfigStore.save(proxyGroup.id, downloadedRawText!!, winningUserAgent)
-            }.onFailure { Logs.w(it) }
+            subscription.subscriptionUserinfo = selected.response.userInfo
         }
 
         commitSubscriptionSnapshot(
@@ -412,6 +501,10 @@ object RawUpdater : GroupUpdater() {
             adoptedNodeDnsCandidate = adoptedNodeDnsCandidate,
             userInterface = userInterface,
             byUser = byUser,
+            suggestedTitle = suggestedTitle ?: SubscriptionNames.fromUrl(link),
+            rawSource = downloadedRawText?.let { it to winningUserAgent },
+            restoreSubscriptionOrder = true,
+            downloadedSidebands = downloadedSidebands,
         )
     }
 
@@ -422,14 +515,31 @@ object RawUpdater : GroupUpdater() {
         adoptedNodeDnsCandidate: List<String>,
         userInterface: GroupManager.Interface?,
         byUser: Boolean,
-        clearAdoptedDnsWhenEmpty: Boolean = false,
+        suggestedTitle: String? = null,
+        rawSource: Pair<String, String>? = null,
+        restoreSubscriptionOrder: Boolean = false,
+        editorYaml: String? = null,
+        downloadedSidebands: GroupYamlSidebands? = null,
+        localDnsOverride: String? = null,
     ): Int {
+        val updateContext = currentCoroutineContext()
+        updateContext.ensureActive()
         val savedManualDns = proxyGroup.manualNodeDns()
+        val previousSource = SubscriptionConfigStore.read(proxyGroup.id)
+        val parsedSidebands = downloadedSidebands ?: GroupYamlSidebands.read(editorYaml ?: rawSource?.first, allowFragment = editorYaml != null)
+        val sidebands = if (rawSource?.second == SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT)
+            parsedSidebands.withoutOverrides(proxyGroup.dohOverride ?: savedManualDns, proxyGroup.hostsOverride)
+        else parsedSidebands
+        val effectiveHosts = GroupDnsManagement.effectiveHosts(proxyGroup, previousSource, sidebands)
+        val templateRules = BuiltInTemplates.rules(app)
         val proxiesMap = LinkedHashMap<String, AbstractBean>()
         for (proxy in initialProxies) {
+            updateContext.ensureActive()
+            proxy.name?.let { proxy.name = templateRules.name(it) }
             var index = 0
             var name = proxy.displayName()
             while (proxiesMap.containsKey(name)) {
+                updateContext.ensureActive()
                 index++
                 name = name.replace(" (${index - 1})", "")
                 name = "$name ($index)"
@@ -439,18 +549,38 @@ object RawUpdater : GroupUpdater() {
         }
         var proxies = proxiesMap.values.toList()
 
-        // A group resolver must see the original node hostname, not a public DNS result.
-        if (subscription.forceResolve == true && savedManualDns == null && adoptedNodeDnsCandidate.isEmpty()) {
-            forceResolve(proxies, proxyGroup.id, proxyGroup.effectiveNodeDnsList())
+        // A group resolver or Hosts mapping must see the original node hostname.
+        if (localDnsOverride == null && subscription.forceResolve == true && !proxyGroup.rewriteHosts && savedManualDns == null &&
+            adoptedNodeDnsCandidate.isEmpty() && proxyGroup.effectiveNodeDnsList().isEmpty()
+        ) {
+            val addresses = proxies.flatMap(GroupHostMapping::entryAddresses)
+            val importedPolicy = if (proxyGroup.dohEnabled && proxyGroup.dohOverride == null && subscription.autoAdoptNodeDns == true) {
+                GroupDnsManagement.importedDoh(proxyGroup, addresses, sidebands)?.privateCandidates()?.privatePolicy
+            } else null
+            val manualPolicy = proxyGroup.effectiveDohPolicy()
+            val unconfigured = proxies.filter { bean ->
+                updateContext.ensureActive()
+                val entries = GroupHostMapping.entryAddresses(bean)
+                entries.none { manualPolicy.matchesNode(it) || importedPolicy?.matchesNode(it) == true } &&
+                    GroupHosts.nodeRelevantHosts(effectiveHosts, entries).isEmpty()
+            }
+            if (unconfigured.isNotEmpty()) forceResolve(unconfigured, proxyGroup.id)
         }
 
+        // Download filters and deduplication must not remove rows from an explicitly saved document.
+        val localEdit = rawSource?.second == SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT
+        if (!localEdit) proxies = LegacySubscriptionFilter.select(
+            proxies, subscription.legacyFilterMode, subscription.legacyFilterRegex,
+        ) { it.displayName() }
+        require(proxies.isNotEmpty()) { app.getString(R.string.no_proxies_found) }
         val exists = SagerDatabase.proxyDao.getByGroup(proxyGroup.id)
         val duplicate = ArrayList<String>()
-        if (subscription.deduplication == true) {
+        if (!localEdit && subscription.deduplication == true) {
             Logs.d("Before deduplication: ${proxies.size}")
             val uniqueProxies = LinkedHashSet<Protocols.Deduplication>()
             val uniqueNames = HashMap<Protocols.Deduplication, String>()
             for (_proxy in proxies) {
+                updateContext.ensureActive()
                 val proxy = Protocols.Deduplication(_proxy, _proxy.javaClass.toString())
                 if (!uniqueProxies.add(proxy)) {
                     val index = uniqueProxies.indexOf(proxy)
@@ -472,14 +602,37 @@ object RawUpdater : GroupUpdater() {
 
         Logs.d("New profiles: ${proxies.size}")
         val nameMap = proxies.associateBy { bean -> bean.displayName() }
+        if (proxyGroup.rewriteHosts) {
+            nameMap.values.forEach { GroupHostMapping.rewrite(it, effectiveHosts, true) }
+        }
         Logs.d("Unique profiles: ${nameMap.size}")
 
         val toDelete = ArrayList<ProxyEntity>()
         val toReplace = HashMap<String, ProxyEntity>()
+        val unmatched = ArrayList<Pair<String, ProxyEntity>>()
         for (entity in exists) {
-            val name = entity.displayName()
+            updateContext.ensureActive()
+            val bean = entity.requireBean()
+            val name = if (bean.name.isNullOrBlank() && bean.mappedOriginalAddress != null) {
+                bean.clone().also { GroupHostMapping.rewrite(it, emptyMap(), false) }.displayName()
+            } else entity.displayName()
             if (nameMap.contains(name) && !toReplace.containsKey(name)) {
                 toReplace[name] = entity
+            } else {
+                unmatched.add(name to entity)
+            }
+        }
+        // Reuse legacy rows when the only name change is the newly added flag.
+        for ((name, entity) in unmatched) {
+            updateContext.ensureActive()
+            val oldBean = entity.requireBean()
+            val formatted = if (oldBean.name.isNullOrBlank()) name else templateRules.name(name)
+            val newBean = nameMap[formatted]
+            if (formatted != name && newBean != null && newBean.javaClass == oldBean.javaClass && formatted !in toReplace &&
+                GroupHostMapping.originalAddress(newBean) == GroupHostMapping.originalAddress(oldBean) &&
+                newBean.serverPort == oldBean.serverPort
+            ) {
+                toReplace[formatted] = entity
             } else {
                 toDelete.add(entity)
             }
@@ -491,21 +644,20 @@ object RawUpdater : GroupUpdater() {
         val updated = mutableMapOf<String, String>()
         val deleted = toDelete.map { it.displayName() }
 
-        var userOrder = 1L
         var changed = toDelete.size
         for ((name, bean) in nameMap.entries) {
+            updateContext.ensureActive()
             if (toReplace.contains(name)) {
                 val entity = toReplace[name]!!
                 val existsBean = entity.requireBean()
                 bean.customOutboundJson = existsBean.customOutboundJson
                 bean.customConfigJson = existsBean.customConfigJson
                 when {
-                    existsBean != bean -> {
+                    existsBean != bean || existsBean.name != bean.name -> {
                         changed++
                         val endpointChanged =
                             existsBean.serverAddress?.trim() != bean.serverAddress?.trim() ||
                                 existsBean.serverPort != bean.serverPort
-                        entity.userOrder = userOrder
                         entity.putBean(bean)
                         if (endpointChanged) {
                             entity.entryIp = ""
@@ -517,59 +669,128 @@ object RawUpdater : GroupUpdater() {
                         toUpdate.add(entity)
                         updated[entity.displayName()] = name
                     }
-                    entity.userOrder != userOrder -> {
-                        entity.userOrder = userOrder
-                        entity.putBean(bean)
-                        toUpdate.add(entity)
-                    }
                 }
             } else {
                 changed++
                 toAdd.add(
                     ProxyEntity(
                         groupId = proxyGroup.id,
-                        userOrder = userOrder,
                     ).apply {
                         putBean(bean)
                     }
                 )
                 added.add(name)
             }
-            userOrder++
         }
 
-        SagerDatabase.instance.withTransaction {
-            if (toAdd.isNotEmpty()) {
-                SagerDatabase.proxyDao.insert(toAdd)
-            }
-            SagerDatabase.proxyDao.updateProxy(toUpdate)
-            SagerDatabase.proxyDao.deleteProxy(toDelete)
+        var storedSource = false
+        try {
+            // Keep the Room result observable even when the caller is cancelled concurrently
+            // with commit. Explicit checkpoints inside still roll back all cancellable work.
+            withContext(NonCancellable) {
+                SagerDatabase.instance.withTransaction {
+                    updateContext.ensureActive()
+                    val currentGroup = checkNotNull(SagerDatabase.groupDao.getById(proxyGroup.id))
+                    check(currentGroup.type == proxyGroup.type && currentGroup.subscription?.link == subscription.link)
+                    val dao = SagerDatabase.proxyDao
+                    val insertedIdsByName = HashMap<String, Long>(toAdd.size)
+                    updateContext.ensureActive()
+                    if (toAdd.isNotEmpty()) {
+                        var rank = dao.nextOrder(proxyGroup.id) ?: 1L
+                        toAdd.forEach {
+                            updateContext.ensureActive()
+                            it.userOrder = rank++
+                        }
+                        val ids = dao.insertAndGetIds(toAdd)
+                        added.forEachIndexed { index, name -> insertedIdsByName[name] = ids[index] }
+                    }
+                    updateContext.ensureActive()
+                    // Ranks may have changed since we read the profiles before parsing.
+                    if (toUpdate.isNotEmpty()) {
+                        val ranks = dao.getUserOrders(proxyGroup.id).associate { it.id to it.userOrder }
+                        toUpdate.forEach { profile -> ranks[profile.id]?.let { profile.userOrder = it } }
+                        dao.updateProxy(toUpdate)
+                    }
+                    updateContext.ensureActive()
+                    dao.deleteProxy(toDelete)
 
-            val currentSelected = DataStore.selectedProxy
-            if (currentSelected != 0L && toDelete.any { it.id == currentSelected }) {
-                DataStore.selectedProxy = 0L
-            }
+                    if (restoreSubscriptionOrder) {
+                        for ((index, name) in nameMap.keys.withIndex()) {
+                            updateContext.ensureActive()
+                            val id = toReplace[name]?.id ?: checkNotNull(insertedIdsByName[name])
+                            dao.updateUserOrder(proxyGroup.id, id, index + 1L)
+                        }
+                        if (currentGroup.order == GroupOrder.CUSTOM || currentGroup.order == GroupOrder.CUSTOM_MANUAL) {
+                            currentGroup.order = GroupOrder.ORIGIN
+                        }
+                    }
 
-            if (adoptedNodeDnsCandidate.isNotEmpty()) {
-                subscription.adoptedNodeDns = adoptedNodeDnsCandidate.joinToString("\n")
-            } else if (clearAdoptedDnsWhenEmpty && subscription.autoAdoptNodeDns == true && savedManualDns == null) {
-                subscription.adoptedNodeDns = ""
+                    updateContext.ensureActive()
+                    GroupDnsManagement.rememberEditorDns(currentGroup, localDnsOverride)
+                    if (rawSource != null) GroupDnsManagement.rememberSidebands(currentGroup, parsedSidebands, previousSource,
+                        editor = rawSource.second == SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT)
+                    subscription.adoptedNodeDns = adoptedNodeDnsCandidate.takeIf { it.isNotEmpty() }?.joinToString("\n")
+                        ?: if (parsedSidebands.dns?.containsKey("proxy-server-nameserver") == true ||
+                            parsedSidebands.dns?.get("enable") == false) "" else currentGroup.subscription?.adoptedNodeDns
+                    subscription.lastUpdated = (System.currentTimeMillis() / 1000).toInt()
+                    proxyGroup.name = SubscriptionNames.afterRefresh(currentGroup.name, suggestedTitle)
+                    proxyGroup.order = currentGroup.order
+                    // Keep group settings changed while the download was in flight.
+                    currentGroup.name = proxyGroup.name
+                    currentGroup.subscription?.apply {
+                        subscriptionUserinfo = subscription.subscriptionUserinfo
+                        lastUpdated = subscription.lastUpdated
+                        adoptedNodeDns = subscription.adoptedNodeDns
+                    }
+                    SagerDatabase.groupDao.updateGroup(currentGroup)
+                    if (rawSource != null) {
+                        updateContext.ensureActive()
+                        SubscriptionConfigStore.save(proxyGroup.id, rawSource.first, rawSource.second, editorYaml = editorYaml)
+                        storedSource = true
+                    }
+                    // Last rollback point: if cancel won after saving the raw source, Room rolls
+                    // back and the catch below restores the previous source before release.
+                    sealUpdate(proxyGroup.id, updateContext)
+                }
             }
-            subscription.lastUpdated = (System.currentTimeMillis() / 1000).toInt()
-            SagerDatabase.groupDao.updateGroup(proxyGroup)
+        } catch (e: Throwable) {
+            if (storedSource) {
+                runCatching { SubscriptionConfigStore.restore(proxyGroup.id, previousSource) }
+                    .onFailure { Logs.w(it) }
+            }
+            throw e
+        }
+        val currentSelected = DataStore.selectedProxy
+        if (currentSelected != 0L && toDelete.any { it.id == currentSelected }) {
+            DataStore.selectedProxy = 0L
         }
 
-        userInterface?.onUpdateSuccess(
-            proxyGroup, changed, added, updated, deleted, duplicate, byUser
-        )
+        try {
+            userInterface?.onUpdateSuccess(proxyGroup, changed, added, updated, deleted, duplicate, byUser)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // UI callback errors must not be presented as a failed refresh after commit.
+            Logs.w(e)
+        }
         return proxies.size
     }
 
     suspend fun parseRaw(text: String, fileName: String = ""): List<AbstractBean>? =
         parseRaw(text, fileName, forSubscription = false)
 
-    /** Only the explicit node resolver or a proven listener mirror set is eligible. */
-    internal fun extractClashProxyServerNameservers(text: String): List<String> = ClashDnsCandidates.parse(text).auto
+    internal suspend fun validateEditableConfig(text: String, preserveJsonGraph: Boolean = false): List<AbstractBean> {
+        require(text.encodeToByteArray().size <= SubscriptionConfigFileStore.MAX_CONFIG_BYTES) {
+            "Configuration exceeds 8 MiB"
+        }
+        val nodes = parseRaw(text, "", forSubscription = true, forConfigEditor = true, preserveJsonGraph = preserveJsonGraph).orEmpty()
+        check(nodes.isNotEmpty()) { "No usable node entries in configuration" }
+        return nodes
+    }
+
+    /** Only a portable DoH policy covering the accepted node domains is eligible. */
+    internal fun extractClashNameserverPolicyDoh(text: String, proxies: List<AbstractBean>? = null): List<String> =
+        ClashDnsCandidates.parse(text, proxies?.flatMap(GroupHostMapping::entryAddresses)).auto
 
     internal suspend fun parseSubscription(text: String): List<AbstractBean>? {
         currentCoroutineContext().ensureActive()
@@ -578,14 +799,68 @@ object RawUpdater : GroupUpdater() {
         }
     }
 
+    private suspend fun parseRefreshResponse(text: String): SubscriptionRefreshSelector.Parsed<AbstractBean> {
+        var root: Map<*, *>? = null
+        val nodes = parseRaw(text, "", forSubscription = true, onClashDocument = { root = it }).orEmpty()
+        currentCoroutineContext().ensureActive()
+        return SubscriptionRefreshSelector.Parsed(nodes, root)
+    }
+
     // Recognize YAML-looking declarations without treating URI substrings as malformed YAML.
     private val clashProxiesKey = Regex("""(?m)^[\t ]*(?:\{[\t ]*)?(?:proxies|"proxies"|'proxies')[\t ]*:""")
 
+    private fun importClashWebSocketOptions(bean: StandardV2RayBean, proxy: Map<*, *>) {
+        fun readHost(headers: Any?) {
+            (headers as? Map<*, *>)?.forEach { (key, value) ->
+                if (key?.toString().equals("host", ignoreCase = true)) {
+                    bean.host = value?.toString()
+                }
+            }
+        }
+
+        if (bean.type == "ws") {
+            bean.path = proxy["ws-path"]?.toString() ?: proxy["path"]?.toString()
+            readHost(proxy["ws-headers"])
+        }
+
+        val options = proxy["ws-opts"] as? Map<*, *> ?: return
+        // Exact modern spelling wins over a mixed-case alias and the outer fallback.
+        if (options.containsKey("path")) {
+            bean.path = options["path"]?.toString()
+        } else {
+            options.entries.firstOrNull { it.key?.toString().equals("path", ignoreCase = true) }?.let {
+                bean.path = it.value?.toString()
+            }
+        }
+
+        for ((key, value) in options) {
+            when (key?.toString()?.lowercase()) {
+                "headers" -> readHost(value)
+                "max-early-data" -> bean.wsMaxEarlyData = value?.toString()?.toIntOrNull()
+                "early-data-header-name" -> bean.earlyDataHeaderName = value?.toString()
+                "v2ray-http-upgrade" -> if (value?.toString().equals("true", ignoreCase = true)) {
+                    bean.type = "httpupgrade"
+                }
+            }
+        }
+    }
+
     @Suppress("UNCHECKED_CAST")
-    private suspend fun parseRaw(rawText: String, fileName: String, forSubscription: Boolean): List<AbstractBean>? {
+    private suspend fun parseRaw(
+        rawText: String,
+        fileName: String,
+        forSubscription: Boolean,
+        forConfigEditor: Boolean = false,
+        preserveJsonGraph: Boolean = false,
+        onClashDocument: ((Map<*, *>) -> Unit)? = null,
+    ): List<AbstractBean>? {
+        val parseContext = currentCoroutineContext()
+        val checkpoint = { parseContext.ensureActive() }
+        checkpoint()
         val text = rawText.removePrefix("\uFEFF")
         val proxies = mutableListOf<AbstractBean>()
-        val hasClashDeclaration = forSubscription && clashProxiesKey.containsMatchIn(text)
+        val hasClashDeclaration = clashProxiesKey.containsMatchIn(text) ||
+            (forConfigEditor && SubscriptionEditorFormat.hasFlowProxies(text))
 
         if (hasClashDeclaration || (!forSubscription && text.contains("proxies:"))) {
 
@@ -598,9 +873,13 @@ object RawUpdater : GroupUpdater() {
                     setAllowRecursiveKeys(false)
                     maxAliasesForCollections = MAX_YAML_ALIASES
                     nestingDepthLimit = MAX_YAML_NESTING_DEPTH
+                    // Refresh exposes this root to DNS/Hosts, which have always required unique keys.
+                    isAllowDuplicateKeys = !forConfigEditor && onClashDocument == null
                 }
                 val yaml = try {
-                    Yaml(SafeConstructor(loaderOptions)).load<Any?>(text) as? Map<*, *>
+                    val dumper = org.yaml.snakeyaml.DumperOptions()
+                    val representer = org.yaml.snakeyaml.representer.Representer(dumper)
+                    Yaml(SafeConstructor(loaderOptions), representer, dumper, loaderOptions).load<Any?>(checkingReader(text, checkpoint)) as? Map<*, *>
                 } catch (_: StackOverflowError) {
                     throw YAMLException("Clash YAML exceeded safe nesting depth")
                 } ?: throw YAMLException("Clash YAML root must be a mapping")
@@ -620,12 +899,32 @@ object RawUpdater : GroupUpdater() {
                 }
 
                 var skippedKnownUnsupported = 0
+                val localEnvelopes = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AbstractBean, Boolean>())
                 for (rawEntry in rawProxies) {
+                    checkpoint()
                     val proxy = rawEntry as? Map<*, *> ?: continue
                     runCatching {
                         // Note: YAML numbers parsed as "Long"
                         val proxyType = proxy.optStr("type")?.lowercase()
                         when (proxyType) {
+                            "xhttp" -> proxies.add(
+                                moe.matsuri.nb4a.proxy.config.HeysocksImport.fromClash(proxy)
+                            )
+                            "ninja", "oppa" -> proxies.add(
+                                moe.matsuri.nb4a.proxy.config.PrivateOutboundImport.fromClash(proxy)
+                            )
+                            "nekopro" -> {
+                                // A local editor envelope for nodes without a lossless Clash mapping.
+                                // Never enable these records for downloaded subscriptions.
+                                check(forConfigEditor) { "Editor node envelope in external YAML" }
+                                val link = checkNotNull(proxy["uri"] as? String)
+                                check(link.startsWith("sn://") && '\r' !in link && '\n' !in link)
+                                val bean = parseConfigNodeLinks(link).single().apply {
+                                    name = proxy["name"]?.toString() ?: name
+                                }
+                                localEnvelopes.add(bean)
+                                proxies.add(bean)
+                            }
                             "socks5" -> {
                                 val server = proxy.optStr("server") ?: return@runCatching
                                 val port = proxy.optInt("port") ?: return@runCatching
@@ -653,7 +952,9 @@ object RawUpdater : GroupUpdater() {
                                 })
                             }
 
-                            "ss" -> {
+                            "ssr", "shadowsocksr" -> proxies.add(parseClashShadowsocksR(proxy))
+
+                            "ss", "viewturbo" -> {
                                 val server = proxy.optStr("server") ?: return@runCatching
                                 val port = proxy.optInt("port") ?: return@runCatching
                                 val cipher = proxy.optStr("cipher") ?: return@runCatching
@@ -685,23 +986,24 @@ object RawUpdater : GroupUpdater() {
                                 proxies.add(ShadowsocksBean().apply {
                                     serverAddress = server
                                     serverPort = port
-                                    password = proxy.optStr("password")
+                                    password = GroupYamlMarkers.viewTurbo(
+                                        proxy.optStr("password"), explicit = proxyType == "viewturbo",
+                                    )
                                     method = clashCipher(cipher)
                                     plugin = ssPlugin.joinToString(";")
                                     name = proxy.optStr("name")
                                 })
                             }
 
-                            "vmess", "vless", "trojan" -> {
-                                val proxyType = proxy.optStr("type")?.lowercase() ?: return@runCatching
+                            "vmess", "vless", "trojan", "x365", "fastup" -> {
                                 val bean = when (proxyType) {
                                     "vmess" -> VMessBean()
-                                    "vless" -> VMessBean().apply {
-                                        alterId = -1 // make it VLESS
+                                    "vless", "x365" -> VMessBean().apply {
+                                        alterId = -1
                                         packetEncoding = 2 // clash meta default XUDP
                                     }
 
-                                    "trojan" -> TrojanBean().apply {
+                                    "trojan", "fastup" -> TrojanBean().apply {
                                         security = "tls"
                                     }
 
@@ -710,6 +1012,15 @@ object RawUpdater : GroupUpdater() {
 
                                 bean.serverAddress = proxy.optStr("server") ?: return@runCatching
                                 bean.serverPort = proxy.optInt("port") ?: return@runCatching
+                                // Resolve the UUID marker before checking isVLESS in the scalar pass.
+                                when (bean) {
+                                    is VMessBean -> bean.uuid = GroupYamlMarkers.x365(
+                                        proxy.optStr("uuid"), explicit = proxyType == "x365",
+                                    )
+                                    is TrojanBean -> bean.password = GroupYamlMarkers.fastup(
+                                        proxy.optStr("password"), explicit = proxyType == "fastup",
+                                    )
+                                }
 
                                 // Pass 1: parse core scalar options before transport/reality sub-maps
                                 // so field ordering in YAML cannot overwrite derived settings.
@@ -717,11 +1028,7 @@ object RawUpdater : GroupUpdater() {
                                     val key = rawKey?.toString() ?: continue
                                     when (key) {
                                         "name" -> bean.name = rawVal?.toString()
-                                        "password" -> if (bean is TrojanBean) bean.password =
-                                            rawVal?.toString()
-
-                                        "uuid" -> if (bean is VMessBean) bean.uuid =
-                                            rawVal?.toString()
+                                        "mpw" -> if (bean is TrojanBean) bean.mpw = rawVal?.toString()
 
                                         "alterId" -> if (bean is VMessBean && !bean.isVLESS) bean.alterId =
                                             rawVal?.toString()?.toIntOrNull()
@@ -735,6 +1042,10 @@ object RawUpdater : GroupUpdater() {
                                                     bean.encryption = "xtls-rprx-vision"
                                                 }
                                             }
+                                        }
+
+                                        "encryption" -> if (bean is VMessBean && bean.isVLESS) {
+                                            bean.vlessEncryption = rawVal?.toString()
                                         }
 
                                         "packet-encoding" -> if (bean is VMessBean) {
@@ -811,6 +1122,14 @@ object RawUpdater : GroupUpdater() {
                                     }
                                 }
 
+                                // Other transport blocks share host/path fields with WebSocket.
+                                // An explicit WS network must use only its own options.
+                                if (bean.type == "ws") {
+                                    importClashWebSocketOptions(bean, proxy)
+                                    proxies.add(bean)
+                                    return@runCatching
+                                }
+
                                 val xhttpOpts = (proxy["xhttp-opts"] ?: proxy["splithttp-opts"]) as? Map<*, *>
                                 xhttpOpts?.also { opts ->
                                     bean.type = "xhttp"
@@ -820,7 +1139,7 @@ object RawUpdater : GroupUpdater() {
                                             "host" -> bean.host = xv?.toString()
                                             "mode" -> bean.xhttpMode = xv?.toString()
                                             "extra" -> {
-                                                bean.xhttpExtra = if (xv is Map<*, *>) org.json.JSONObject(xv).toString() else xv?.toString()
+                                                bean.xhttpExtra = if (xv is Map<*, *>) moe.matsuri.nb4a.utils.JavaUtil.gson.toJson(xv) else xv?.toString()
                                             }
                                             "headers" -> (xv as? Map<*, *>)?.forEach { (k, v) ->
                                                 if (k?.toString().equals("host", ignoreCase = true) && bean.host.isNullOrBlank()) {
@@ -831,32 +1150,12 @@ object RawUpdater : GroupUpdater() {
                                     }
                                 }
 
-                                (proxy["ws-opts"] as? Map<*, *>)?.also { ws ->
-                                    for ((wk, wv) in ws) {
-                                        when (wk?.toString()) {
-                                            "headers" -> (wv as? Map<*, *>)?.forEach { (key, value) ->
-                                                if (key?.toString()?.lowercase() == "host") {
-                                                    bean.host = value?.toString()
-                                                }
-                                            }
-
-                                            "path" -> bean.path = wv?.toString()
-
-                                            "max-early-data" -> {
-                                                bean.wsMaxEarlyData = wv?.toString()?.toIntOrNull()
-                                            }
-
-                                            "early-data-header-name" -> {
-                                                bean.earlyDataHeaderName = wv?.toString()
-                                            }
-
-                                            "v2ray-http-upgrade" -> {
-                                                if (wv as? Boolean == true || wv?.toString().equals("true", ignoreCase = true)) {
-                                                    bean.type = "httpupgrade"
-                                                }
-                                            }
-                                        }
-                                    }
+                                if (proxy["ws-opts"] is Map<*, *>) {
+                                    importClashWebSocketOptions(bean, proxy)
+                                }
+                                // Unlike regular sing-box TLS outbounds, this backend uses Mihomo's Base64 format.
+                                if (bean.usesVlessXhttpEch()) {
+                                    bean.echConfig = (proxy["ech-opts"] as? Map<*, *>)?.get("config")?.toString()
                                 }
 
                                 (proxy["h2-opts"] as? Map<*, *>)?.also { h2 ->
@@ -1000,6 +1299,7 @@ object RawUpdater : GroupUpdater() {
 
                             "anytls" -> {
                                 val bean = AnyTLSBean()
+                                val verifyFlags = mutableListOf<Boolean>()
                                 for ((rawKey, rawVal) in proxy) {
                                     if (rawVal == null) continue
                                     when (rawKey?.toString()?.replace("_", "-")) {
@@ -1011,9 +1311,12 @@ object RawUpdater : GroupUpdater() {
                                         "fingerprint" -> bean.certificateSha256 =
                                             moe.matsuri.nb4a.proxy.anytls.parseAnyTLSClashCertificatePin(rawVal)
 
+                                        "certificate" -> bean.certificates = rawVal.toString()
+                                        "reality-opts" -> bean.readClashRealityOptions(rawVal)
                                         "sni", "server-name" -> bean.sni = rawVal.toString()
-                                        "skip-cert-verify", "insecure", "allow-insecure" -> bean.allowInsecure =
+                                        "skip-cert-verify", "insecure", "allow-insecure" -> verifyFlags.add(
                                             rawVal.toString().equals("true", ignoreCase = true) || rawVal.toString() == "1"
+                                        )
 
                                         "alpn" -> {
                                             val alpn = when (rawVal) {
@@ -1026,9 +1329,12 @@ object RawUpdater : GroupUpdater() {
                                     }
                                 }
                                 if (bean.serverAddress.isNullOrBlank()) return@runCatching
+                                // If aliases disagree, keep certificate verification enabled.
+                                bean.allowInsecure = verifyFlags.isNotEmpty() && verifyFlags.all { it }
                                 if (bean.utlsFingerprint.isNullOrBlank() && globalClientFingerprint.isNotBlank()) {
                                     bean.utlsFingerprint = globalClientFingerprint
                                 }
+                                bean.validateTlsSettings()
                                 proxies.add(bean)
                             }
 
@@ -1236,6 +1542,11 @@ object RawUpdater : GroupUpdater() {
                     }
                 }
 
+                if (forConfigEditor && skippedKnownUnsupported > 0 &&
+                    proxies.size + skippedKnownUnsupported == rawProxies.size
+                ) {
+                    throw SubscriptionEditorFormat.UnsupportedConversion(skippedKnownUnsupported)
+                }
                 if (forSubscription && (proxies.size + skippedKnownUnsupported != rawProxies.size ||
                         (rawProxies.isNotEmpty() && proxies.isEmpty()))
                 ) {
@@ -1244,6 +1555,8 @@ object RawUpdater : GroupUpdater() {
 
                 // Fix ent
                 proxies.forEach {
+                    checkpoint()
+                    if (it in localEnvelopes) return@forEach // Already normalized by the strict link parser.
                     it.initializeDefaultValues()
                     if (it is StandardV2RayBean) {
                         // 1. SNI
@@ -1257,44 +1570,72 @@ object RawUpdater : GroupUpdater() {
                         }
                     }
                 }
+                onClashDocument?.invoke(yaml)
                 return proxies
             } catch (e: YAMLException) {
+                checkpoint()
                 if (forSubscription) error("Malformed Clash subscription YAML")
                 Logs.w(e)
             }
         } else if (text.contains("[Interface]")) {
             // wireguard
             try {
-                proxies.addAll(parseWireGuard(text).map {
+                proxies.addAll(parseWireGuard(text, checkpoint).map {
                     if (fileName.isNotBlank()) it.name = fileName.removeSuffix(".conf")
                     it
                 })
                 return proxies
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logs.w(e)
             }
         }
 
+        checkpoint()
         val trimmed = text.trim()
         if (forSubscription && isLikelyHtmlDocument(trimmed)) {
             error("HTML response cannot be imported as a subscription")
         }
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {
+                if (forConfigEditor) {
+                    JsonReader(checkingReader(trimmed, checkpoint)).use { reader ->
+                        reader.strictness = Strictness.STRICT
+                        JsonParser.parseReader(reader)
+                        check(reader.peek() == JsonToken.END_DOCUMENT)
+                    }
+                }
+                if (preserveJsonGraph) {
+                    // Validate each declared outbound before the manual import parser preserves the graph.
+                    moe.matsuri.nb4a.proxy.config.RawOutboundJson.parse(trimmed, forSubscription = true, checkpoint = checkpoint)
+                }
+                moe.matsuri.nb4a.proxy.config.RawOutboundJson.parse(trimmed, forSubscription && !preserveJsonGraph, checkpoint)
+                    ?.let { return it }
                 val json = JSONTokener(trimmed).nextValue()
-                return parseJSON(json, forSubscription = forSubscription)
+                return parseJSON(json, forSubscription = forSubscription, checkpoint = checkpoint)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (forSubscription) {
+                    if (forConfigEditor) error("Malformed JSON configuration")
                     throw IllegalStateException("Malformed JSON subscription: ${e.message}", e)
                 }
             }
         }
+        if (forConfigEditor) {
+            val decoded = if (trimmed.contains("://")) text else text.decodeBase64UrlSafe()
+            return parseConfigNodeLinks(decoded)
+        }
         val trimmedLower = trimmed.lowercase()
         val isExplicitPlainText = trimmedLower.startsWith("snell://") ||
+                trimmedLower.startsWith("xhttp://") ||
+                trimmedLower.startsWith("heysocks://") ||
+                trimmedLower.startsWith("oppa://") ||
                 trimmedLower.startsWith("mieru://") ||
                 trimmedLower.startsWith("vmess://") ||
+                trimmedLower.startsWith("x365://") ||
+                trimmedLower.startsWith("fastup://") ||
                 trimmedLower.startsWith("vless://") ||
                 trimmedLower.startsWith("ss://") ||
                 trimmedLower.startsWith("ssr://") ||
@@ -1317,6 +1658,8 @@ object RawUpdater : GroupUpdater() {
             try {
                 return parseProxies(text, forSubscription = forSubscription)
                     .takeIf { it.isNotEmpty() } ?: error("Not found")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: SubscriptionFoundException) {
                 throw e
             } catch (ignored: Exception) {
@@ -1331,6 +1674,8 @@ object RawUpdater : GroupUpdater() {
             return parseProxies(decoded, forSubscription = forSubscription)
                 .takeIf { it.isNotEmpty() }
                 ?: error("Not found")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: SubscriptionFoundException) {
             throw e
         } catch (e: Exception) {
@@ -1340,6 +1685,8 @@ object RawUpdater : GroupUpdater() {
         try {
             return parseProxies(text, forSubscription = forSubscription)
                 .takeIf { it.isNotEmpty() } ?: error("Not found")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: SubscriptionFoundException) {
             throw e
         } catch (ignored: Exception) {
@@ -1355,8 +1702,10 @@ object RawUpdater : GroupUpdater() {
         }
     }
 
-    fun parseWireGuard(conf: String): List<WireGuardBean> {
-        val ini = Ini(StringReader(conf))
+    fun parseWireGuard(conf: String): List<WireGuardBean> = parseWireGuard(conf) {}
+
+    private fun parseWireGuard(conf: String, checkpoint: () -> Unit): List<WireGuardBean> {
+        val ini = Ini(checkingReader(conf, checkpoint))
         val iface = ini["Interface"] ?: error("Missing 'Interface' selection")
         val bean = WireGuardBean().applyDefaultValues()
         val localAddresses = iface.getAll("Address")
@@ -1368,6 +1717,7 @@ object RawUpdater : GroupUpdater() {
         if (peers.isNullOrEmpty()) error("Missing 'Peer' selections")
         val beans = mutableListOf<WireGuardBean>()
         for (peer in peers) {
+            checkpoint()
             val endpoint = peer["Endpoint"]
             if (endpoint.isNullOrBlank() || !endpoint.contains(":")) {
                 continue
@@ -1398,7 +1748,13 @@ object RawUpdater : GroupUpdater() {
 
     fun parseJSON(json: Any): List<AbstractBean> = parseJSON(json, forSubscription = false)
 
-    internal fun parseJSON(json: Any, forSubscription: Boolean): List<AbstractBean> {
+    internal fun parseJSON(
+        json: Any, forSubscription: Boolean, checkpoint: () -> Unit = {},
+    ): List<AbstractBean> {
+        checkpoint()
+        if (json is JSONObject || json is JSONArray) {
+            moe.matsuri.nb4a.proxy.config.RawOutboundJson.parse(json.toString(), forSubscription, checkpoint)?.let { return it }
+        }
         val proxies = ArrayList<AbstractBean>()
 
         if (json is JSONObject) {
@@ -1407,6 +1763,7 @@ object RawUpdater : GroupUpdater() {
                     // SIP008 Shadowsocks subscription format
                     val servers = json.getJSONArray("servers")
                     for (i in 0 until servers.length()) {
+                        checkpoint()
                         val item = servers.optJSONObject(i)
                         if (item == null) {
                             if (forSubscription) error("Malformed SIP008 server entry at index $i")
@@ -1434,6 +1791,16 @@ object RawUpdater : GroupUpdater() {
                     return listOf(json.parseHysteria1Json())
                 }
 
+                // Explicit outbound type wins over heuristic `method` detection (Ninja/SS).
+                json.has("type") && json.has("server") && json.has("server_port") -> {
+                    return listOf(ConfigBean().apply {
+                        type = 1
+                        config = json.toStringPretty()
+                        name = json.getStr("tag")
+                        initializeDefaultValues()
+                    })
+                }
+
                 json.has("method") -> {
                     return listOf(json.parseShadowsocks())
                 }
@@ -1456,26 +1823,29 @@ object RawUpdater : GroupUpdater() {
                             }
                         }.map {
                             ConfigBean().apply {
-                                applyDefaultValues()
                                 type = 1
                                 config = it.toStringPretty()
                                 name = it.getStr("tag")
+                                initializeDefaultValues()
                             }
                         }
                 }
 
                 json.has("server") && json.has("server_port") -> {
-                    return listOf(ConfigBean().applyDefaultValues().apply {
+                    return listOf(ConfigBean().apply {
                         type = 1
                         config = json.toStringPretty()
+                        name = json.getStr("tag")
+                        initializeDefaultValues()
                     })
                 }
             }
         } else if (json is JSONArray) {
             for (index in 0 until json.length()) {
+                checkpoint()
                 val item = json.opt(index)
                 if (item != null && isJsonObjectValid(item)) {
-                    proxies.addAll(parseJSON(item, forSubscription = forSubscription))
+                    proxies.addAll(parseJSON(item, forSubscription = forSubscription, checkpoint = checkpoint))
                 } else if (forSubscription) {
                     error("Malformed JSON array subscription entry at index $index")
                 }
@@ -1484,6 +1854,9 @@ object RawUpdater : GroupUpdater() {
             error("Unsupported JSON subscription root type")
         }
 
+        if (forSubscription && json is JSONObject) {
+            error("Unsupported JSON subscription entry")
+        }
         proxies.forEach { it.initializeDefaultValues() }
         return proxies
     }

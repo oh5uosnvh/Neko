@@ -76,7 +76,7 @@ func TestLegacyDNSDoHQuery(t *testing.T) {
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	port := server.Listener.Addr().(*net.TCPAddr).Port
 	cfg := fmt.Sprintf(`{"log":{"disabled":true},"certificate":{"certificate":%q},"dns":{"final":"remote","servers":[{"address":"rcode://success","tag":"block-dns"},{"address":"https://example.com:%d/custom-dns","tag":"remote","address_resolver":"bootstrap","address_strategy":"ipv4_only","strategy":"ipv4_only"},{"address":"local","tag":"bootstrap","detour":"direct"},{"address":"fakeip","tag":"fake"}],"fakeip":{"enabled":true,"inet4_range":"198.18.0.0/15"},"rules":[{"domain":"blocked.example","server":"block-dns"},{"domain":"fake.example","query_type":"A","server":"fake"}]},"outbounds":[{"type":"block","tag":"block"},{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`, cert, port)
-	ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(testLegacyLocal{}), nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry())
+	ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(testLegacyLocal{}), nekoboxAndroidServiceRegistry())
 	options, err := decodeLegacyDNSConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func (testLegacyLocal) Exchange(*ExchangeContext, []byte) error {
 // TestDirectDnsFallbackRecoversFromPrimaryServfail verifies that when the primary
 // direct DoH resolver returns SERVFAIL for a node hostname (e.g. an airport .sbs
 // domain), the ConfigBuilder-style `dns-direct` fallback transport transparently
-// fails over to `dns-local` instead of failing SpeedTest / URLTest / exit probes.
+// fails over to `dns-local` instead of failing URLTest / exit probes.
 func TestDirectDnsFallbackRecoversFromPrimaryServfail(t *testing.T) {
 	servfailDoH := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		payload, err := io.ReadAll(r.Body)
@@ -206,4 +206,3 @@ func (l testNodeLocal) Lookup(ctx *ExchangeContext, network, _ string) error {
 func (testNodeLocal) Exchange(*ExchangeContext, []byte) error {
 	return fmt.Errorf("unexpected raw exchange")
 }
-

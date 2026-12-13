@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/group_search_row"
+    android:layout_width="match_parent"
+    android:layout_height="?attr/actionBarSize"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="6dp"
+    android:paddingEnd="6dp"
+    android:visibility="gone">
+
+    <androidx.appcompat.widget.SearchView
+        android:id="@+id/group_search_input"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:imeOptions="actionSearch"
+        android:inputType="text|textNoSuggestions"
+        android:saveEnabled="false"
+        app:iconifiedByDefault="false"
+        app:queryHint="@string/group_search_hint" />
+
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/group_search_close"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:contentDescription="@android:string/cancel"
+        android:focusable="true"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:scaleType="centerInside"
+        app:srcCompat="@drawable/ic_topbar_close" />
+</LinearLayout>

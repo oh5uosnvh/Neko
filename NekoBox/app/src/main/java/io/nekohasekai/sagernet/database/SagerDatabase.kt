@@ -11,12 +11,16 @@ import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.fmt.KryoConverters
 import io.nekohasekai.sagernet.fmt.gson.GsonConverters
+import moe.matsuri.nb4a.proxy.xhttp.toNativeXhttpOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 
 @Database(
-    entities = [ProxyGroup::class, ProxyEntity::class, RuleEntity::class],
-    version = 11,
+    entities = [
+        ProxyGroup::class, ProxyEntity::class, RuleEntity::class, DeleteUndoRecord::class,
+        UndoProxyGroup::class, UndoProxyEntity::class, UndoRule::class, DeletedBuiltinRoute::class, UndoGroupReference::class,
+    ],
+    version = 21,
     autoMigrations = [
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
@@ -49,15 +53,126 @@ abstract class SagerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `proxy_entities` ADD COLUMN `xhttpBean` BLOB")
+                // Update only the bean/type columns in-place: IDs, groups, counters and order survive.
+                database.query("SELECT id, configBean FROM proxy_entities WHERE type = 998").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val raw = runCatching {
+                            KryoConverters.deserializeStrict(moe.matsuri.nb4a.proxy.config.ConfigBean(), cursor.getBlob(1))
+                        }.getOrNull() ?: continue
+                        val native = raw.toNativeXhttpOrNull() ?: continue
+                        database.execSQL(
+                            "UPDATE proxy_entities SET type = 26, xhttpBean = ?, configBean = NULL WHERE id = ?",
+                            arrayOf(KryoConverters.serialize(native), cursor.getLong(0))
+                        )
+                    }
+                }
+                database.query("SELECT id, vmessBean FROM proxy_entities WHERE type = 4").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val bean = runCatching {
+                            KryoConverters.deserializeStrict(io.nekohasekai.sagernet.fmt.v2ray.VMessBean(), cursor.getBlob(1))
+                        }.getOrNull() ?: continue
+                        if (!bean.isX365) continue
+                        database.execSQL("UPDATE proxy_entities SET vmessBean = ? WHERE id = ?",
+                            arrayOf(KryoConverters.serialize(bean), cursor.getLong(0)))
+                    }
+                }
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `proxy_groups` ADD COLUMN `hostsOverride` TEXT")
+                database.execSQL("ALTER TABLE `proxy_groups` ADD COLUMN `applyHosts` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // Additive only: existing rules, profiles, group hosts and serialized v3 blobs survive.
+                database.execSQL("ALTER TABLE `rules` ADD COLUMN `builtinKey` TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE `rules` ADD COLUMN `sourceUrl` TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE `rules` ADD COLUMN `subscriptionState` TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE `rules` ADD COLUMN `lastUpdateError` TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE `rules` ADD COLUMN `cachedRuleCount` INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE `rules` ADD COLUMN `skippedRuleCount` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // Some older forks already have the historical nullable SSR BLOB column.
+                val hasSsrColumn = database.query("PRAGMA table_info(`proxy_entities`)").use { cursor ->
+                    val name = cursor.getColumnIndexOrThrow("name")
+                    generateSequence { if (cursor.moveToNext()) cursor.getString(name) else null }
+                        .any { it.equals("ssrBean", ignoreCase = true) }
+                }
+                if (!hasSsrColumn) database.execSQL("ALTER TABLE `proxy_entities` ADD COLUMN `ssrBean` BLOB")
+            }
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `proxy_groups` ADD COLUMN `directDnsOverride` TEXT")
+                database.execSQL("ALTER TABLE `proxy_groups` ADD COLUMN `dohOverride` TEXT")
+                database.execSQL("ALTER TABLE `proxy_groups` ADD COLUMN `dohEnabled` INTEGER NOT NULL DEFAULT 1")
+                database.execSQL("ALTER TABLE `proxy_groups` ADD COLUMN `rewriteHosts` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(database: SupportSQLiteDatabase) = DeleteUndoSchema.create(database)
+        }
+
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `proxy_groups` ADD COLUMN `connectionTestOverride` TEXT")
+                database.execSQL("ALTER TABLE `undo_proxy_groups` ADD COLUMN `connectionTestOverride` TEXT")
+                database.execSQL("ALTER TABLE `rules` ADD COLUMN `legacyRuleSets` TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE `undo_rules` ADD COLUMN `legacyRuleSets` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                for (table in listOf("proxy_groups", "undo_proxy_groups")) {
+                    database.execSQL("ALTER TABLE `$table` ADD COLUMN `importedDnsYaml` TEXT")
+                    database.execSQL("ALTER TABLE `$table` ADD COLUMN `importedHostsYaml` TEXT")
+                }
+            }
+        }
+
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // Old editors locked domains/IP on catalog cards. READY/STALE cache contents
+                // can be large: classify and delete in SQLite without loading them into Room.
+                for ((key, folder) in RetiredRouteCatalog.folders) {
+                    database.execSQL("""
+                        DELETE FROM rules WHERE builtinKey = ? AND name = ? AND sourceUrl = ?
+                            AND enabled = 1 AND outbound = 0 AND config = '' AND packages = ''
+                            AND port = '' AND sourcePort = '' AND network = '' AND source = ''
+                            AND protocol = '' AND legacyRuleSets = ''
+                            AND (cachedRuleCount > 0 OR (domains = '' AND ip = ''))
+                    """.trimIndent(), arrayOf(key, folder, RetiredRouteCatalog.originalUrl(folder)))
+                }
+            }
+        }
+
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(database: SupportSQLiteDatabase) = database.execSQL(GroupDeleteReferences.CREATE)
+        }
+
         val instance by lazy {
             SagerNet.application.getDatabasePath(Key.DB_PROFILE).parentFile?.mkdirs()
             val ioExecutor = Dispatchers.IO.asExecutor()
             Room.databaseBuilder(SagerNet.application, SagerDatabase::class.java, Key.DB_PROFILE)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
                 .setJournalMode(JournalMode.TRUNCATE)
                 .allowMainThreadQueries()
                 .enableMultiInstanceInvalidation()
-                .fallbackToDestructiveMigrationOnDowngrade()
+                // Downgrades fail closed rather than deleting profiles.
                 .setQueryExecutor(ioExecutor)
                 .setTransactionExecutor(ioExecutor)
                 .build()

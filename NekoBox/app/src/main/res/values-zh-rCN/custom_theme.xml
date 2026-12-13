@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="custom_theme_color">自定义主题色</string>
+    <string name="theme_color_add_action">新增</string>
+    <string name="theme_color_reset">重置</string>
+    <string name="theme_color_spectrum">饱和度与亮度</string>
+    <string name="theme_color_hue">色相</string>
+    <string name="theme_color_hex">十六进制颜色</string>
+    <string name="theme_color_hex_error">请输入六位十六进制颜色</string>
+</resources>

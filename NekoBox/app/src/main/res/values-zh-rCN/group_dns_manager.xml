@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_custom_dns">自定义 DNS</string>
+    <string name="group_custom_server_dns">自定义 DNS 服务器</string>
+    <string name="group_custom_direct_dns">自定义直连 DNS</string>
+    <string name="group_direct_dns_invalid">请输入有效的直连 DNS 地址</string>
+    <string name="group_settings_updating">请等待订阅更新完成</string>
+    <string name="group_dns_manager_title">DoH 与 Hosts</string>
+    <string name="group_dns_manager_current">当前分组·%1$s</string>
+    <string name="group_dns_manager_pick">选择分组</string>
+    <string name="group_dns_manager_searching_groups">正在检查本地分组配置…</string>
+    <string name="group_dns_manager_no_groups">没有分组存在匹配节点的私有 DNS 策略、Hosts 映射或手动配置。</string>
+    <string name="group_dns_manager_no_private_policy">未找到可用的 nameserver-policy。普通 DNS 和 fallback 不是私有 DNS 策略。</string>
+    <string name="group_dns_manager_doh">DoH</string>
+    <string name="group_dns_manager_hosts">Hosts</string>
+    <string name="group_dns_manager_doh_enabled">启用分组 DoH</string>
+    <string name="group_dns_manager_manual_priority">分组设置中的手填 DNS 优先于此处的 DoH 设置。</string>
+    <string name="group_dns_manager_doh_hint">每行一个解析器\nhttps://example.com/dns-query</string>
+    <string name="group_dns_manager_hosts_hint">node.example: 192.0.2.1\nalias.example: node.example</string>
+    <string name="group_dns_manager_swap">切换节点原地址与映射地址</string>
+    <string name="group_dns_manager_mapping_on">已应用节点映射地址</string>
+    <string name="group_dns_manager_mapping_off">已还原节点原地址</string>
+    <string name="group_dns_manager_clear">清空</string>
+    <string name="group_dns_manager_detect">检测</string>
+    <string name="group_dns_manager_save_failed">无法保存 DoH 或 Hosts，请检查编辑内容后重试。</string>
+    <string name="group_dns_manager_saved">识别到的设置已生效。</string>
+    <string name="group_dns_manager_invalid_doh">第 %1$d 行的 DNS 解析器地址无效。</string>
+    <string name="group_dns_manager_invalid_hosts">请输入有效的 Hosts 映射。</string>
+    <string name="group_dns_manager_preview">已从 nameserver-policy 填入规则。检查后保存，即可应用到当前分组。</string>
+    <string name="group_dns_manager_swap_failed">无法切换节点地址，请检查 Hosts 映射。</string>
+    <string name="group_dns_manager_hosts_candidates">Hosts 候选</string>
+    <string name="group_dns_manager_empty_candidates">当前分组没有匹配的条目。</string>
+    <string name="group_dns_manager_candidates_help">检测本地 YAML 的整个 DNS 区域。「智能」只勾选 nameserver-policy 中可用的条目，并保留每条规则的原有顺序。</string>
+    <string name="group_dns_candidates_matching_policy">策略：%1$s · 匹配节点地址</string>
+    <string name="group_dns_candidates_display_only">仅供查看，分组 DNS 不会应用这项规则。</string>
+</resources>

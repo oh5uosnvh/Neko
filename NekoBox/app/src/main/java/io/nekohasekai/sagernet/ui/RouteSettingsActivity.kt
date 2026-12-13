@@ -9,12 +9,14 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.widget.Toast
+import androidx.activity.addCallback
 import androidx.activity.result.component1
 import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.LayoutRes
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceDataStore
@@ -25,6 +27,11 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProfileManager
 import io.nekohasekai.sagernet.database.RuleEntity
@@ -79,6 +86,16 @@ class RouteSettingsActivity(
     fun RuleEntity.serialize() {
         name = DataStore.routeName
         config = DataStore.serverConfig
+        // Cached domain/IP alternatives retain their old meaning on rename or outbound edits.
+        // A matcher edit explicitly converts them into an ordinary manual rule.
+        if (domains != DataStore.routeDomain || ip != DataStore.routeIP || cachedRuleCount == 0) {
+            builtinKey = ""
+            sourceUrl = ""
+            cachedRuleCount = 0
+            skippedRuleCount = 0
+            subscriptionState = ""
+            lastUpdateError = ""
+        }
         domains = DataStore.routeDomain
         ip = DataStore.routeIP
         port = DataStore.routePort
@@ -100,7 +117,7 @@ class RouteSettingsActivity(
     }
 
     private lateinit var editConfigPreference: EditConfigPreference
-
+    private var saveJob: Job? = null
     private fun hasRuleContent(): Boolean {
         return DataStore.routeDomain.isNotBlank() ||
             DataStore.routeIP.isNotBlank() ||
@@ -117,11 +134,8 @@ class RouteSettingsActivity(
         return DataStore.dirty || (DataStore.editingId == 0L && hasRuleContent())
     }
 
-    fun PreferenceFragmentCompat.createPreferences(
-        savedInstanceState: Bundle?,
-        rootKey: String?,
-    ) {
-        addPreferencesFromResource(R.xml.route_preferences)
+    fun PreferenceFragmentCompat.createPreferences(rootKey: String?) {
+        setPreferencesFromResource(R.xml.route_preferences, rootKey)
 
         editConfigPreference = findPreference(Key.SERVER_CONFIG)!!
     }
@@ -146,6 +160,7 @@ class RouteSettingsActivity(
             DataStore.routeOutboundRule = profile.id
             onMainDispatcher {
                 outbound.value = "3"
+                outbound.refreshProfileSummary()
             }
         }
     }
@@ -168,7 +183,9 @@ class RouteSettingsActivity(
                 selectProfileForAdd.launch(
                     Intent(
                         this@RouteSettingsActivity, ProfileSelectActivity::class.java
-                    )
+                    ).apply {
+                        ProfileManager.getProfile(DataStore.routeOutboundRule)?.let { putExtra(ProfileSelectActivity.EXTRA_SELECTED, it) }
+                    }
                 )
                 false
             } else {
@@ -194,9 +211,7 @@ class RouteSettingsActivity(
         override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
-                runOnDefaultDispatcher {
-                    (requireActivity() as RouteSettingsActivity).saveAndExit()
-                }
+                (requireActivity() as RouteSettingsActivity).requestSave()
             }
             setNegativeButton(R.string.no) { _, _ ->
                 requireActivity().finish()
@@ -227,6 +242,7 @@ class RouteSettingsActivity(
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (ConfigurationEditorMotion.isEntry(this)) onBackPressedDispatcher.addCallback(this) { onSupportNavigateUp() }
         setSupportActionBar(findViewById(R.id.toolbar))
         supportActionBar?.apply {
             setTitle(R.string.cag_route)
@@ -234,7 +250,7 @@ class RouteSettingsActivity(
             setHomeAsUpIndicator(R.drawable.ic_navigation_close)
         }
 
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null || childFragment() == null) {
             val editingId = intent.getLongExtra(EXTRA_ROUTE_ID, 0L)
             DataStore.editingId = editingId
             runOnDefaultDispatcher {
@@ -271,40 +287,48 @@ class RouteSettingsActivity(
 
     }
 
-    suspend fun saveAndExit() {
-
-        if (DataStore.editingId == 0L && !hasRuleContent()) {
-            onMainDispatcher {
-                if (!isFinishing && !isDestroyed) {
-                    MaterialAlertDialogBuilder(this@RouteSettingsActivity).setTitle(R.string.empty_route)
-                        .setMessage(R.string.empty_route_notice)
-                        .setPositiveButton(android.R.string.ok, null)
-                        .show()
-                }
+    private fun requestSave() {
+        if (!::editConfigPreference.isInitialized || saveJob?.isActive == true) return
+        saveJob = lifecycleScope.launch {
+            try {
+                saveAndExit()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                Toast.makeText(this@RouteSettingsActivity, R.string.route_edit_save_failed, Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    private suspend fun saveAndExit() {
+        val editingId = DataStore.editingId
+        if (editingId != intent.getLongExtra(EXTRA_ROUTE_ID, 0L)) return
+        if (editingId == 0L && !hasRuleContent()) {
+            MaterialAlertDialogBuilder(this).setTitle(R.string.empty_route)
+                .setMessage(R.string.empty_route_notice)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
             return
         }
-
         if (!needSave()) {
             finish()
             return
         }
 
-        val editingId = DataStore.editingId
-        if (editingId == 0L) {
-            if (intent.hasExtra(EXTRA_PACKAGE_NAME)) {
-                setResult(RESULT_OK, Intent())
+        withContext(Dispatchers.IO) {
+            if (editingId == 0L) {
+                ProfileManager.createRule(RuleEntity().apply { serialize() })
+            } else {
+                lateinit var saved: RuleEntity
+                SagerDatabase.instance.runInTransaction {
+                    saved = checkNotNull(SagerDatabase.rulesDao.getById(editingId))
+                    saved.serialize()
+                    SagerDatabase.rulesDao.updateRule(saved)
+                }
+                ProfileManager.ruleIterator { onUpdated(saved) }
             }
-
-            ProfileManager.createRule(RuleEntity().apply { serialize() })
-        } else {
-            val entity = SagerDatabase.rulesDao.getById(DataStore.editingId)
-            if (entity == null) {
-                finish()
-                return
-            }
-            ProfileManager.updateRule(entity.apply { serialize() })
         }
+        if (editingId == 0L && intent.hasExtra(EXTRA_PACKAGE_NAME)) setResult(RESULT_OK, Intent())
         finish()
 
     }
@@ -325,15 +349,17 @@ class RouteSettingsActivity(
     }
 
     override fun onBackPressed() {
+        if (saveJob?.isActive == true) return
         if (needSave()) {
             UnsavedChangesDialogFragment().apply { key() }.show(supportFragmentManager, null)
         } else super.onBackPressed()
     }
 
     override fun onSupportNavigateUp(): Boolean {
+        if (saveJob?.isActive == true) return true
         if (needSave()) {
             UnsavedChangesDialogFragment().apply { key() }.show(supportFragmentManager, null)
-        } else if (!super.onSupportNavigateUp()) {
+        } else if (ConfigurationEditorMotion.isEntry(this) || !super.onSupportNavigateUp()) {
             finish()
         }
         return true
@@ -350,7 +376,7 @@ class RouteSettingsActivity(
         }
     }
 
-    class MyPreferenceFragmentCompat : PreferenceFragmentCompat() {
+    class MyPreferenceFragmentCompat : Pre26PreferenceFragment() {
 
         var activity: RouteSettingsActivity? = null
 
@@ -358,7 +384,7 @@ class RouteSettingsActivity(
             preferenceManager.preferenceDataStore = DataStore.profileCacheStore
             try {
                 activity = (requireActivity() as RouteSettingsActivity).apply {
-                    createPreferences(savedInstanceState, rootKey)
+                    createPreferences(rootKey)
                 }
             } catch (e: Exception) {
                 Toast.makeText(
@@ -373,7 +399,6 @@ class RouteSettingsActivity(
         override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
             super.onViewCreated(view, savedInstanceState)
 
-            SurgePreferenceStyler.applyTo(this)
             ViewCompat.setOnApplyWindowInsetsListener(listView, ListListener)
 
             activity?.apply {
@@ -381,27 +406,31 @@ class RouteSettingsActivity(
             }
         }
 
-        override fun onOptionsItemSelected(item: MenuItem) = when (item.itemId) {
-            R.id.action_delete -> {
-                if (DataStore.editingId == 0L) {
-                    requireActivity().finish()
-                } else {
-                    DeleteConfirmationDialogFragment().apply {
-                        arg(ProfileIdArg(DataStore.editingId))
-                        key()
-                    }.show(parentFragmentManager, null)
-                }
-                true
-            }
+        override fun onOptionsItemSelected(item: MenuItem): Boolean {
+            if (activity?.saveJob?.isActive == true &&
+                (item.itemId == R.id.action_delete || item.itemId == R.id.action_apply)
+            ) return true
 
-            R.id.action_apply -> {
-                runOnDefaultDispatcher {
-                    activity?.saveAndExit()
+            return when (item.itemId) {
+                R.id.action_delete -> {
+                    if (DataStore.editingId == 0L) {
+                        requireActivity().finish()
+                    } else {
+                        DeleteConfirmationDialogFragment().apply {
+                            arg(ProfileIdArg(DataStore.editingId))
+                            key()
+                        }.show(parentFragmentManager, null)
+                    }
+                    true
                 }
-                true
-            }
 
-            else -> false
+                R.id.action_apply -> {
+                    activity?.requestSave()
+                    true
+                }
+
+                else -> false
+            }
         }
 
         override fun onDisplayPreferenceDialog(preference: Preference) {

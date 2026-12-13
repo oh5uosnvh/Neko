@@ -1,0 +1,4 @@
+<resources>
+    <item name="config_find_input" type="id" />
+    <item name="config_replacement_input" type="id" />
+</resources>

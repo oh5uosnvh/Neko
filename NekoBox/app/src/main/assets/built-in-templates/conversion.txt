@@ -1,0 +1,312 @@
+// FlClash RS local import script. Edit main or the helpers to customize imports.
+// links: return one result per input, in order. {text, scheme} asks the host
+// to parse the link, {node: {...}} provides a Clash node, and null skips it.
+// The host derives the scheme from returned text, so edit the URI prefix in
+// text to rewrite it. The input scheme is a convenience and null for non-URIs.
+// nodes: return the list of Clash node maps after any desired edits. The host
+// handles wrappers, native formats, private envelopes and node validation.
+
+const legacyRules = null;
+
+function main(input) {
+  if (input.phase === 'links') {
+    return {links: input.links.map(link => convertLink(applyLinkAlias(link)))};
+  }
+  if (input.phase === 'nodes') {
+    return {nodes: input.nodes.map(applyNodeRules)};
+  }
+  return null;
+}
+
+function applyLinkAlias(link) {
+  if (!legacyRules || !Object.hasOwn(legacyRules.aliases, link.scheme)) return link;
+  const scheme = legacyRules.aliases[link.scheme];
+  return {text: scheme + link.text.slice(link.scheme.length), scheme};
+}
+
+function applyNodeRules(input) {
+  if (!legacyRules) return input;
+  let node = {...input};
+  for (const rule of legacyRules.rules) {
+    if (rule.type !== null && String(node.type ?? '').toLowerCase() !== rule.type) continue;
+    if (rule.nameContains !== null && !String(node.name ?? '').toLowerCase().includes(rule.nameContains)) continue;
+    for (const [source, target] of Object.entries(rule.copy)) {
+      if (Object.hasOwn(node, source) && !Object.hasOwn(node, target)) {
+        node = {...node, [target]: node[source]};
+      }
+    }
+    for (const field of rule.remove) delete node[field];
+    node = {...node, ...rule.set};
+  }
+  return node;
+}
+
+const controls = /[\x00-\x1f\x7f-\x9f]/;
+const badHost = /[\s\/@?#,\[\]\\<>"'=]/;
+const endpointPattern = /^(?:\[([^\[\]]+)\]|([^:\[\]]+)):(\d+)$/;
+const blackstoneEndpoint = /^(?:\[([^\[\]]+)\]|([^:@\[\]]+)):([^:]*)$/;
+const ipvFuture = /^v[0-9a-fA-F]+\.[a-zA-Z0-9._~!$&'()*+,;=:-]+$/;
+const rawX365Marker = /^(vless:\/\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})#x365@([^/?#]+)(?=[/?#]|$)/i;
+const textFields = [
+  'gateway', 'cipher', 'password', 'sess', 'auth', 'padding-len', 'uuid', 'servername',
+  'landing-server', 'outbound-extra',
+];
+const flagFields = ['udp', 'tls', 'udp-over-tcp'];
+const optionFields = ['path', 'host', 'mode'];
+const blackstoneFields = new Set([
+  ...textFields, ...flagFields, ...optionFields,
+  'fp', 'fake-net-tcp', 'fake-net-udp', 'udp-over-tcp-version',
+  'landing-port',
+]);
+
+function convertLink(link) {
+  const {text, scheme} = link;
+  const kind = scheme === null ? null : scheme.toLowerCase();
+  if (kind !== 'vless' && kind !== 'xhttp' && kind !== 'heysocks') return link;
+  try {
+    if (kind === 'vless') {
+      const escaped = escapeX365Marker(text);
+      return escaped === text ? link : {text: escaped, scheme};
+    }
+    const parts = splitLink(text);
+    if (hasPrivateEnvelope(parts.query)) return link;
+    if (controls.test(text.replace(/\t/g, ''))) return null;
+    return {node: parseBlackstone(parts, kind)};
+  } catch (_) {
+    // URI/UTF-8 conversion errors must not disclose the original link.
+    return kind === 'vless' ? link : null;
+  }
+}
+
+function escapeX365Marker(text) {
+  const marker = rawX365Marker.exec(text);
+  if (!marker) return text;
+  const endpoint = readEndpoint(marker[2]);
+  if (!endpoint || (endpoint.host.includes(':') && !ipLiteral(endpoint.host))) return text;
+  const index = marker[1].length;
+  return text.slice(0, index) + '%23' + text.slice(index + 1);
+}
+
+function splitLink(text) {
+  const hash = text.indexOf('#');
+  const beforeHash = hash < 0 ? text : text.slice(0, hash);
+  const question = beforeHash.indexOf('?');
+  return {
+    base: question < 0 ? beforeHash : beforeHash.slice(0, question),
+    query: question < 0 ? '' : beforeHash.slice(question + 1),
+    fragment: hash < 0 ? '' : text.slice(hash + 1),
+  };
+}
+
+function decodeComponent(text, plusAsSpace) {
+  // Dart Uri quotes stray percent signs before decoding URI components.
+  const escaped = text.replace(/%(?![0-9a-f]{2})/gi, '%25');
+  return decodeURIComponent(plusAsSpace ? escaped.replace(/\+/g, ' ') : escaped);
+}
+
+function hasPrivateEnvelope(query) {
+  for (const pair of query.split('&')) {
+    const equals = pair.indexOf('=');
+    const key = equals < 0 ? pair : pair.slice(0, equals);
+    try {
+      if (['_clash_opts', 'custom_outbound', 'custom_config'].includes(decodeComponent(key, true))) return true;
+    } catch (_) {
+      // A bad key cannot be the envelope key. Dart validates the full query.
+    }
+  }
+  return false;
+}
+
+function readEndpoint(authority) {
+  const match = endpointPattern.exec(authority);
+  if (!match || match[0] !== authority) return null;
+  const host = match[1] || match[2];
+  const port = Number(match[3]);
+  if (badHost.test(host) || controls.test(host) || port < 1 || port > 65535) return null;
+  return {host, port, bracketed: match[1] !== undefined};
+}
+
+// Validate bracketed literals without the web URL API. Preserve their spelling
+// (Dart lowercases IPv6 hex without expanding or compressing the address).
+function ipLiteral(host) {
+  if (ipvFuture.test(host)) return `[${host}]`;
+  const percent = host.indexOf('%');
+  const address = percent < 0 ? host : host.slice(0, percent);
+  let zone = '';
+  if (percent >= 0) {
+    zone = host.slice(percent + (host.slice(percent, percent + 3) === '%25' ? 3 : 1));
+    if (/%(?![0-9a-f]{2})/i.test(zone)) return null;
+    zone = '%25' + normalizeComponent(zone, /%[0-9a-f]{2}|[^a-zA-Z0-9._~-]/giu);
+  }
+  const halves = address.split('::');
+  if (halves.length > 2) return null;
+  const groups = halves.flatMap(half => half === '' ? [] : half.split(':'));
+  let count = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i];
+    if (/^[0-9a-f]{1,4}$/i.test(group)) {
+      count++;
+    } else if (i === groups.length - 1 && address.endsWith(group) && isIpv4(group)) {
+      count += 2;
+    } else {
+      return null;
+    }
+  }
+  if (halves.length === 2 ? count >= 8 : count !== 8) return null;
+  return address.toLowerCase() + zone;
+}
+
+function isIpv4(text) {
+  const octets = text.split('.');
+  return octets.length === 4 && octets.every(octet => /^(?:0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255);
+}
+
+function canonicalEscape(escape) {
+  const char = String.fromCharCode(parseInt(escape.slice(1), 16));
+  return /^[a-zA-Z0-9._~-]$/.test(char) ? char : escape.toUpperCase();
+}
+
+function regName(host) {
+  return Array.from(host.matchAll(/%[0-9a-f]{2}|./giu), match => {
+    const part = match[0];
+    if (part.length === 3 && part[0] === '%') {
+      const normalized = canonicalEscape(part);
+      return normalized[0] === '%' ? normalized : normalized.toLowerCase();
+    }
+    return /^[a-zA-Z0-9._~!$&'()*+,;=-]$/.test(part)
+      ? part.toLowerCase() : encodeComponentCharacter(part);
+  }).join('');
+}
+
+function rootPath(path) {
+  if (path === '') return true;
+  // Uri normalizes backslashes and percent-encoded dot segments in paths.
+  const parts = path.replace(/%2e/gi, '.').replace(/\\/g, '/').slice(1).split('/');
+  const segments = [];
+  for (const part of parts) {
+    if (part === '..') segments.pop();
+    else if (part !== '.') segments.push(part);
+  }
+  if (parts[parts.length - 1] === '.' || parts[parts.length - 1] === '..') segments.push('');
+  return segments.length === 1 && segments[0] === '';
+}
+
+function normalizeComponent(text, pattern) {
+  return text.replace(pattern, part => part.length === 3 && part[0] === '%'
+    ? canonicalEscape(part)
+    : encodeComponentCharacter(part));
+}
+
+function encodeComponentCharacter(char) {
+  const encoded = encodeURIComponent(char);
+  return encoded === char ? '%' + char.codePointAt(0).toString(16).toUpperCase() : encoded;
+}
+
+function fragmentName(fragment) {
+  const canonical = normalizeComponent(fragment, /%[0-9a-f]{2}|[^a-zA-Z0-9._~!$&'()*+,;=:@/?-]/giu);
+  let name = canonical;
+  try {
+    const decoded = decodeURIComponent(canonical);
+    if (!controls.test(decoded)) name = decoded;
+  } catch (_) {
+    // An invalid UTF-8 escape stays visible in the display name.
+  }
+  return name.trim() ? name : null;
+}
+
+function parseBlackstone(parts, kind) {
+  const authority = /^(xhttp|heysocks):\/\/([^/\\]*)(.*)$/i.exec(parts.base);
+  if (!authority || authority[1].toLowerCase() !== kind || !rootPath(authority[3])) {
+    throw new Error('Invalid Blackstone URI');
+  }
+  // Dart's Uri.userInfo is empty both with no userinfo and with a bare @.
+  const endpoint = blackstoneEndpoint.exec(authority[2].replace(/^@/, ''));
+  if (!endpoint) throw new Error('Invalid Blackstone endpoint');
+  const host = endpoint[1] !== undefined ? ipLiteral(endpoint[1]) : regName(endpoint[2]);
+  if (!host) throw new Error('Invalid Blackstone host');
+  const hostForValidation = host.startsWith('[') ? host.slice(1, -1) : host;
+  if (badHost.test(hostForValidation) || controls.test(hostForValidation)) throw new Error('Invalid Blackstone host');
+  const port = parseInteger(endpoint[3]);
+  if (port < 1 || port > 65535) throw new Error('Invalid Blackstone port');
+  const hey = kind === 'heysocks';
+  const query = blackstoneQuery(parts.query, hey);
+  const node = {type: 'xhttp', name: fragmentName(parts.fragment) || `${host}:${port}`, server: host, port};
+  // HeySocks's authority is its gateway. XHTTP keeps any explicit gateway as
+  // data, separate from the authority; the native core resolves precedence.
+  if (hey) node.gateway = `${host.includes(':') ? `[${host}]` : host}:${port}`;
+  for (const key of textFields) if (query.has(key)) node[key] = query.get(key);
+  if (query.has('landing-port')) node['landing-port'] = parseInteger(query.get('landing-port'));
+  // With no separate gateway in the URI, authority is the dial endpoint, not a landing endpoint.
+  if (!query.has('gateway')) {
+    if (!query.has('landing-server')) node['landing-server'] = '';
+    if (!query.has('landing-port')) node['landing-port'] = 0;
+  }
+  if (query.has('fp')) node['client-fingerprint'] = query.get('fp');
+  if (query.has('fake-net-tcp') || query.has('fake-net-udp')) {
+    const fake = {};
+    if (query.has('fake-net-tcp')) fake.tcp = query.get('fake-net-tcp');
+    if (query.has('fake-net-udp')) fake.udp = query.get('fake-net-udp');
+    node['fake-net'] = fake;
+  }
+  for (const key of flagFields) if (query.has(key)) node[key] = flag(query.get(key));
+  if (hey && !query.has('udp') && query.has('udp-over-tcp')) node.udp = node['udp-over-tcp'];
+  if (query.has('udp-over-tcp-version')) {
+    node['udp-over-tcp-version'] = parseInteger(query.get('udp-over-tcp-version'));
+  }
+  const options = {};
+  for (const key of optionFields) if (query.has(key)) options[key] = query.get(key);
+  if (Object.keys(options).length) node['xhttp-opts'] = options;
+  return node;
+}
+
+function blackstoneQuery(raw, hey) {
+  const query = new Map();
+  const seen = new Set();
+  for (const pair of raw.split('&')) {
+    if (!pair) continue;
+    const equals = pair.indexOf('=');
+    const key = decodeComponent(equals < 0 ? pair : pair.slice(0, equals), true);
+    const value = equals < 0 ? '' : decodeComponent(pair.slice(equals + 1), true);
+    if (seen.has(key)) throw new Error('Duplicate Blackstone option');
+    seen.add(key);
+    const normalized = key === 'token' ? 'auth'
+      : ['padding_len', 'landing_server', 'landing_port', 'outbound_extra', 'fake_net_tcp'].includes(key)
+        ? key.replace(/_/g, '-')
+        : !hey ? key : key === 'sni' ? 'servername'
+          : key === 'client-fingerprint' ? 'fp' : key.replace(/_/g, '-');
+    if (!blackstoneFields.has(normalized) || (hey && normalized === 'gateway') ||
+        (query.has(normalized) && query.get(normalized) !== value)) {
+      throw new Error('Invalid Blackstone option');
+    }
+    query.set(normalized, value);
+  }
+  return query;
+}
+
+function parseInteger(text) {
+  const integer = text.trim();
+  if (!/^[+-]?(?:\d+|0x[0-9a-f]+)$/i.test(integer)) throw new Error('Invalid integer option');
+  const unsigned = integer.replace(/^[+-]/, '');
+  let number;
+  if (/^0x/i.test(unsigned)) {
+    // Dart reads hexadecimal integers as signed 64-bit values.
+    const digits = unsigned.slice(2).replace(/^0+/, '');
+    if (digits.length > 16) throw new Error('Invalid integer option');
+    const parsed = BigInt.asIntN(64, BigInt(unsigned));
+    number = Number(integer[0] === '-' ? BigInt.asIntN(64, -parsed) : parsed);
+  } else {
+    number = Number(integer);
+  }
+  if (!Number.isSafeInteger(number)) throw new Error('Integer exceeds JSON precision');
+  return number;
+}
+
+function flag(text) {
+  // Some exported links escape flag values twice. Only flags get a second
+  // percent-decoding pass; never decode credentials, labels or options twice.
+  switch (decodeURIComponent(text).toLowerCase()) {
+    case '1': case 'true': return true;
+    case '0': case 'false': return false;
+    default: throw new Error('Invalid Blackstone flag');
+  }
+}

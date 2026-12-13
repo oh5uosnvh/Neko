@@ -15,7 +15,6 @@ import io.nekohasekai.sagernet.fmt.LOCALHOST
 import io.nekohasekai.sagernet.fmt.hysteria.HysteriaBean
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.ui.VpnRequestActivity
-import io.nekohasekai.sagernet.utils.Subnet
 import android.net.VpnService as BaseVpnService
 
 class VpnService : BaseVpnService(),
@@ -25,23 +24,27 @@ class VpnService : BaseVpnService(),
 
         const val PRIVATE_VLAN4_CLIENT = "172.19.0.1"
         const val PRIVATE_VLAN4_ROUTER = "172.19.0.2"
-        const val FAKEDNS_VLAN4_CLIENT = "198.18.0.0"
         const val PRIVATE_VLAN6_CLIENT = "fdfe:dcba:9876::1"
         const val PRIVATE_VLAN6_ROUTER = "fdfe:dcba:9876::2"
 
     }
 
-    var conn: ParcelFileDescriptor? = null
-
-    private var metered = false
-
-    override var upstreamInterfaceName: String? = null
+    private val tunnel = VpnTunnelState()
+    override val serviceMode: String get() = Key.MODE_VPN
+    override val vpnEstablished: Boolean get() = tunnel.isEstablished
 
     override suspend fun startProcesses() {
+        tunnel.begin()
         DataStore.vpnService = this
         libcore.Libcore.startProtectServer()
         super.startProcesses() // launch proxy instance
     }
+
+    override fun verifyStartup() {
+        check(tunnel.confirm()) { getString(R.string.vpn_tun_not_established) }
+    }
+
+    override fun invalidateStartup() = tunnel.reset()
 
     override var wakeLock: PowerManager.WakeLock? = null
 
@@ -51,12 +54,21 @@ class VpnService : BaseVpnService(),
             .apply { acquire() }
     }
 
-    @Suppress("EXPERIMENTAL_API_USAGE")
     override fun killProcesses() {
-        conn?.close()
-        conn = null
-        super.killProcesses()
-        libcore.Libcore.stopProtectServer()
+        try {
+            // Native owns the detached descriptor; closing a detached ParcelFileDescriptor
+            // is not what tears down the Android VPN. Keep protect live until core close.
+            super.killProcesses()
+        } finally {
+            releaseProtectServer()
+        }
+    }
+
+    private fun releaseProtectServer() {
+        if (DataStore.vpnService === this) {
+            DataStore.vpnService = null
+            libcore.Libcore.stopProtectServer()
+        }
     }
 
     override fun onBind(intent: Intent) = when (intent.action) {
@@ -70,15 +82,12 @@ class VpnService : BaseVpnService(),
         ServiceNotification(this, profileName, "service-vpn")
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (DataStore.serviceMode == Key.MODE_VPN) {
-            if (prepare(this) != null) {
-                startActivity(
-                    Intent(
-                        this, VpnRequestActivity::class.java
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            } else return super<BaseService.Interface>.onStartCommand(intent, flags, startId)
+        if (DataStore.serviceMode != serviceMode || prepare(this) == null) {
+            return super<BaseService.Interface>.onStartCommand(intent, flags, startId)
         }
+        startActivity(
+            Intent(this, VpnRequestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
         // We were started via startForegroundService(): we must call startForeground()
         // before stopping, otherwise Android 8+ crashes the process.
         if (data.notification == null) data.notification = createNotification("").apply { showImmediate() }
@@ -91,52 +100,22 @@ class VpnService : BaseVpnService(),
         override fun getLocalizedMessage() = getString(R.string.reboot_required)
     }
 
-    fun startVpn(tunOptionsJson: String, tunPlatformOptionsJson: String): Int {
-//        Logs.d(tunOptionsJson)
-//        Logs.d(tunPlatformOptionsJson)
-//        val tunOptions = JSONObject(tunOptionsJson)
-
-        // address & route & MTU ...... use NB4A GUI config
+    fun startVpn(optionsJson: String, platformJson: String): Int = tunnel.handOff {
+        val options = AndroidTunOptions.parse(optionsJson, platformJson, DataStore.ipv6Mode)
         val builder = Builder().setConfigureIntent(SagerNet.configureIntent(this))
             .setSession(getString(R.string.app_name))
-            .setMtu(DataStore.mtu)
-        val ipv6Mode = DataStore.ipv6Mode
-
-        // address
-        if (ipv6Mode != IPv6Mode.ONLY) {
-            builder.addAddress(PRIVATE_VLAN4_CLIENT, 30)
-            builder.addDnsServer(PRIVATE_VLAN4_ROUTER)
-        }
-        if (ipv6Mode != IPv6Mode.DISABLE) {
-            builder.addAddress(PRIVATE_VLAN6_CLIENT, 126)
-            builder.addDnsServer(PRIVATE_VLAN6_ROUTER)
-        }
-
-        // route
-        if (DataStore.bypassLan) {
-            if (ipv6Mode != IPv6Mode.ONLY) {
-                resources.getStringArray(R.array.bypass_private_route).forEach {
-                    val subnet = Subnet.fromString(it)!!
-                    builder.addRoute(subnet.address.hostAddress!!, subnet.prefixSize)
-                }
-                builder.addRoute(PRIVATE_VLAN4_ROUTER, 32)
-                builder.addRoute(FAKEDNS_VLAN4_CLIENT, 15)
-            }
-            // https://issuetracker.google.com/issues/149636790
-            if (ipv6Mode != IPv6Mode.DISABLE) {
-                builder.addRoute("2000::", 3)
-            }
-        } else {
-            if (ipv6Mode != IPv6Mode.ONLY) {
-                builder.addRoute("0.0.0.0", 0)
-            }
-            if (ipv6Mode != IPv6Mode.DISABLE) {
-                builder.addRoute("::", 0)
-            }
+            .setMtu(options.mtu)
+        options.addresses.forEach { builder.addAddress(it.address, it.length) }
+        options.dnsServers.forEach { builder.addDnsServer(it) }
+        options.routes(DataStore.bypassLan, DataStore.enableFakeDns) {
+            resources.getStringArray(R.array.bypass_private_route).asList()
+        }.forEach { route ->
+            val (address, length) = route.split('/')
+            builder.addRoute(address, length.toInt())
         }
 
         updateUnderlyingNetwork(builder)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(metered)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(DataStore.meteredNetwork)
 
         // app route
         val packageName = packageName
@@ -213,11 +192,14 @@ class VpnService : BaseVpnService(),
             )
         }
 
-        metered = DataStore.meteredNetwork
-        if (Build.VERSION.SDK_INT >= 29) builder.setMetered(metered)
-        conn = builder.establish() ?: throw NullConnectionException()
-
-        return conn!!.detachFd()
+        val conn = builder.establish() ?: throw NullConnectionException()
+        try {
+            // Go receives the owned raw FD and closes it after dup; sing-tun owns the dup.
+            conn.detachFd()
+        } catch (error: Throwable) {
+            runCatching { conn.close() }
+            throw error
+        }
     }
 
     fun updateUnderlyingNetwork(builder: Builder? = null) {
@@ -231,11 +213,15 @@ class VpnService : BaseVpnService(),
         }
     }
 
-    override fun onRevoke() = stopRunner()
+    override fun onRevoke() {
+        // Android may call onRevoke off the main thread. Invalidate binder readiness at once;
+        // service-generation and notification changes are confined to the service main thread.
+        invalidateStartup()
+        runOnMainDispatcher { stopRunner() }
+    }
 
     override fun onDestroy() {
-        libcore.Libcore.stopProtectServer()
-        DataStore.vpnService = null
+        invalidateStartup()
         data.close()
         data.binder.close()
         super.onDestroy()

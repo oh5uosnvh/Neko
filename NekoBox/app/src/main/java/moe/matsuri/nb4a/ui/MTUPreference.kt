@@ -1,5 +1,6 @@
 package moe.matsuri.nb4a.ui
 
+import io.nekohasekai.sagernet.widget.showWithPreferenceMotion
 import android.content.Context
 import android.util.AttributeSet
 import android.view.View
@@ -39,7 +40,7 @@ class MTUPreference
                     value = mtu.toString()
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .show()
+                .showWithPreferenceMotion()
             true
         }
     }

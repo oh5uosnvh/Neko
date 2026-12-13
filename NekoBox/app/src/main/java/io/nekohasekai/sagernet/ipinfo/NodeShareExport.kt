@@ -2,6 +2,7 @@ package io.nekohasekai.sagernet.ipinfo
 
 import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.fmt.canExportEntryAddress
+import io.nekohasekai.sagernet.group.GroupHostMapping
 import java.util.Locale
 
 /**
@@ -20,6 +21,7 @@ internal class NodeShareExport(
     suspend fun entryAddress(profile: ProxyEntity): String? {
         if (endpoints.isEmpty()) return null
         val bean = profile.requireBean()
+        if (GroupHostMapping.hasStoredTarget(bean)) return null
         val host = bean.serverAddress.orEmpty().trim()
         if (host.isBlank() || IpInfoStore.isIpLiteral(host)) return null
         if (!bean.canExportEntryAddress()) {

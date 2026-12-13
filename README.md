@@ -30,14 +30,14 @@ NekoPro 是一个独立维护、面向 Android 的个人代理客户端开源派
 - AnyTLS、VMess、VLESS、Trojan、Shadowsocks、ShadowTLS
 - Hysteria 1/2、TUIC、SSH、SOCKS、WireGuard (Endpoint) 等
 - 带三层免密认证的 Clash API 与双内置离线仪表板（默认 **MetaCubeXD `v1.278.0`** + 一键零重载切换 **Yacd-meta `v0.8.0`**）
-- Android 包名：`moe.nb4a.siu`
+- Android 包名：`mod.nb4a.mg`
 
 ## 当前版本
 
-`Neko-Pro-1.5.0`（最新正式版 `Latest`）
+`Neko-Pro-1.5.0-mg-starifly.9`（正式版 `v1.15.0-mg.19`，versionCode 860）
 
-- [最新正式版 v1.5.0 Release](https://github.com/Siu-Leung/NekoPro/releases/tag/v1.5.0)
-- 主力推荐 APK：`NekoBox-Neko-Pro-1.5.0-arm64-v8a.apk`
+- 最新正式版 Release：`v1.15.0-mg.19`
+- 主力推荐 APK：arm64-v8a，包名 `mod.nb4a.mg`
 - 历史版本完整记录：[`CHANGELOG.md`](CHANGELOG.md)
 
 ### v1.5.0 正式版改动日志 (2026-11-29)
@@ -75,7 +75,8 @@ NekoPro 是一个独立维护、面向 Android 的个人代理客户端开源派
 完整 Android 工程位于 [`NekoBox/`](NekoBox/)（Gradle Wrapper `8.10.2` 已通过 `distributionSha256Sum` 固定二进制校验和）。
 
 ```bash
-# 需要：JDK 21、Go 1.26.0+、Android SDK、NDK 27.2.12479018 (r27c)
+# 需要：JDK 21、Go 1.26.0+、Python 3、Android SDK、NDK 27.2.12479018 (r27c)
+# 单独运行 sing-box/libcore Go 测试时先在仓库根目录运行 python3 tools/prepare-gvisor.py；build.sh 会自动执行。
 # 确保 ANDROID_HOME 与 ANDROID_NDK_HOME 指向有效目录
 cd NekoBox
 
@@ -114,7 +115,6 @@ APK 内置离线仪表板压缩包来源与 SHA-256 校验值如下：
 - [MetaCubeX/Yacd-meta](https://github.com/MetaCubeX/Yacd-meta)
 - [throneproj/ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid)（感谢参考其测速交互、测试套件与多 UA 回退链设计）
 - [exclavenetwork/sing-juicity](https://github.com/exclavenetwork/sing-juicity)（感谢维护 sing-juicity 协议适配库）
-- [Mahdi-zarei/speedtest-go](https://github.com/Mahdi-zarei/speedtest-go)（提供 Go speedtest 驱动核心）
 
 ## License & Third-Party Notices
 

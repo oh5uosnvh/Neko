@@ -394,7 +394,7 @@ class FormatAndMigrationFixesTest {
             certificateSha256 = "A".repeat(43) + "="
         }
         assertTrue(runCatching {
-            buildSingBoxOutboundAnyTLSBean(conflicting, false)
+            buildSingBoxOutboundAnyTLSBean(conflicting)
         }.isFailure)
     }
 

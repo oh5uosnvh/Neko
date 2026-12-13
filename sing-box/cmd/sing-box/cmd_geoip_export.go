@@ -61,17 +61,16 @@ func geoipExport(countryCode string) error {
 		outputFile   *os.File
 		outputWriter io.Writer
 	)
-	switch flagGeoipExportOutput {
-	case "stdout":
+	if flagGeoipExportOutput == "stdout" {
 		outputWriter = os.Stdout
-	case flagGeoipExportDefaultOutput:
+	} else if flagGeoipExportOutput == flagGeoipExportDefaultOutput {
 		outputFile, err = os.Create("geoip-" + countryCode + ".json")
 		if err != nil {
 			return err
 		}
 		defer outputFile.Close()
 		outputWriter = outputFile
-	default:
+	} else {
 		outputFile, err = os.Create(flagGeoipExportOutput)
 		if err != nil {
 			return err

@@ -8,17 +8,20 @@ import io.nekohasekai.sagernet.fmt.v2ray.StandardV2RayBean
 class TrojanBean : StandardV2RayBean() {
 
     @JvmField var password: String? = null
+    @JvmField var mpw: String? = null // FastUP; version 3 matches pre26 serialization.
 
     override fun initializeDefaultValues() {
         super.initializeDefaultValues()
         if (security.isNullOrEmpty()) security = "tls"
         if (password == null) password = ""
+        if (mpw == null) mpw = ""
     }
 
     override fun serialize(output: ByteBufferOutput) {
-        output.writeInt(2)
+        output.writeInt(3)
         super.serialize(output)
         output.writeString(password)
+        output.writeString(mpw)
     }
 
     override fun deserialize(input: ByteBufferInput) {
@@ -26,6 +29,7 @@ class TrojanBean : StandardV2RayBean() {
         if (version >= 2) {
             super.deserialize(input)
             password = input.readString()
+            mpw = if (version >= 3) input.readString() else ""
         } else {
             serverAddress = input.readString()
             serverPort = input.readInt()

@@ -44,7 +44,6 @@ class ServiceNotification(
     channel: String, visible: Boolean = false,
 ) : BroadcastReceiver() {
     companion object {
-        const val notificationId = 1
         val flags =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
 
@@ -58,6 +57,8 @@ class ServiceNotification(
             return if (gn == null) safeName else "[$gn] $safeName"
         }
     }
+
+    private val notificationId = if (channel == "service-proxy") 2 else 1
 
     var listenPostSpeed = true
 

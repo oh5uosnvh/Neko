@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ua_custom_default">留空则使用应用默认的 UserAgent。</string>
+    <string name="ua_inherit_global">继承全局设置</string>
+    <string name="ua_custom_hint">自定义 UserAgent</string>
+    <string name="ua_custom_invalid">UserAgent 不能包含换行符或控制字符。</string>
+</resources>

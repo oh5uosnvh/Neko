@@ -123,8 +123,12 @@ class ScannerActivity : ThemedActivity(),
                     DataStore.selectedGroup = currentGroupId
                 }
 
-                for (profile in results) {
-                    ProfileManager.createProfile(currentGroupId, profile)
+                val sidebands = io.nekohasekai.sagernet.group.GroupYamlSidebands.read(text)
+                if (sidebands.dns != null || sidebands.hosts != null) {
+                    io.nekohasekai.sagernet.group.GroupDnsManagement.importProfiles(currentGroupId, results, sidebands, text)
+                    importedN.addAndGet(results.size)
+                } else for (profile in results) {
+                    ProfileManager.importProfile(currentGroupId, profile)
                     importedN.addAndGet(1)
                 }
             } else {

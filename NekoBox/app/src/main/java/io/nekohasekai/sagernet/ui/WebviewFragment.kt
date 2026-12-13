@@ -1,5 +1,6 @@
 package io.nekohasekai.sagernet.ui
 
+import io.nekohasekai.sagernet.widget.showWithDialogBackdrop
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
@@ -1203,7 +1204,7 @@ class WebviewFragment : ToolbarFragment(R.layout.layout_webview), Toolbar.OnMenu
                         loadDashboardUrl(newUrl)
                     }
                     .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                    .showWithDialogBackdrop()
             }
             R.id.close -> {
                 mWebView.loadUrl("about:blank")

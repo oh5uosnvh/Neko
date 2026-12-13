@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <EditTextPreference android:key="webdavServer" android:title="@string/backup_unified_server" />
+    <EditTextPreference android:key="webdavUsername" android:title="@string/backup_unified_username" />
+    <EditTextPreference android:key="webdavPassword" android:title="@string/backup_unified_password" />
+    <EditTextPreference android:key="webdavPath" android:title="@string/backup_unified_path" android:defaultValue="NekoBox" />
+    <Preference android:key="backup_unified_webdav_test" android:title="@string/backup_unified_test" />
+</PreferenceScreen>

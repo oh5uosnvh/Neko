@@ -9,12 +9,11 @@
     <string name="card_entry_dns">入口 DNS 应答</string>
     <string name="card_exit_sample">实测出口</string>
     <string name="card_ip_probe">检测节点链路拓扑</string>
-    <string name="card_ip_probe_disclosure">首次测拓扑说明：节点入口域名优先通过本组 DNS 或直连 DNS 解析，并通过该节点加密通道实测入口与出口 IP、归属地区/ASN 服务商及直连/中转形态。确认后后续点击将直接一键测拓扑；开启“隐藏地址”时仅脱敏显示 IP，保留地区与服务商。</string>
+    <string name="card_ip_probe_disclosure">首次拓扑测试说明：入口域名通过本组 DNS 或直连 DNS 解析，测试查询入口 IP 归属并经节点验证出口，IP 可能发送给归属查询服务。“隐藏拓扑信息”只隐藏卡片内联详情，不遮掩节点名称或地址，测试结果仍缓存。点击已测的“拓扑”按钮可离线查看缓存，只有显式选择“重新测试”才重新发起查询。双列卡片始终通过弹窗查看缓存。</string>
     <string name="card_ip_probe_failed">拓扑检测失败，请检查节点连通性或网络。</string>
     <string name="card_ip_probe_entry_only">已识别入口拓扑，该节点出口暂不可达。</string>
     <string name="card_ip_probe_complete">节点拓扑已更新。</string>
-    <string name="card_speed_test">测速</string>
-    <string name="card_ip_probe_short">测拓扑</string>
+    <string name="card_ip_probe_short">拓扑</string>
     <string name="card_ip_probe_probing">测拓扑中…</string>
     <string name="card_ip_tap_isp_hint">点击测拓扑（识别服务商与出口）</string>
     <string name="card_ip_probe_started">正在检测节点链路拓扑…</string>

@@ -8,7 +8,8 @@
 
     <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:scrollbars="none">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -17,6 +18,7 @@
 
             <com.google.android.material.textfield.TextInputLayout
                 android:id="@+id/group_name_layout"
+                style="@style/Widget.NekoPro.InsetInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginLeft="4dp"
@@ -33,6 +35,7 @@
 
             <com.google.android.material.textfield.TextInputLayout
                 android:id="@+id/group_links_layout"
+                style="@style/Widget.NekoPro.InsetInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginLeft="4dp"
@@ -56,11 +59,10 @@
                 android:layout_marginTop="10dp"
                 android:layout_marginEnd="4dp"
                 android:layout_marginBottom="4dp"
-                app:cardBackgroundColor="@color/surge_canvas"
-                app:cardCornerRadius="12dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/card_stroke"
-                app:strokeWidth="1dp">
+                app:cardBackgroundColor="@color/pre26_inset_surface"
+                app:cardCornerRadius="@dimen/ui_unified_card_radius"
+                app:cardElevation="@dimen/day_card_elevation"
+                app:strokeWidth="0dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"

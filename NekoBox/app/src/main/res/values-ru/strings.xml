@@ -9,6 +9,8 @@
 <string name="abc_toolbar_collapse_description">Свернуть</string>
 <string name="acquire_wake_lock">Использовать WakeLock</string>
 <string name="acquire_wake_lock_summary">Сохранять CPU включенным</string>
+    <string name="hide_from_recent_apps">Скрыть из недавних задач</string>
+    <string name="hide_from_recent_apps_summary">Скрывать приложение из недавних задач при работе в фоне</string>
 <string name="action_download">СКАЧАТЬ</string>
 <string name="action_export">Экспортировать</string>
 <string name="action_export_clipboard">Экспорт в буфер обмена</string>
@@ -402,7 +404,6 @@
 <string name="share">Поделиться</string>
 <string name="share_qr_nfc">QR-код</string>
 <string name="share_subscription">Поделиться подпиской</string>
-<string name="show_bottom_bar">Показать нижнюю панель, как в SagerNet</string>
 <string name="show_direct_speed">Показать прямую скорость</string>
 <string name="show_direct_speed_sum">Также в уведомлении показывать скорость трафика без прокси</string>
 <string name="show_group_in_notification">Показывать название группы в уведомлении</string>

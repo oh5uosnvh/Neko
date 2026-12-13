@@ -29,24 +29,14 @@ func closeGeositeReader(r *geosites.Reader) {
 }
 
 func readGeoSiteCode(path, code string) (items []geosites.Item, openErr error, readErr error) {
+	// The rev24 reader seeks and refills one shared buffer on every Read.
+	geositeMu.Lock()
+	defer geositeMu.Unlock()
 	currentInfo, statErr := os.Stat(path)
 	if statErr != nil {
 		return nil, statErr, nil
 	}
 
-	geositeMu.RLock()
-	if cachedGeositeReader != nil && cachedGeositePath == path && sameGeoFile(cachedGeositeInfo, currentInfo) {
-		items, readErr = cachedGeositeReader.Read(code)
-		geositeMu.RUnlock()
-		return items, nil, readErr
-	}
-	geositeMu.RUnlock()
-
-	geositeMu.Lock()
-	defer geositeMu.Unlock()
-	if latestInfo, err := os.Stat(path); err == nil {
-		currentInfo = latestInfo
-	}
 	if cachedGeositeReader == nil || cachedGeositePath != path || !sameGeoFile(cachedGeositeInfo, currentInfo) {
 		r, _, err := geosites.Open(path)
 		if err != nil {

@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import moe.matsuri.nb4a.utils.Util;
 
@@ -36,6 +37,7 @@ public class SingBoxOptions {
         public transient Map<String, Object> _hack_config_map; // 仍然用普通json方式合并，所以Object内不要使用 _hack
 
         public transient String _hack_custom_config;
+        public transient Consumer<Map<String, Object>> transformSerializedMap;
 
         public SingBoxOption() {
             _hack_config_map = new HashMap<>();
@@ -98,6 +100,7 @@ public class SingBoxOptions {
                     if (src._hack_custom_config != null && !src._hack_custom_config.isBlank()) {
                         Util.INSTANCE.mergeJSON(map, src._hack_custom_config);
                     }
+                    if (src.transformSerializedMap != null) src.transformSerializedMap.accept(map);
                     elementAdapter.write(out, gson.toJsonTree(map));
                 }
 
@@ -4691,14 +4694,6 @@ public class SingBoxOptions {
         public OutboundTLSOptions tls;
 
         public String password;
-
-        public String idle_session_check_interval;
-
-        public String idle_session_timeout;
-
-        public Integer min_idle_session;
-
-        public String client_metadata;
 
     }
 

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_test_reset">连接重置</string>
+    <string name="connection_test_failed_count">失败:%1$d</string>
+    <string name="latency_timeout_title">测试超时 (ms)</string>
+    <string name="latency_timeout_invalid">请输入 1 至 %1$d 毫秒之间的超时时间。</string>
+    <string name="latency_custom_url">自定义测试地址</string>
+    <string name="latency_custom_url_invalid">请输入有效的 HTTP 或 HTTPS 地址。</string>
+</resources>

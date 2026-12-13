@@ -5,300 +5,212 @@
     android:id="@+id/content"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginStart="4dp"
-    android:layout_marginTop="4dp"
-    android:layout_marginEnd="4dp"
-    android:layout_marginBottom="4dp"
+    android:layout_margin="@dimen/profile_grid_card_margin"
     android:clickable="true"
     android:focusable="true"
-    app:cardBackgroundColor="@color/surge_surface"
-    app:cardCornerRadius="14dp"
-    app:cardElevation="0dp"
-    app:strokeColor="@color/card_stroke"
-    app:strokeWidth="1dp">
+    app:cardBackgroundColor="@color/pre26_card_surface"
+    app:cardCornerRadius="@dimen/profile_card_corner_radius"
+    app:cardElevation="@dimen/day_card_elevation"
+    app:strokeColor="?attr/colorPrimary"
+    app:strokeWidth="0dp">
 
-    <LinearLayout
-        android:id="@+id/content_lin"
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:focusable="true"
-        android:orientation="horizontal">
-
-        <View
-            android:id="@+id/selected_view"
-            android:layout_width="3.5dp"
-            android:layout_height="match_parent"
-            android:layout_marginStart="4dp"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="10dp"
-            android:background="@drawable/bg_selected_indicator"
-            android:visibility="invisible"
-            tools:visibility="visible" />
+        android:layout_height="wrap_content">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:id="@+id/content_lin"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:nextFocusRight="@+id/edit"
+            android:focusable="true"
             android:orientation="vertical">
 
-            <!-- Row 1: Node Name + subtle secondary action icons -->
-            <LinearLayout
-                android:id="@+id/container"
+            <FrameLayout
+                android:id="@+id/title_row"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingTop="4dp"
-                android:paddingEnd="4dp">
+                android:layout_height="@dimen/profile_card_title_row_height"
+                android:minHeight="@dimen/profile_card_title_row_height">
 
                 <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center_vertical"
-                    android:layout_weight="1"
+                    android:id="@+id/title_text_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="top"
                     android:gravity="center_vertical"
-                    android:paddingStart="10dp"
-                    android:paddingTop="6dp"
-                    android:paddingEnd="4dp"
-                    android:paddingBottom="2dp">
+                    android:orientation="vertical"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="0dp"
+                    android:includeFontPadding="true">
 
-                    <TextView
+                    <io.nekohasekai.sagernet.widget.ProfileNameTextView
                         android:id="@+id/profile_name"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:maxLines="2"
                         android:ellipsize="end"
-                        android:fontFamily="sans-serif-medium"
-                        android:maxLines="1"
+                        android:breakStrategy="simple"
+                        android:hyphenationFrequency="none"
+                        android:lineBreakStyle="loose"
+                        android:lineBreakWordStyle="none"
+                        android:includeFontPadding="true"
+                        android:textAppearance="?android:attr/textAppearanceSmall"
                         android:textColor="@color/surge_text_primary"
-                        android:textSize="14.5sp"
+                        android:textSize="@dimen/profile_card_name_text_size"
+                        android:fontFamily="sans-serif-medium"
                         tools:text="@string/profile_name" />
                 </LinearLayout>
 
+                <TextView
+                    android:id="@+id/traffic_text"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/profile_card_traffic_row_height"
+                    android:layout_gravity="bottom"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:gravity="end|center_vertical"
+                    android:maxLines="1"
+                    android:ellipsize="none"
+                    android:textAppearance="?android:attr/textAppearanceSmall"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:visibility="gone" />
+
                 <androidx.appcompat.widget.AppCompatImageView
                     android:id="@+id/edit"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_gravity="center_vertical"
+                    android:layout_width="@dimen/profile_card_action_width"
+                    android:layout_height="48dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginEnd="@dimen/profile_card_actions_width_minus_one"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/edit"
                     android:focusable="true"
-                    android:padding="7dp"
-                    app:srcCompat="@drawable/ic_image_edit"
-                    app:tint="@color/card_icon_tint" />
+                    android:padding="12dp"
+                    app:srcCompat="@drawable/ic_image_edit" />
+
+                <androidx.appcompat.widget.AppCompatImageView
+                    android:id="@+id/double_column_menu"
+                    android:layout_width="@dimen/profile_card_action_width"
+                    android:layout_height="48dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginEnd="0dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/topbar_more_desc"
+                    android:focusable="true"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:visibility="gone"
+                    app:srcCompat="@drawable/ic_baseline_more_vert_24" />
 
                 <LinearLayout
                     android:id="@+id/share"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_gravity="center_vertical"
+                    android:layout_width="@dimen/profile_card_action_width"
+                    android:layout_height="48dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginEnd="@dimen/profile_card_action_width"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/share"
                     android:focusable="true"
-                    android:nextFocusLeft="@+id/container">
-
+                    android:gravity="center"
+                    android:nextFocusLeft="@+id/title_row">
                     <LinearLayout
                         android:id="@+id/share_layer"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:gravity="center"
-                        android:padding="7dp">
-
+                        android:padding="12dp">
                         <androidx.appcompat.widget.AppCompatImageView
                             android:id="@+id/shareIcon"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            app:srcCompat="@drawable/ic_social_share"
-                            app:tint="@color/card_icon_tint" />
+                            app:srcCompat="@drawable/ic_social_share" />
                     </LinearLayout>
-
                 </LinearLayout>
 
                 <androidx.appcompat.widget.AppCompatImageView
                     android:id="@+id/remove"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_gravity="center_vertical"
+                    android:layout_width="@dimen/profile_card_action_width"
+                    android:layout_height="48dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginEnd="0dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/delete"
                     android:focusable="true"
-                    android:padding="7dp"
+                    android:padding="12dp"
                     android:visibility="gone"
-                    app:srcCompat="@drawable/ic_action_delete"
-                    app:tint="@color/card_icon_tint" />
+                    app:srcCompat="@drawable/ic_action_delete" />
+            </FrameLayout>
 
-            </LinearLayout>
-
-            <!-- Row 2: Protocol Badge (left) + Surge Tabular Latency / Speed Readout (right) -->
+            <!-- Optional row 3: endpoint. -->
             <LinearLayout
+                android:id="@+id/address_row"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="@dimen/profile_card_address_row_height"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="10dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="12dp"
-                android:paddingBottom="6dp">
+                android:paddingStart="12dp"
+                android:paddingEnd="8dp">
 
-                <TextView
-                    android:id="@+id/profile_type"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_protocol_badge"
-                    android:fontFamily="sans-serif-medium"
-                    android:paddingStart="7dp"
-                    android:paddingTop="2dp"
-                    android:paddingEnd="7dp"
-                    android:paddingBottom="2dp"
-                    android:singleLine="true"
-                    android:textColor="?attr/accentOrTextSecondary"
-                    android:textSize="11sp"
-                    tools:text="VLESS" />
-
-                <TextView
-                    android:id="@+id/profile_status"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:fontFamily="sans-serif-medium"
-                    android:fontFeatureSettings="tnum"
-                    android:gravity="end"
-                    android:lineSpacingExtra="2dp"
-                    android:maxLines="2"
-                    android:textColor="@color/surge_text_secondary"
-                    android:textSize="12sp"
-                    tools:text="42 ms" />
-
-            </LinearLayout>
-
-            <!-- Row 3 (conditional): Server address + traffic (parent visibility toggled in holder) -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="10dp"
-                android:paddingEnd="12dp"
-                android:paddingBottom="6dp"
-                android:visibility="gone"
-                tools:visibility="visible">
-
-                <TextView
+                <io.nekohasekai.sagernet.widget.EndpointTextView
                     android:id="@+id/profile_address"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:minLines="1"
                     android:maxLines="1"
+                    android:singleLine="true"
+                    android:ellipsize="none"
                     android:text="@string/server_address"
-                    android:textColor="@color/surge_text_secondary"
-                    android:textSize="11.5sp" />
-
-                <TextView
-                    android:id="@+id/traffic_text"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:fontFeatureSettings="tnum"
-                    android:text="@string/traffic"
-                    android:textColor="@color/surge_text_secondary"
-                    android:textSize="11sp" />
-
+                    android:textAppearance="?android:attr/textAppearanceSmall"
+                    android:textColor="?android:attr/textColorSecondary" />
             </LinearLayout>
 
-            <!-- Row 4 (conditional): Surge inset diagnostic panel for Entry/Exit IP & ISP -->
-            <TextView
-                android:id="@+id/profile_ip_info"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_marginEnd="12dp"
-                android:layout_marginBottom="7dp"
-                android:background="@drawable/bg_surge_ip_panel"
-                android:clickable="true"
-                android:focusable="true"
-                android:fontFeatureSettings="tnum"
-                android:lineSpacingExtra="3dp"
-                android:paddingStart="9dp"
-                android:paddingTop="6dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="6dp"
-                android:textColor="@color/surge_text_secondary"
-                android:textSize="11.5sp"
-                android:visibility="gone"
-                tools:text="入口 DNS 应答 1.2.3.4 🇨🇳 CN · AS4134\n实测出口 5.6.7.8 🇭🇰 HK · AS9269"
-                tools:visibility="visible" />
-
-            <!-- Row 5: Dedicated Surge Action Strip (never collides with protocol/latency even in 2-column mode) -->
-            <View
-                android:id="@+id/profile_action_divider"
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginStart="10dp"
-                android:layout_marginEnd="12dp"
-                android:background="@color/surge_divider"
-                android:visibility="gone"
-                tools:visibility="visible" />
-
+            <!-- Last row: protocol + status, with status width protected. -->
             <LinearLayout
-                android:id="@+id/profile_action_row"
+                android:id="@+id/status_row"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="@dimen/profile_card_status_row_height"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="10dp"
-                android:paddingTop="7dp"
-                android:paddingEnd="12dp"
-                android:paddingBottom="9dp"
-                android:visibility="gone"
-                tools:visibility="visible">
+                android:paddingStart="12dp"
+                android:paddingEnd="8dp">
 
-                <!-- 测速与出入口 IP/归属查询独立成行，单列与双列模式下都不会被协议名或测速结果挤出屏幕。 -->
-                <TextView
-                    android:id="@+id/profile_speed_test"
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/profile_type"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:textAppearance="?android:attr/textAppearanceSmall"
+                    android:textColor="@color/node_protocol_ink"
+                    app:autoSizeTextType="uniform"
+                    app:autoSizeMinTextSize="10sp"
+                    app:autoSizeMaxTextSize="14sp"
+                    app:autoSizeStepGranularity="1sp" />
+
+                <io.nekohasekai.sagernet.widget.ProfileStatusSlot
+                    android:id="@+id/profile_status_slot"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_card_action_pill"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:minHeight="28dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:singleLine="true"
-                    android:text="@string/card_speed_test"
-                    android:textColor="@color/surge_text_primary"
-                    android:textSize="11.5sp"
-                    android:visibility="gone"
-                    tools:visibility="visible" />
+                    android:layout_marginStart="8dp">
 
-                <TextView
-                    android:id="@+id/profile_ip_probe"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_card_action_pill"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:minHeight="28dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:singleLine="true"
-                    android:text="@string/card_ip_probe_short"
-                    android:textColor="@color/surge_text_primary"
-                    android:textSize="11.5sp"
-                    android:visibility="gone"
-                    tools:visibility="visible" />
+                    <TextView
+                        android:id="@+id/profile_status"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="end"
+                        android:minWidth="56dp"
+                        android:singleLine="true"
+                        android:textAppearance="?android:attr/textAppearanceSmall"
+                        android:textColor="?android:textColorSecondary" />
+
+                </io.nekohasekai.sagernet.widget.ProfileStatusSlot>
 
             </LinearLayout>
 
         </LinearLayout>
 
-    </LinearLayout>
+    </FrameLayout>
 
 </com.google.android.material.card.MaterialCardView>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="ui_page_transition_duration">页面过渡时长</string>
+    <string name="ui_page_transition_summary">%1$d 毫秒</string>
+    <string name="ui_page_transition_help">请输入 %1$d–%2$d 毫秒，步长为 %3$d 毫秒。输入 0 使用 %1$d 毫秒。</string>
+</resources>

@@ -2,6 +2,17 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <PreferenceCategory app:title="@string/general_settings">
+
+        <moe.matsuri.nb4a.ui.DragScrollSpeedPreference
+            app:icon="@drawable/ic_baseline_speed_24"
+            app:key="dragScrollSpeed"
+            app:iconSpaceReserved="false"
+            app:title="@string/ui_unified_drag_speed" />
+        <moe.matsuri.nb4a.ui.PageTransitionPreference
+            app:icon="@drawable/ic_baseline_speed_24"
+            app:key="pageTransitionDurationMs"
+            app:persistent="false"
+            app:title="@string/ui_page_transition_duration" />
         <SwitchPreference
             app:defaultValue="false"
             app:icon="@drawable/ic_communication_phonelink_ring"
@@ -81,6 +92,11 @@
             app:key="acquireWakeLock"
             app:summary="@string/acquire_wake_lock_summary"
             app:title="@string/acquire_wake_lock" />
+        <SwitchPreference
+            app:defaultValue="false"
+            app:key="hideFromRecentApps"
+            app:summary="@string/hide_from_recent_apps_summary"
+            app:title="@string/hide_from_recent_apps" />
         <moe.matsuri.nb4a.ui.LongClickListPreference
             app:defaultValue="1"
             app:entries="@array/log_level"
@@ -110,7 +126,7 @@
             app:key="bypassLanInCore"
             app:title="@string/bypass_lan_in_core" />
         <moe.matsuri.nb4a.ui.SimpleMenuPreference
-            app:defaultValue="1"
+            app:defaultValue="2"
             app:entries="@array/traffic_sniffing_values"
             app:entryValues="@array/int_array_3"
             app:icon="@drawable/ic_baseline_manage_search_24"
@@ -131,7 +147,7 @@
             app:title="@string/ipv6"
             app:useSimpleSummaryProvider="true" />
         <moe.matsuri.nb4a.ui.SimpleMenuPreference
-            app:defaultValue="0"
+            app:defaultValue="1"
             app:entries="@array/rules_dat_provider"
             app:entryValues="@array/int_array_5"
             app:icon="@drawable/ic_baseline_rule_folder_24"
@@ -181,7 +197,7 @@
             app:summary="@string/dns_routing_message"
             app:title="@string/enable_dns_routing" />
         <SwitchPreference
-            app:defaultValue="true"
+            app:defaultValue="false"
             app:icon="@drawable/ic_action_lock"
             app:key="enableFakeDns"
             app:summary="@string/fakedns_message"
@@ -207,29 +223,16 @@
     </PreferenceCategory>
 
     <PreferenceCategory app:title="@string/cag_misc">
-        <moe.matsuri.nb4a.ui.UrlTestPreference
-            app:defaultValue="http://cp.cloudflare.com/"
+        <Preference
+            app:icon="@drawable/ic_baseline_grid_3x3_24"
+            app:key="subscriptionUserAgentDialog"
+            app:persistent="false"
+            app:title="@string/ua_title" />
+        <Preference
             app:icon="@drawable/ic_baseline_cast_connected_24"
             app:key="connectionTestURL"
-            app:title="@string/connection_test_url"
-            app:useSimpleSummaryProvider="true" />
-        <moe.matsuri.nb4a.ui.SimpleMenuPreference
-            app:defaultValue="@string/default_speed_test_mode"
-            app:entries="@array/speed_test_modes"
-            app:entryValues="@array/speed_test_mode_values"
-            app:key="speedTestMode"
-            app:title="@string/speed_test_mode"
-            app:useSimpleSummaryProvider="true" />
-        <EditTextPreference
-            app:defaultValue="@string/default_speed_test_timeout_ms"
-            app:key="speedTestTimeoutMs"
-            app:title="@string/speed_test_timeout_ms"
-            app:useSimpleSummaryProvider="true" />
-        <EditTextPreference
-            app:defaultValue="@string/default_simple_download_url"
-            app:key="simpleDownloadURL"
-            app:title="@string/speed_test_mode_simple_download"
-            app:useSimpleSummaryProvider="true" />
+            app:persistent="false"
+            app:title="@string/connection_test_url" />
         <SwitchPreference
             app:icon="@drawable/baseline_construction_24"
             app:key="enableClashAPI"
@@ -258,6 +261,7 @@
             app:summary="@string/allow_faketcp_root_sum"
             app:title="@string/allow_faketcp_root" />
         <Preference
+            app:iconSpaceReserved="@bool/config_materialPreferenceIconSpaceReserved"
             app:key="customRootCa"
             app:summary="@string/custom_root_ca_empty"
             app:title="@string/custom_root_ca" />
@@ -268,8 +272,5 @@
             app:key="appTLSVersion"
             app:title="@string/app_tls_version"
             app:useSimpleSummaryProvider="true" />
-        <SwitchPreference
-            app:key="showBottomBar"
-            app:title="@string/show_bottom_bar" />
     </PreferenceCategory>
 </PreferenceScreen>

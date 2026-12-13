@@ -1,7 +1,7 @@
 package option
 
 // MieruOutboundOptions configures native built-in Mieru v3 outbound
-// backed by embedded Mihomo (no external plugin APK required).
+// backed by the official Mieru client API.
 type MieruOutboundOptions struct {
 	DialerOptions
 	ServerOptions

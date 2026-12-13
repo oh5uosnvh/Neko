@@ -13,6 +13,7 @@ class SubscriptionBean : Serializable() {
     @JvmField var deduplication: Boolean? = null
     @JvmField var updateWhenConnectedOnly: Boolean? = null
     @JvmField var customUserAgent: String? = null
+    @JvmField var userAgentPresetMask: Int = -1
     @JvmField var autoUpdate: Boolean? = null
     @JvmField var autoUpdateDelay: Int? = null
     @JvmField var lastUpdated: Int? = null
@@ -30,6 +31,8 @@ class SubscriptionBean : Serializable() {
     @JvmField var nodeDns: String? = null
     @JvmField var autoAdoptNodeDns: Boolean? = null
     @JvmField var adoptedNodeDns: String? = null
+    @JvmField var legacyFilterMode: Int = 0
+    @JvmField var legacyFilterRegex: String = ""
 
     fun effectiveNodeDns(): String? {
         val manual = nodeDns?.trim()
@@ -41,7 +44,8 @@ class SubscriptionBean : Serializable() {
     }
 
     override fun serializeToBuffer(output: ByteBufferOutput) {
-        output.writeInt(2)
+        require(userAgentPresetMask in -1..15)
+        output.writeInt(if (userAgentPresetMask == -1) 4 else 5)
         output.writeInt(type ?: 0)
         output.writeString(link)
         output.writeBoolean(forceResolve ?: false)
@@ -53,8 +57,11 @@ class SubscriptionBean : Serializable() {
         output.writeInt(lastUpdated ?: 0)
         output.writeString(subscriptionUserinfo)
         output.writeString(nodeDns)
-        output.writeBoolean(autoAdoptNodeDns ?: false)
+        output.writeBoolean(autoAdoptNodeDns ?: true)
         output.writeString(adoptedNodeDns)
+        output.writeInt(legacyFilterMode)
+        output.writeString(legacyFilterRegex)
+        if (userAgentPresetMask >= 0) output.writeInt(userAgentPresetMask)
     }
 
     fun serializeForShare(output: ByteBufferOutput) {
@@ -64,11 +71,13 @@ class SubscriptionBean : Serializable() {
         output.writeBoolean(forceResolve ?: false)
         output.writeBoolean(deduplication ?: false)
         output.writeBoolean(updateWhenConnectedOnly ?: false)
-        output.writeString(customUserAgent)
+        // Older recipients understand only a custom UA, never a preset selection.
+        output.writeString(customUserAgent.takeIf { userAgentPresetMask <= 0 })
     }
 
     override fun deserializeFromBuffer(input: ByteBufferInput) {
         val version = input.readInt()
+        autoAdoptNodeDns = false // older private records did not opt in
         type = input.readInt()
         link = input.readString()
         forceResolve = input.readBoolean()
@@ -86,12 +95,19 @@ class SubscriptionBean : Serializable() {
         if (version >= 2) {
             nodeDns = input.readString()
             autoAdoptNodeDns = input.readBoolean()
-            adoptedNodeDns = input.readString()
+            val previousAdoption = input.readString()
+            // v2 did not require a node-scoped policy. Keep manual DNS and discard unproven adoption.
+            adoptedNodeDns = if (version >= 3) previousAdoption else ""
         }
+        legacyFilterMode = if (version >= 4) input.readInt() else 0
+        legacyFilterRegex = if (version >= 4) input.readString().orEmpty() else ""
+        userAgentPresetMask = if (version >= 5) input.readInt().also { require(it in 0..15) } else -1
+        io.nekohasekai.sagernet.group.LegacySubscriptionFilter.compile(legacyFilterMode, legacyFilterRegex)
     }
 
     fun deserializeFromShare(input: ByteBufferInput) {
         val version = input.readInt()
+        userAgentPresetMask = -1
         type = input.readInt()
         link = input.readString()
         forceResolve = input.readBoolean()
@@ -117,7 +133,7 @@ class SubscriptionBean : Serializable() {
         if (expiryDate == null) expiryDate = 0
         if (protocols == null) protocols = mutableListOf()
         if (nodeDns == null) nodeDns = ""
-        if (autoAdoptNodeDns == null) autoAdoptNodeDns = false
+        if (autoAdoptNodeDns == null) autoAdoptNodeDns = true
         if (adoptedNodeDns == null) adoptedNodeDns = ""
     }
 
@@ -131,6 +147,7 @@ class SubscriptionBean : Serializable() {
             deduplication == other.deduplication &&
             updateWhenConnectedOnly == other.updateWhenConnectedOnly &&
             customUserAgent == other.customUserAgent &&
+            userAgentPresetMask == other.userAgentPresetMask &&
             autoUpdate == other.autoUpdate &&
             autoUpdateDelay == other.autoUpdateDelay &&
             lastUpdated == other.lastUpdated &&
@@ -141,7 +158,8 @@ class SubscriptionBean : Serializable() {
             protocols == other.protocols &&
             nodeDns == other.nodeDns &&
             autoAdoptNodeDns == other.autoAdoptNodeDns &&
-            adoptedNodeDns == other.adoptedNodeDns
+            adoptedNodeDns == other.adoptedNodeDns &&
+            legacyFilterMode == other.legacyFilterMode && legacyFilterRegex == other.legacyFilterRegex
     }
 
     override fun hashCode(): Int {
@@ -152,6 +170,7 @@ class SubscriptionBean : Serializable() {
         result = 31 * result + (deduplication?.hashCode() ?: 0)
         result = 31 * result + (updateWhenConnectedOnly?.hashCode() ?: 0)
         result = 31 * result + (customUserAgent?.hashCode() ?: 0)
+        result = 31 * result + userAgentPresetMask
         result = 31 * result + (autoUpdate?.hashCode() ?: 0)
         result = 31 * result + (autoUpdateDelay?.hashCode() ?: 0)
         result = 31 * result + (lastUpdated?.hashCode() ?: 0)
@@ -163,6 +182,8 @@ class SubscriptionBean : Serializable() {
         result = 31 * result + (nodeDns?.hashCode() ?: 0)
         result = 31 * result + (autoAdoptNodeDns?.hashCode() ?: 0)
         result = 31 * result + (adoptedNodeDns?.hashCode() ?: 0)
+        result = 31 * result + legacyFilterMode
+        result = 31 * result + legacyFilterRegex.hashCode()
         return result
     }
 

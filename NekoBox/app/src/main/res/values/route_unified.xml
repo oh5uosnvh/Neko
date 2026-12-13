@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_reset_title">Restore default routes?</string>
+    <string name="route_reset_message">Add missing standard rules. Existing rules and their order will be kept.</string>
+    <string name="route_configured_rules">Configured %d rules</string>
+    <string name="route_quick_save_failed">Could not save outbound. Check the selected profile or custom rule action.</string>
+    <string name="route_edit_save_failed">Could not save the route.</string>
+    <style name="RouteCardElevated" parent="Widget.MaterialComponents.CardView">
+        <item name="cardElevation">@dimen/day_card_elevation</item>
+        <item name="cardCornerRadius">@dimen/ui_unified_card_radius</item>
+        <item name="strokeWidth">0dp</item>
+        <item name="cardBackgroundColor">@color/pre26_card_surface</item>
+    </style>
+</resources>

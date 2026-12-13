@@ -2,9 +2,13 @@ package io.nekohasekai.sagernet.fmt.shadowsocks
 
 import io.nekohasekai.sagernet.ktx.*
 import moe.matsuri.nb4a.SingBoxOptions
-import moe.matsuri.nb4a.utils.Util
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okio.ByteString.Companion.decodeBase64
+import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONObject
+
+private fun String.decodeShadowsocksBase64(): String =
+    requireNotNull(decodeBase64()) { "Invalid Shadowsocks Base64" }.utf8()
 
 fun ShadowsocksBean.fixPluginName() {
     if (plugin!!.startsWith("simple-obfs")) {
@@ -22,7 +26,7 @@ fun parseShadowsocks(url: String): ShadowsocksBean {
         if (link.username.isBlank()) { // fix justmysocks's shit link
             link = (("https://" + url.substringAfter("ss://")
                 .substringBefore("#")
-                .decodeBase64UrlSafe()).toHttpUrlOrNull()
+                .decodeShadowsocksBase64()).toHttpUrlOrNull()
                 ?: error("invalid jms link ${url.redactLink()}")
                     ).newBuilder().fragment(url.substringAfter("#", "")).build()
         }
@@ -41,7 +45,7 @@ fun parseShadowsocks(url: String): ShadowsocksBean {
             }
         }
 
-        val methodAndPswd = link.username.decodeBase64UrlSafe()
+        val methodAndPswd = link.username.decodeShadowsocksBase64()
 
         return ShadowsocksBean().apply {
             serverAddress = link.host
@@ -59,7 +63,7 @@ fun parseShadowsocks(url: String): ShadowsocksBean {
         if (v2Url.contains("#")) v2Url = v2Url.substringBefore("#")
 
         val link = ("https://" + v2Url.substringAfter("ss://")
-            .decodeBase64UrlSafe()).toHttpUrlOrNull() ?: error("invalid v2rayN link ${url.redactLink()}")
+            .decodeShadowsocksBase64()).toHttpUrlOrNull() ?: error("invalid v2rayN link ${url.redactLink()}")
 
         return ShadowsocksBean().apply {
             serverAddress = link.host
@@ -76,7 +80,8 @@ fun parseShadowsocks(url: String): ShadowsocksBean {
 
 fun ShadowsocksBean.toUri(): String {
 
-    val builder = linkBuilder().username(Util.b64EncodeUrlSafe("$method:$password"))
+    val encoded = "$method:$password".encodeUtf8().base64Url().trimEnd('=')
+    val builder = linkBuilder().username(encoded)
         .host(serverAddress!!)
         .port(serverPort!!)
 

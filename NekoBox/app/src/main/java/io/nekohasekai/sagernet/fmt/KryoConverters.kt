@@ -22,6 +22,7 @@ import io.nekohasekai.sagernet.fmt.v2ray.VMessBean
 import io.nekohasekai.sagernet.fmt.wireguard.WireGuardBean
 import io.nekohasekai.sagernet.ktx.Logs
 import moe.matsuri.nb4a.proxy.anytls.AnyTLSBean
+import io.nekohasekai.sagernet.fmt.shadowsocksr.ShadowsocksRBean
 import moe.matsuri.nb4a.proxy.config.ConfigBean
 import moe.matsuri.nb4a.proxy.neko.NekoBean
 import moe.matsuri.nb4a.proxy.shadowtls.ShadowTLSBean
@@ -30,6 +31,9 @@ import moe.matsuri.nb4a.utils.JavaUtil
 import java.io.ByteArrayOutputStream
 
 object KryoConverters {
+
+    @TypeConverter @JvmStatic fun xhttpDeserialize(bytes: ByteArray?): moe.matsuri.nb4a.proxy.xhttp.XhttpBean? =
+        if (JavaUtil.isEmpty(bytes)) null else deserialize(moe.matsuri.nb4a.proxy.xhttp.XhttpBean(), bytes)
 
     private val NULL = byteArrayOf()
 
@@ -131,6 +135,9 @@ object KryoConverters {
 
     @TypeConverter @JvmStatic fun shadowTLSDeserialize(bytes: ByteArray?): ShadowTLSBean? =
         if (JavaUtil.isEmpty(bytes)) null else deserialize(ShadowTLSBean(), bytes)
+
+    @TypeConverter @JvmStatic fun shadowsocksRDeserialize(bytes: ByteArray?): ShadowsocksRBean? =
+        if (JavaUtil.isEmpty(bytes)) null else deserialize(ShadowsocksRBean(), bytes)
 
     @TypeConverter @JvmStatic fun anyTLSDeserialize(bytes: ByteArray?): AnyTLSBean? =
         if (JavaUtil.isEmpty(bytes)) null else deserialize(AnyTLSBean(), bytes)

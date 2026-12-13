@@ -24,7 +24,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
-	"github.com/exclavenetwork/sing-juicity"
+	"github.com/dyhkwong/sing-juicity"
 	"github.com/gofrs/uuid/v5"
 )
 
@@ -68,7 +68,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if len(options.TLS.ALPN) == 0 {
 		options.TLS.ALPN = []string{"h3"}
 	}
-	tlsConfig, err := tls.NewSTDClient(ctx, logger, options.Server, *options.TLS)
+	tlsConfig, err := tls.NewSTDClient(ctx, options.Server, *options.TLS)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		if err != nil {
 			return nil, E.Cause(err, "decode pin cert sha256")
 		}
-		stdTLSConfig, _ := tlsConfig.STDConfig()
+		stdTLSConfig, err := tlsConfig.Config()
+		if err != nil {
+			return nil, E.Cause(err, "get TLS configuration for certificate pin")
+		}
 		stdTLSConfig.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
 			peerHash := certChainHash(rawCerts)
 			if !bytes.Equal(pinCertSha256, peerHash) {
@@ -108,16 +111,6 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		logger:  logger,
 		client:  client,
 	}, nil
-}
-
-var _ adapter.Lifecycle = (*Outbound)(nil)
-
-func (o *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
-	if stage != adapter.StartStateInitialize {
-		return nil
-	}
-	scope.Add(o.Close)
-	return nil
 }
 
 func (o *Outbound) Close() error {
@@ -168,17 +161,13 @@ func decodeCertSha256(raw string) ([]byte, error) {
 		base64.StdEncoding,
 		base64.RawStdEncoding,
 	}
-	var errs []error
 	for _, dec := range decoders {
 		decoded, err := dec.DecodeString(trimmed)
 		if err == nil && len(decoded) == sha256.Size {
 			return decoded, nil
 		}
-		if err != nil {
-			errs = append(errs, err)
-		}
 	}
-	return nil, E.Cause(E.Errors(errs...), "invalid 32-byte sha256 fingerprint")
+	return nil, E.New("invalid 32-byte sha256 fingerprint")
 }
 
 func certChainHash(rawCerts [][]byte) []byte {

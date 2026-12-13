@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Filter
 import android.widget.Filterable
+import androidx.activity.addCallback
 import androidx.annotation.UiThread
 import androidx.core.util.contains
 import androidx.core.util.set
@@ -35,6 +36,7 @@ import io.nekohasekai.sagernet.ktx.onMainDispatcher
 import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import io.nekohasekai.sagernet.utils.PackageCache
 import io.nekohasekai.sagernet.widget.ListListener
+import io.nekohasekai.sagernet.widget.useCardSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -76,21 +78,21 @@ class AppListActivity : ThemedActivity() {
             binding.itemicon.setImageDrawable(app.icon)
             binding.title.text = app.name
             binding.desc.text = "${app.packageName} (${app.uid})"
-            handlePayload(listOf(SWITCH))
+            bindSelection()
         }
 
-        fun handlePayload(payloads: List<String>) {
-            if (payloads.contains(SWITCH)) {
-                val selected = isProxiedApp(item)
-                binding.itemcheck.isChecked = selected
-            }
+        fun bindSelection() {
+            binding.bindAppSelection(item.packageName, isProxiedApp(item))
         }
 
         override fun onClick(v: View?) {
-            if (isProxiedApp(item)) proxiedUids.delete(item.uid) else proxiedUids[item.uid] = true
+            if (bindingAdapterPosition == RecyclerView.NO_POSITION) return
+            val uid = item.uid
+            if (isProxiedApp(item)) proxiedUids.delete(uid) else proxiedUids[uid] = true
+            bindSelection()
             DataStore.routePackages = apps.filter { isProxiedApp(it) }
                 .joinToString("\n") { it.packageName }
-            appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
+            appsAdapter.notifyUidChanged(uid)
         }
     }
 
@@ -110,13 +112,14 @@ class AppListActivity : ThemedActivity() {
         override fun onBindViewHolder(holder: AppViewHolder, position: Int) =
             holder.bind(filteredApps[position])
 
-        override fun onBindViewHolder(holder: AppViewHolder, position: Int, payloads: List<Any>) {
-            if (payloads.isNotEmpty()) {
-                @Suppress("UNCHECKED_CAST") holder.handlePayload(payloads as List<String>)
-                return
+        fun notifyUidChanged(uid: Int) {
+            filteredApps.forEachIndexed { index, app ->
+                if (app.uid == uid) notifyItemChanged(index, SWITCH)
             }
+        }
 
-            onBindViewHolder(holder, position)
+        override fun onBindViewHolder(holder: AppViewHolder, position: Int, payloads: List<Any>) {
+            if (SWITCH in payloads) holder.bindSelection() else onBindViewHolder(holder, position)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AppViewHolder =
@@ -190,6 +193,7 @@ class AppListActivity : ThemedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (ConfigurationEditorMotion.isEntry(this)) onBackPressedDispatcher.addCallback(this) { finish() }
 
         binding = LayoutAppListBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -213,6 +217,7 @@ class AppListActivity : ThemedActivity() {
         binding.list.layoutManager = LinearLayoutManager(this, RecyclerView.VERTICAL, false)
         binding.list.itemAnimator = DefaultItemAnimator()
         binding.list.adapter = appsAdapter
+        ConfigurationEditorMotion.contentReady(this)
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root, ListListener)
 
@@ -275,7 +280,7 @@ class AppListActivity : ThemedActivity() {
                     binding.list,
                     if (success) R.string.action_export_msg else R.string.action_export_err,
                     Snackbar.LENGTH_LONG
-                ).show()
+                ).useCardSurface().show()
                 return true
             }
 
@@ -289,21 +294,21 @@ class AppListActivity : ThemedActivity() {
                         DataStore.routePackages = apps
                         Snackbar.make(
                             binding.list, R.string.action_import_msg, Snackbar.LENGTH_LONG
-                        ).show()
+                        ).useCardSurface().show()
                         initProxiedUids(apps)
                         appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
                         return true
                     } catch (_: IllegalArgumentException) {
                     }
                 }
-                Snackbar.make(binding.list, R.string.action_import_err, Snackbar.LENGTH_LONG).show()
+                Snackbar.make(binding.list, R.string.action_import_err, Snackbar.LENGTH_LONG).useCardSurface().show()
             }
         }
         return super.onOptionsItemSelected(item)
     }
 
     override fun onSupportNavigateUp(): Boolean {
-        if (!super.onSupportNavigateUp()) finish()
+        if (ConfigurationEditorMotion.isEntry(this) || !super.onSupportNavigateUp()) finish()
         return true
     }
 

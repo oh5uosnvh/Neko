@@ -33,6 +33,11 @@ class AssetsActivity : ThemedActivity() {
     lateinit var layout: LayoutAssetsBinding
     lateinit var undoManager: UndoSnackbarManager<File>
 
+    override fun onStop() {
+        if (::undoManager.isInitialized) undoManager.flush()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 

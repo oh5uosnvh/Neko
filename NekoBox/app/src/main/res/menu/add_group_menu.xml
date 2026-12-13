@@ -2,6 +2,16 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
+        android:id="@+id/action_search_groups"
+        android:icon="@drawable/ic_baseline_search_24"
+        android:title="@string/search"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_duplicate_group_scan"
+        android:icon="@drawable/ic_duplicate_group_scan_24"
+        android:title="@string/duplicate_group_scan"
+        app:showAsAction="always" />
+    <item
         android:id="@+id/action_update_all"
         android:icon="@drawable/ic_baseline_update_24"
         android:title="@string/update_all_subscription"
@@ -10,5 +20,11 @@
         android:id="@+id/action_new_group"
         android:icon="@drawable/ic_av_playlist_add"
         android:title="@string/group_create"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_duplicate_group_delete_all"
+        android:icon="@drawable/ic_action_delete"
+        android:title="@string/duplicate_group_delete_all"
+        android:visible="false"
         app:showAsAction="always" />
 </menu>

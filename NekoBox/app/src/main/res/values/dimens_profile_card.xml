@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="profile_card_corner_radius">@dimen/ui_unified_card_radius</dimen>
+    <dimen name="profile_card_action_width">48dp</dimen>
+    <dimen name="profile_card_actions_width">144dp</dimen>
+    <dimen name="profile_card_actions_width_minus_one">96dp</dimen>
+    <dimen name="profile_card_title_row_height">56dp</dimen>
+    <!-- NekoPro's original textAppearanceSmall (before the explicit 18sp override). -->
+    <dimen name="profile_card_name_text_size">14sp</dimen>
+    <dimen name="profile_card_address_row_height">24dp</dimen>
+    <dimen name="profile_card_status_row_height">32dp</dimen>
+    <dimen name="profile_card_traffic_row_height">24dp</dimen>
+    <dimen name="profile_card_no_actions_width">8dp</dimen>
+</resources>
