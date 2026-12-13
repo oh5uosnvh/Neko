@@ -342,9 +342,17 @@ class BaseService {
                         if (runningGroupId >= 0L) {
                             val generation = data.generation
                             val targetSelectorGroupId = withContext(Dispatchers.IO) {
-                                SagerDatabase.proxyDao.getById(reason.profileId)?.let {
-                                    ProxyInstance(it).apply { buildConfigTmp() }.lastSelectorGroupId
-                                } ?: -1L
+                                try {
+                                    SagerDatabase.proxyDao.getById(reason.profileId)?.let {
+                                        ProxyInstance(it).apply { buildConfigTmp() }.lastSelectorGroupId
+                                    } ?: -1L
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    // Let normal startup report an invalid configuration instead of
+                                    // throwing from the selector shortcut on the service dispatcher.
+                                    -1L
+                                }
                             }
                             // Stop or a newer selection won while the config was being built.
                             if (generation != data.generation || reason.profileId != DataStore.selectedProxy) return@launch
