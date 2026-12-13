@@ -11,6 +11,8 @@ fi
 # shellcheck source=.github/scripts/ci-emulator-ui.sh
 source "$(dirname "$0")/ci-emulator-ui.sh"
 prepare_ci_ui_emulator "$ANDROID_SERIAL"
+# The URLTest overlap fixture requires a stable underlay, not an OS handover.
+prepare_ci_wifi_underlay "$ANDROID_SERIAL"
 
 if [[ ${NEKOPRO_ARM64_CANDIDATE:-false} == true ]]; then
   # Applies to every Gradle invocation below, including check-editor-perf.sh.

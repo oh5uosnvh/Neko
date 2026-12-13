@@ -36,6 +36,52 @@ prepare_ci_ui_emulator() {
     fi
 }
 
+# The overlap test exercises URLTest without an OS network handover. Use a
+# single transport on this disposable emulator and wait for its real default
+# route, rather than relying on the Wi-Fi toggle or emulator boot completion.
+prepare_ci_wifi_underlay() {
+    [[ ${GITHUB_ACTIONS:-} == true ]] || return 0
+    local serial=${1:-} dump default wifi= stable=0 previous= deadline
+    if [[ ! $serial =~ ^emulator-[0-9]+$ ]]; then
+        echo 'CI network isolation requires an explicit emulator serial.' >&2
+        return 1
+    fi
+    local -a emulator=(timeout 12s adb -s "$serial" shell)
+    if [[ $("${emulator[@]}" getprop ro.kernel.qemu | tr -d '\r') != 1 ]]; then
+        echo 'CI network isolation requires an Android emulator.' >&2
+        return 1
+    fi
+    "${emulator[@]}" svc wifi enable || return 1
+    "${emulator[@]}" svc data disable || return 1
+
+    deadline=$((SECONDS + 90))
+    while (( SECONDS < deadline )); do
+        dump=$("${emulator[@]}" dumpsys connectivity) || return 1
+        default=
+        wifi=
+        if [[ $dump =~ Active\ default\ network:\ ([0-9]+) ]]; then
+            default=${BASH_REMATCH[1]}
+            if rg -q "^[[:space:]]*NetworkAgentInfo\\{network\\{$default\\}.*Transports: WIFI Capabilities: (?:[A-Z0-9_]+&)*VALIDATED(?:&|[[:space:]]|\\])" <<< "$dump"; then
+                wifi=$default
+            fi
+        fi
+        if [[ -n $wifi ]]; then
+            if [[ $wifi != "$previous" ]]; then stable=0; fi
+            stable=$((stable + 1))
+            if (( stable >= 3 )); then
+                printf 'CI emulator %s: validated Wi-Fi is the stable default (netId=%s); mobile data disabled.\n' "$serial" "$wifi"
+                return 0
+            fi
+        else
+            stable=0
+        fi
+        previous=$wifi
+        sleep 1
+    done
+    printf 'No stable, validated Wi-Fi default on %s (last default netId=%s).\n' "$serial" "${default:-none}" >&2
+    return 1
+}
+
 capture_ui_focus() {
     local serial=$1
     [[ $serial =~ ^emulator-[0-9]+$ ]] || return 1
