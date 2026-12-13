@@ -10,6 +10,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalGroupDnsSourceTest {
+    @Test fun yamlExportKeepsImportedTextAndRejectsLinksJsonAndDnsSidecars() {
+        val yaml = "\uFEFF# keep comments and CRLF\r\n---\r\nproxies: []\r\nrules: [MATCH,DIRECT]\r\n"
+        assertEquals(yaml, GroupConfigSource.storedYaml(yaml))
+        val flow = "{proxies: [{type: socks5, server: node.example, port: 1080}]}"
+        assertEquals(flow, GroupConfigSource.storedYaml(flow))
+        listOf("", "socks5://node.example:1080#node", "c29ja3M1Oi8vbm9kZS5leGFtcGxlOjEwODA=",
+            "hosts: {node.example: 192.0.2.1}", "dns: {nameserver: [1.1.1.1]}",
+            "{\"outbounds\": []}", "{\"proxies\": []}", "[General]\ndns-server = 1.1.1.1")
+            .forEach { assertNull(it, GroupConfigSource.storedYaml(it)) }
+    }
+
     @Test fun scansWholeDnsAndIncludesMatchingProxyPolicyWithoutSelectingGlobalDefaults() {
         val tcp = "tcp://entry-resolver.example.test:8080"
         val source = requireNotNull(LocalGroupDnsSource.parse("""

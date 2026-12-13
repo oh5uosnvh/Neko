@@ -106,7 +106,7 @@ public class GroupHostsUiWiringTest {
         assertTrue(screen.contains("inflater.inflate(R.layout.layout_appbar, this, false)"));
         assertTrue(screen.contains("toolbar.setTitle(R.string.built_in_templates_title)"));
         assertTrue(screen.contains("showNavigationPopup(anchor)"));
-        assertTrue(screen.contains("listOf(Kind.CONFIG, Kind.REGION, Kind.FLAG, Kind.ORDER, Kind.FILTER, Kind.SCRIPT)"));
+        assertTrue(screen.contains("listOf(Kind.REGION, Kind.FLAG, Kind.ORDER, Kind.FILTER)"));
         assertTrue(screen.contains("ActivityResultContracts.OpenDocument()"));
         assertTrue(screen.contains("BuiltInTemplates.read(app, kind)"));
         assertTrue(screen.contains("BuiltInTemplates.save(app, kind, text)"));

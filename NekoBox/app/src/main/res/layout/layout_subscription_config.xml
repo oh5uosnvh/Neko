@@ -103,17 +103,6 @@
                 android:saveEnabled="false" />
         </io.nekohasekai.sagernet.ui.ConfigEditorPane>
 
-        <TextView
-            android:id="@+id/config_converting"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:accessibilityLiveRegion="polite"
-            android:maxLines="1"
-            android:text="@string/subscription_config_converting"
-            android:textColor="@color/surge_text_secondary"
-            android:textSize="14sp"
-            android:visibility="gone" />
     </FrameLayout>
 
     <View

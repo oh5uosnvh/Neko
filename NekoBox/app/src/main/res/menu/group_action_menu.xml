@@ -30,6 +30,10 @@
             <item
                 android:id="@+id/action_export_file"
                 android:title="@string/action_export_file" />
+            <item
+                android:id="@+id/action_quick_export_yaml"
+                android:title="@string/group_menu_export_yaml"
+                android:visible="false" />
         </menu>
     </item>
     <item

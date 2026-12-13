@@ -68,7 +68,7 @@ class GroupExportVisibilityTest {
         assertEquals(ids, loaded)
     }
 
-    @Test fun normalMenuRoutesEveryFormatThroughTheSameSelection() {
+    @Test fun linkExportsUseSelectionAndYamlExportsTheSource() {
         val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
             .flatMap { sequenceOf(it, File(it, "app"), File(it, "NekoBox/app")) }
             .map { File(it, "src/main/java/io/nekohasekai/sagernet/ui") }
@@ -77,18 +77,20 @@ class GroupExportVisibilityTest {
         val menu = fragment.substringAfter("private fun showTabGroupMenu(").substringBefore("fun dp(")
         assertTrue(menu.contains("source?.exportMatches(group.id, query, global)"))
         assertTrue(menu.contains("GroupExportSelection(group.id, matches, hiddenIds, hideFailed, blocked, ordered)"))
-        for (format in listOf("toClipboard", "toFile", "toYaml")) {
+        for (format in listOf("toClipboard", "toFile")) {
             assertTrue(fragment.contains("export { groupActions.$format(group.displayName(), it) }"))
         }
+        assertTrue(menu.contains("R.id.action_quick_export_yaml -> groupActions.toYaml(group.displayName(), group.id)"))
         val actions = File(root, "ConfigurationGroupActions.kt").readText()
-        val yaml = actions.substringAfter("private suspend fun buildYaml(").substringBefore("fun toClipboard(")
-        assertTrue(yaml.contains("val rows = profiles(selection)"))
-        assertTrue(yaml.contains("GroupYamlExport.visibleGroupFromSource("))
-        assertFalse(yaml.contains("stored?.content"))
-        assertTrue(yaml.contains("GroupDnsManagement.yamlOverrides(group, stored)"))
+        val yaml = actions.substringAfter("private suspend fun originalYaml(").substringBefore("fun toClipboard(")
+        assertTrue(yaml.contains("SubscriptionConfigStore.read(groupId)?.content?.let(GroupConfigSource::storedYaml)"))
+        assertFalse(actions.contains("GroupYamlExport"))
+        assertFalse(actions.contains("Kind.CONFIG"))
+        assertTrue(fragment.contains("groupActions.hasOriginalYaml(group.id)"))
+        assertTrue(fragment.contains("popup.setItemVisible(R.id.action_quick_export_yaml, true)"))
         assertTrue(actions.contains("openDocument(name, ExportFormat.LINKS, selection)"))
         assertTrue(actions.contains("profiles(pending.selection)"))
-        assertTrue(actions.contains("buildYaml(pending.selection)"))
+        assertTrue(actions.contains("originalYaml(pending.selection.groupId)"))
         assertTrue(actions.contains("selection.searchMatches != null || selection.orderedIds != null"))
         assertTrue(actions.contains("BuiltInTemplates.orderedIds(rows.map"))
         assertTrue(actions.contains("NodeCardOrderStore.awaitPending()"))

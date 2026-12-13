@@ -256,7 +256,7 @@ class AppRouteTrafficInstrumentedTest {
         } }
     }
 
-    @Test fun rebuildPublishesStoppedWindowAndUserCanCancelBeforeReconnect() {
+    @Test fun rebuildRestartsImmediatelyAfterTeardownAndPublishesNewVpn() {
         Node("restart").use { node -> withVpnFixture(node) { group, _ ->
             DataStore.selectedProxy = importNodes(group, node).single()
             withRunningVpn { activity ->
@@ -278,14 +278,6 @@ class AppRouteTrafficInstrumentedTest {
                     assertEquals("Unexpected service transition", state, next?.first)
                     return requireNotNull(next).second
                 }
-                fun restartToGap(): Long {
-                    SagerNet.reloadService()
-                    expect(BaseService.State.Stopping)
-                    val at = expect(BaseService.State.Stopped)
-                    assertFalse(service.isVpnEstablished)
-                    assertTrue(service.isRestartPending)
-                    return at
-                }
                 val networks = activity.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
                 fun activeVpn() = networks.activeNetwork?.takeIf { network ->
                     networks.getNetworkCapabilities(network)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
@@ -295,8 +287,11 @@ class AppRouteTrafficInstrumentedTest {
                 service.registerCallback(observer, 0)
                 try {
                     val before = service.serviceGeneration
-                    val off = restartToGap()
-                    assertTrue("Stopped window too short", expect(BaseService.State.Connecting) - off >= 550)
+                    SagerNet.reloadService()
+                    expect(BaseService.State.Stopping)
+                    val off = expect(BaseService.State.Stopped)
+                    assertTrue("Restart must not add the old 700 ms stopped delay",
+                        expect(BaseService.State.Connecting) - off < 650)
                     expect(BaseService.State.Connected)
                     assertTrue(service.isVpnEstablished)
                     assertNotEquals(before, service.serviceGeneration)
@@ -305,22 +300,14 @@ class AppRouteTrafficInstrumentedTest {
                     }
                     awaitMarker(18080, node.marker)
 
-                    restartToGap()
-                    val stoppedGeneration = service.serviceGeneration
-                    await("No visible off button to cancel the restart") { remaining ->
-                        onUi("cancel pending restart", remaining) {
-                            val toggle = activity.findViewById<View>(R.id.vpn_bar_toggle)
-                            val ready = toggle.isShown && toggle.isEnabled && !toggle.isSelected &&
-                                toggle.contentDescription == activity.getString(R.string.vpn_bar_cancel_restart)
-                            ready && toggle.performClick()
-                        }
-                    }
-                    expect(BaseService.State.Stopped) // cancellation acknowledged to bound clients
-                    assertNull("Canceled restart reconnected", events.poll(1600, TimeUnit.MILLISECONDS))
-                    assertEquals(stoppedGeneration, service.serviceGeneration)
+                    // An explicit Stop must still work after the fast reconnect.
+                    SagerNet.stopService()
+                    expect(BaseService.State.Stopping)
+                    expect(BaseService.State.Stopped)
                     assertFalse(service.isRestartPending)
                     assertFalse(service.isVpnEstablished)
-                    await("Android still reports a VPN after cancellation") { activeVpn() == null }
+                    assertNull("Explicit stop unexpectedly restarted", events.poll(1000, TimeUnit.MILLISECONDS))
+                    await("Android still reports a VPN after stop") { activeVpn() == null }
                 } finally { service.unregisterCallback(observer) }
             }
         } }

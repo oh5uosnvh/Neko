@@ -34,8 +34,6 @@ import io.nekohasekai.sagernet.database.SubscriptionBean
 import io.nekohasekai.sagernet.fmt.socks.SOCKSBean
 import io.nekohasekai.sagernet.group.SubscriptionConfigStore
 import io.nekohasekai.sagernet.group.RawUpdater
-import io.nekohasekai.sagernet.ktx.parseConfigNodeLinks
-import io.nekohasekai.sagernet.template.BuiltInTemplates
 import org.yaml.snakeyaml.Yaml
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.component.EditorTextActionWindow
@@ -212,82 +210,30 @@ class SubscriptionConfigPerformanceTest {
     }
 
     @Test
-    fun overflowConversionShowsStatusAndReopensSavedFormat() {
-        val links = "socks5://node.example:1080#sample\n"
-        val id = SagerDatabase.groupDao.createGroup(ProxyGroup(name = "Editor conversion", type = GroupType.BASIC))
-        val intent = SubscriptionConfigActivity.intent(app, id)
+    fun overflowOnlyOffersSearchAndWrapForImportedLinksAndYaml() {
+        val documents = listOf("socks5://node.example:1080#sample\n",
+            "proxies:\n  - {name: sample, type: socks5, server: node.example, port: 1080}\n")
+        val id = SagerDatabase.groupDao.createGroup(ProxyGroup(name = "Editor without conversion", type = GroupType.BASIC))
         try {
-            SubscriptionConfigStore.save(id, Base64.getEncoder().encodeToString(links.encodeToByteArray()), "editor-test")
-            var expected = links
-            for ((title, toYaml) in listOf(
-                R.string.subscription_config_convert_yaml to true,
-                R.string.subscription_config_convert_links to false,
-            )) {
-                ActivityScenario.launch<SubscriptionConfigActivity>(intent).use { scenario ->
+            for (document in documents) {
+                SubscriptionConfigStore.save(id, document, "editor-test")
+                ActivityScenario.launch<SubscriptionConfigActivity>(SubscriptionConfigActivity.intent(app, id)).use { scenario ->
                     lateinit var editor: CodeEditor
-                    lateinit var pane: View
-                    lateinit var status: TextView
-                    frame(scenario, "reopen saved editor format", { editor.isEditable && editor.text.toString() == expected }) {
-                        editor = it.findViewById(R.id.editor)
-                        pane = it.findViewById(R.id.config_editor_pane)
-                        status = it.findViewById(R.id.config_converting)
-                    }
-                    frame(scenario, "status replaces the shrunken editor", { status.isShown && !pane.isShown }) { activity ->
+                    frame(scenario, "original document is ready", {
+                        editor.isEditable && editor.text.toString() == document
+                    }) { editor = it.findViewById(R.id.editor) }
+                    scenario.onActivity { activity ->
                         val menu = activity.buildEditorOverflow(activity.findViewById<Toolbar>(R.id.toolbar))
-                        val visibleIds = (0 until menu.size()).map(menu::getItem).filter { it.isVisible }.map { it.itemId }
-                        assertEquals(setOf(R.id.action_config_search, R.id.action_config_wrap, R.id.action_config_convert),
-                            visibleIds.toSet())
-                        assertEquals(3, visibleIds.size)
-                        val action = menu.findItem(R.id.action_config_convert)
+                        val visible = (0 until menu.size()).map(menu::getItem).filter { it.isVisible }
+                        assertEquals(setOf(R.id.action_config_search, R.id.action_config_wrap), visible.map { it.itemId }.toSet())
+                        assertEquals(2, visible.size)
+                        assertTrue(visible.all { it.isEnabled })
                         val detect = activity.findViewById<View>(R.id.btn_extract_dns)
                         assertTrue(detect.isShown && detect.isEnabled)
-                        assertEquals(app.getString(title), action.title.toString())
-                        assertTrue(action.isEnabled && activity.onOptionsItemSelected(action))
+                        assertEquals(document, editor.text.toString())
                     }
-                    frame(scenario, "show converted document", {
-                        editor.isEditable && pane.isShown && !status.isShown && pane.alpha == 1f && pane.scaleX == 1f &&
-                            editor.historyActionEnabled(R.id.action_apply)
-                    }) { }
-                    val finished = CountDownLatch(1)
-                    scenario.onActivity { activity ->
-                        expected = editor.text.toString()
-                        if (toYaml) {
-                            val template = BuiltInTemplates.read(app, BuiltInTemplates.Kind.CONFIG)
-                            val root = Yaml().load<Map<String, Any?>>(expected)
-                            val templateRoot = Yaml().load<Map<String, Any?>>(template)
-                            assertEquals(templateRoot.keys, root.keys)
-                            assertEquals(templateRoot["dns"], root["dns"])
-                            assertEquals(templateRoot["rules"], root["rules"])
-                            assertEquals(templateRoot["rule-providers"], root["rule-providers"])
-                        }
-                        activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
-                            if (event == Lifecycle.Event.ON_DESTROY && activity.isFinishing) finished.countDown()
-                        })
-                        assertTrue(activity.findViewById<View>(R.id.action_apply).performClick())
-                    }
-                    if (!toYaml) runBlocking {
-                        val original = parseConfigNodeLinks(links).single()
-                        val converted = parseConfigNodeLinks(expected).single()
-                        assertEquals(original, converted)
-                        assertEquals(original.name, converted.name)
-                    }
-                    assertTrue("Converted document should save", finished.await(8, TimeUnit.SECONDS))
-                    assertEquals(expected, SubscriptionConfigStore.read(id)?.content)
-                    assertEquals(null, SagerDatabase.groupDao.getById(id)?.importedDnsYaml)
                 }
-            }
-            ActivityScenario.launch<SubscriptionConfigActivity>(intent).use { scenario ->
-                lateinit var editor: CodeEditor
-                assertNotNull(SubscriptionConfigStore.read(id)?.editorYaml)
-                frame(scenario, "reopen links with retained settings off-screen", {
-                    editor.isEditable && editor.text.toString() == expected
-                }) {
-                    editor = it.findViewById(R.id.editor)
-                }
-                scenario.onActivity { activity ->
-                    val detect = activity.findViewById<View>(R.id.btn_extract_dns)
-                    assertTrue(detect.isShown && detect.isEnabled)
-                }
+                assertEquals(document, SubscriptionConfigStore.read(id)?.content)
             }
         } finally {
             SubscriptionConfigStore.delete(id)

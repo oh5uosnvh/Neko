@@ -40,6 +40,7 @@ import io.nekohasekai.sagernet.fmt.toUniversalLink
 import io.nekohasekai.sagernet.group.DuplicateGroupScanner.Match
 import io.nekohasekai.sagernet.group.DuplicateGroupScanner.Member
 import io.nekohasekai.sagernet.group.GroupClipboardExport
+import io.nekohasekai.sagernet.group.SubscriptionConfigStore
 import io.nekohasekai.sagernet.group.GroupUpdater
 import io.nekohasekai.sagernet.group.GroupUpdater.UpdateState
 import io.nekohasekai.sagernet.ipinfo.NodeShareExport
@@ -850,11 +851,27 @@ class GroupFragment : ToolbarFragment(R.layout.layout_group),
         }
     }
 
+    private var pendingYamlGroupId: Long? = null
+    private val exportOriginalYaml = registerForActivityResult(ActivityResultContracts.CreateDocument("application/yaml")) { uri ->
+        val id = pendingYamlGroupId
+        pendingYamlGroupId = null
+        if (uri != null && id != null) lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val text = checkNotNull(SubscriptionConfigStore.read(id)?.content?.let(GroupConfigSource::storedYaml))
+                    checkNotNull(requireContext().contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(text) }
+                }
+                if (isAdded) showGroupExportResult(true, 0)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (isAdded) showGroupExportResult(false, 0) }
+        }
+    }
     private var pendingExportGroupId: Long? = null
     private var pendingExportOrderToken: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingYamlGroupId = savedInstanceState?.getLong("groupExport.yamlId")?.takeIf { it > 0L }
         pendingExportGroupId = savedInstanceState?.getLong(EXPORT_GROUP_STATE)?.takeIf { it > 0L }
         pendingExportOrderToken = savedInstanceState?.getString(EXPORT_ORDER_STATE)
         savedInstanceState?.let { state ->
@@ -869,6 +886,7 @@ class GroupFragment : ToolbarFragment(R.layout.layout_group),
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        pendingYamlGroupId?.let { outState.putLong("groupExport.yamlId", it) }
         pendingExportGroupId?.let { outState.putLong(EXPORT_GROUP_STATE, it) }
         pendingExportOrderToken?.let { outState.putString(EXPORT_ORDER_STATE, it) }
         outState.putBoolean(SEARCH_OPEN_STATE, searchState.isOpen)
@@ -1471,6 +1489,16 @@ class GroupFragment : ToolbarFragment(R.layout.layout_group),
                     openGroupExportDocument(menuGroup.id, menuGroup.displayName())
                 }
 
+                R.id.action_quick_export_yaml -> {
+                    if (pendingYamlGroupId != null) return false
+                    pendingYamlGroupId = menuGroup.id
+                    try { exportOriginalYaml.launch(groupExportFileName(menuGroup.displayName(), "yaml")) }
+                    catch (_: RuntimeException) {
+                        pendingYamlGroupId = null
+                        showGroupExportResult(false, 0)
+                    }
+                }
+
                 R.id.action_clear -> {
                     if (reviewOnly || !item.isEnabled) return false
                     MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.confirm)
@@ -1585,6 +1613,15 @@ class GroupFragment : ToolbarFragment(R.layout.layout_group),
                         GroupUpdater.updateStates.value[latest.id] == stateAtOpen &&
                         onGroupMenuItemClick(item, latest)
                 } as FlMenuPopup
+                val opened = optionsPopup
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val eligible = withContext(Dispatchers.IO) {
+                        SubscriptionConfigStore.read(current.id)?.content?.let(GroupConfigSource::storedYaml) != null
+                    }
+                    if (eligible && optionsPopup === opened && revision == menuRevision && boundGroup()?.id == current.id) {
+                        opened?.setItemVisible(R.id.action_quick_export_yaml, true)
+                    }
+                }
             }
         }
 

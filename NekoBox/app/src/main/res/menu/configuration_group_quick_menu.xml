@@ -8,7 +8,7 @@
             <menu>
                 <item android:id="@+id/action_quick_export_clipboard" android:title="@string/group_menu_export_clipboard" />
                 <item android:id="@+id/action_quick_export_file" android:title="@string/group_menu_export_file" />
-                <item android:id="@+id/action_quick_export_yaml" android:title="@string/group_menu_export_yaml" />
+                <item android:id="@+id/action_quick_export_yaml" android:visible="false" android:title="@string/group_menu_export_yaml" />
             </menu>
         </item>
         <item android:id="@+id/action_quick_replace_credentials" android:enabled="false" android:title="@string/group_replace_credentials" />

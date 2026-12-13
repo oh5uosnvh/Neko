@@ -1627,7 +1627,7 @@ class ConfigurationFragment @JvmOverloads constructor(
                     requireActivity() as AppCompatActivity, owner, group.id, ::valid)
                 R.id.action_quick_export_clipboard -> export { groupActions.toClipboard(group.displayName(), it) }
                 R.id.action_quick_export_file -> export { groupActions.toFile(group.displayName(), it) }
-                R.id.action_quick_export_yaml -> export { groupActions.toYaml(group.displayName(), it) }
+                R.id.action_quick_export_yaml -> groupActions.toYaml(group.displayName(), group.id)
                 R.id.action_quick_clear_group -> {
                     if (review == null) groupActions.clear(group)
                     else MaterialAlertDialogBuilder(context).setTitle(R.string.confirm)
@@ -1651,6 +1651,9 @@ class ConfigurationFragment @JvmOverloads constructor(
         eligibility = owner.lifecycleScope.launch {
             if (GroupCredentialStore.available(group.id) && tabGroupPopup === popup && valid()) {
                 popup.setItemEnabled(R.id.action_quick_replace_credentials, true)
+            }
+            if (groupActions.hasOriginalYaml(group.id) && tabGroupPopup === popup && valid()) {
+                popup.setItemVisible(R.id.action_quick_export_yaml, true)
             }
         }
     }

@@ -441,6 +441,21 @@ internal class FlMenuPopup(
         rows.addView(row(item), index, old.layoutParams)
     }
 
+    /** Reflect an asynchronous eligibility check while the popup is already open. */
+    fun setItemVisible(id: Int, visible: Boolean) {
+        val item = menu.findItem(id) ?: return
+        if (item.isVisible == visible) return
+        if (transitioning) {
+            anchor.postDelayed({ if (isShowing) setItemVisible(id, visible) }, 32)
+            return
+        }
+        item.isVisible = visible
+        val page = current ?: return
+        if ((0 until page.menu.size()).none { page.menu.getItem(it).itemId == id }) return
+        val replacement = buildPage(page.menu, page.title)
+        switchPages(replacement, forward = false)
+    }
+
     private fun row(item: MenuItem): View {
         val context = anchor.context
         val hasChildren = item.hasSubMenu()

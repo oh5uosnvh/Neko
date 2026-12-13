@@ -39,8 +39,7 @@ class BaseService {
         private var coreOwner: Interface? = null
         private var coreCleanupFailed = false
         private const val EXTRA_RESTART_TICKET = "restart_ticket"
-        // Keep a real stopped window between teardown and a requested restart.
-        private const val RESTART_STOPPED_GAP_MS = 700L
+        // Restart as soon as teardown completes; never add an artificial stopped window.
         private const val EXTRA_REASON = "reload_reason"
         private const val EXTRA_PROFILE_ID = "reload_profile_id"
 
@@ -441,14 +440,10 @@ class BaseService {
                     data.pendingRestart = false
                 }
 
-                // Keep the receiver registered while Stopped is visible. This is the explicit
-                // stop escape hatch for a queued restart and also makes the gap observable.
+                // CLOSE remains registered throughout teardown and the queued start delivery.
                 data.changeState(State.Stopped, msg ?: cleanup.exceptionOrNull()?.let {
                     "${getString(R.string.service_failed)}: ${Protocols.sanitizeErrorMessage(it.readableMessage)}"
                 })
-                if (data.pendingRestart && !data.destroyed && cleanup.isSuccess) {
-                    delay(RESTART_STOPPED_GAP_MS)
-                }
                 val shouldRestart = data.pendingRestart && !data.destroyed && cleanup.isSuccess &&
                     DataStore.serviceMode == serviceMode
                 if (shouldRestart) {
