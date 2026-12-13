@@ -11,8 +11,6 @@ fi
 # shellcheck source=.github/scripts/ci-emulator-ui.sh
 source "$(dirname "$0")/ci-emulator-ui.sh"
 prepare_ci_ui_emulator "$ANDROID_SERIAL"
-# The URLTest overlap fixture requires a stable underlay, not an OS handover.
-prepare_ci_wifi_underlay "$ANDROID_SERIAL"
 
 if [[ ${NEKOPRO_ARM64_CANDIDATE:-false} == true ]]; then
   # Applies to every Gradle invocation below, including check-editor-perf.sh.
@@ -64,7 +62,15 @@ extra+=,io.nekohasekai.sagernet.group.NodeFileSelectionInstrumentedTest
 extra+=,io.nekohasekai.sagernet.group.AppRouteTrafficInstrumentedTest
 extra+=,io.nekohasekai.sagernet.ui.RecentTaskVisibilityInstrumentedTest
 extra+=,io.nekohasekai.sagernet.ui.SelectionSwitchInstrumentedTest
-bash .github/scripts/check-editor-perf.sh "$1,$extra" || instrumentation_status=$?
+# Keep the overlap test on one transport; leave all its traffic assertions intact.
+if prepare_ci_wifi_underlay "$ANDROID_SERIAL"; then
+  bash .github/scripts/check-editor-perf.sh "$1,$extra" || instrumentation_status=$?
+else
+  instrumentation_status=1
+  evidence="${EDITOR_PERF_OUT:-${RUNNER_TEMP:-/tmp}/editor-perf}"
+  mkdir -p "$evidence"
+  timeout 12s adb -s "$ANDROID_SERIAL" shell dumpsys connectivity > "$evidence/underlay-preflight.txt" 2>&1 || :
+fi
 if (( instrumentation_status != 0 )); then
   evidence="${EDITOR_PERF_OUT:-${RUNNER_TEMP:-/tmp}/editor-perf}"
   mkdir -p "$evidence"

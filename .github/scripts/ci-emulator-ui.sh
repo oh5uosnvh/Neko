@@ -41,7 +41,8 @@ prepare_ci_ui_emulator() {
 # route, rather than relying on the Wi-Fi toggle or emulator boot completion.
 prepare_ci_wifi_underlay() {
     [[ ${GITHUB_ACTIONS:-} == true ]] || return 0
-    local serial=${1:-} dump default wifi= stable=0 previous= deadline
+    local serial=${1:-} dump default wifi= stable=0 previous= deadline line caps cellular
+    local agent='^[[:space:]]*NetworkAgentInfo\{network\{([0-9]+)\}.*Transports: ([A-Z_]+) Capabilities: ([A-Z0-9_&]+)'
     if [[ ! $serial =~ ^emulator-[0-9]+$ ]]; then
         echo 'CI network isolation requires an explicit emulator serial.' >&2
         return 1
@@ -59,13 +60,23 @@ prepare_ci_wifi_underlay() {
         dump=$("${emulator[@]}" dumpsys connectivity) || return 1
         default=
         wifi=
+        cellular=0
         if [[ $dump =~ Active\ default\ network:\ ([0-9]+) ]]; then
             default=${BASH_REMATCH[1]}
-            if rg -q "^[[:space:]]*NetworkAgentInfo\\{network\\{$default\\}.*Transports: WIFI Capabilities: (?:[A-Z0-9_]+&)*VALIDATED(?:&|[[:space:]]|\\])" <<< "$dump"; then
-                wifi=$default
-            fi
+            # The app requests the best non-VPN network, not just the system default.
+            # Wait until mobile data has actually lost its eligible network agent.
+            while IFS= read -r line; do
+                if [[ $line =~ $agent ]]; then
+                    caps="&${BASH_REMATCH[3]}&"
+                    if [[ ${BASH_REMATCH[1]} == "$default" && ${BASH_REMATCH[2]} == WIFI && $caps == *'&VALIDATED&'* ]]; then
+                        wifi=$default
+                    elif [[ ${BASH_REMATCH[2]} == CELLULAR && $caps == *'&INTERNET&'* && $caps == *'&NOT_RESTRICTED&'* && $caps == *'&NOT_VPN&'* ]]; then
+                        cellular=1
+                    fi
+                fi
+            done <<< "$dump"
         fi
-        if [[ -n $wifi ]]; then
+        if [[ -n $wifi && $cellular == 0 ]]; then
             if [[ $wifi != "$previous" ]]; then stable=0; fi
             stable=$((stable + 1))
             if (( stable >= 3 )); then
@@ -78,7 +89,7 @@ prepare_ci_wifi_underlay() {
         previous=$wifi
         sleep 1
     done
-    printf 'No stable, validated Wi-Fi default on %s (last default netId=%s).\n' "$serial" "${default:-none}" >&2
+    printf 'No stable Wi-Fi-only underlay on %s (last default netId=%s; eligible cellular=%s).\n' "$serial" "${default:-none}" "$cellular" >&2
     return 1
 }
 
