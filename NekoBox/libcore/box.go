@@ -7,6 +7,8 @@ import (
 	"io"
 	"libcore/device"
 	"log"
+	"net"
+	"net/http"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -25,6 +27,7 @@ import (
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
+	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/pause"
 )
@@ -347,6 +350,10 @@ func UrlTest(i *BoxInstance, link string, timeout int32) (latency int32, err err
 }
 
 func UrlTestCancellable(i *BoxInstance, link string, timeout int32, cancellation *LatencyCancellation) (latency int32, err error) {
+	return runURLTest(i, link, timeout, cancellation, false)
+}
+
+func runURLTest(i *BoxInstance, link string, timeout int32, cancellation *LatencyCancellation, control bool) (latency int32, err error) {
 	defer device.DeferPanicToError("box.UrlTest", func(err_ error) { err = err_ })
 	timeoutDur := time.Duration(timeout) * time.Millisecond
 	if timeoutDur <= 0 {
@@ -372,7 +379,32 @@ func UrlTestCancellable(i *BoxInstance, link string, timeout int32, cancellation
 			return 0, errors.New("URL test: missing outbound manager")
 		}
 	}
-	client := createProxyHttpClient(ctx, manager, timeoutDur)
+	var client *http.Client
+	if control && manager != nil {
+		out := probeOutbound(manager)
+		if selector, ok := out.(*group.Selector); ok {
+			out, _ = manager.Outbound(selector.Now())
+		}
+		if out == nil {
+			return 0, errors.New("URL test: missing selected outbound")
+		}
+		defer func() {
+			if errors.Is(err, context.Canceled) && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+				err = context.DeadlineExceeded
+			}
+			switch controlProbeResult(latency, err) {
+			case ControlProbeTimeout, ControlProbeReset, ControlProbeClosed:
+				if pool, ok := out.(interface{ ResetIdleConnections() }); ok && i.probeReady.Load() {
+					pool.ResetIdleConnections()
+				}
+			}
+		}()
+		client = newProbeHTTPClient(ctx, timeoutDur, func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return out.DialContext(ctx, network, M.ParseSocksaddr(addr))
+		})
+	} else {
+		client = createProxyHttpClient(ctx, manager, timeoutDur)
+	}
 	defer client.CloseIdleConnections()
 	return speedtest.UrlTestContext(ctx, client, link, speedtest.UrlTestStandard_RTT)
 }

@@ -203,30 +203,41 @@ func TestActiveURLTestSameNodeRecovery(t *testing.T) {
 	}
 }
 
-func TestActiveURLTestResetDiscardsHalfOpenAnyTLS(t *testing.T) {
-	a := newTrafficPeer(t)
-	box := activeTrafficBox(t, a)
-	if err := probeTraffic(box, 2500); err != nil {
-		t.Fatal(err)
-	}
-	a.mu.Lock()
-	for path := range a.conns {
-		path.blackhole.Store(true)
-	}
-	a.mu.Unlock()
-	before := a.accepted.Load()
-	if err := probeTraffic(box, 300); err == nil {
-		t.Fatal("blackholed old session unexpectedly answered")
-	}
-	if a.accepted.Load() != before {
-		t.Fatal("did not exercise the idle AnyTLS session")
-	}
-	box.Network().ResetNetwork() // only for an explicit physical network change
-	if err := probeTraffic(box, 2500); err != nil {
-		t.Fatalf("first new probe after network reset: %v", err)
-	}
-	if a.accepted.Load() <= before || a.requests.Load() != 4 {
-		t.Fatalf("no traffic on fresh physical session: accepted=%d requests=%d", a.accepted.Load(), a.requests.Load())
+func TestActiveURLTestResetsHalfOpenAnyTLSAfterProbeTimeout(t *testing.T) {
+	for _, androidTimer := range []bool{false, true} {
+		t.Run(map[bool]string{false: "native-deadline", true: "android-deadline"}[androidTimer], func(t *testing.T) {
+			a := newTrafficPeer(t)
+			box := activeTrafficBox(t, a)
+			link := "http://" + trafficHost + "/probe"
+			if got := box.MeasureControlLatency(link, 2500, nil); got < 0 {
+				t.Fatalf("initial probe: %d", got)
+			}
+			a.mu.Lock()
+			for path := range a.conns {
+				path.blackhole.Store(true)
+			}
+			a.mu.Unlock()
+			before := a.accepted.Load()
+			cancellation := NewLatencyCancellation()
+			budget := int32(300)
+			if androidTimer {
+				budget = 2500
+				timer := time.AfterFunc(300*time.Millisecond, cancellation.CancelForTimeout)
+				defer timer.Stop()
+			}
+			if got := box.MeasureControlLatency(link, budget, cancellation); got != ControlProbeTimeout {
+				t.Fatalf("blackholed pooled session: got %d, want timeout", got)
+			}
+			if a.accepted.Load() != before {
+				t.Fatal("did not exercise the pooled AnyTLS session")
+			}
+			if got := box.MeasureControlLatency(link, 2500, nil); got < 0 {
+				t.Fatalf("next control probe on the same node: %d", got)
+			}
+			if a.accepted.Load() <= before || a.requests.Load() != 4 {
+				t.Fatalf("no traffic on fresh physical session: accepted=%d requests=%d", a.accepted.Load(), a.requests.Load())
+			}
+		})
 	}
 }
 

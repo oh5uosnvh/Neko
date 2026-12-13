@@ -60,16 +60,20 @@ func UrlTestContext(ctx context.Context, client *http.Client, link string, stand
 		start := time.Now()
 		sample := req
 		var mu sync.Mutex
-		var firstByte time.Time
-		if standard != UrlTestStandard_RTT {
-			// Handshake modes retain their original first-byte endpoint.
-			trace := &httptrace.ClientTrace{GotFirstResponseByte: func() {
+		var requestWritten, firstByte time.Time
+		trace := &httptrace.ClientTrace{
+			WroteHeaders: func() {
+				mu.Lock()
+				requestWritten = time.Now()
+				mu.Unlock()
+			},
+			GotFirstResponseByte: func() {
 				mu.Lock()
 				firstByte = time.Now()
 				mu.Unlock()
-			}}
-			sample = req.WithContext(httptrace.WithClientTrace(ctx, trace))
+			},
 		}
+		sample = req.WithContext(httptrace.WithClientTrace(ctx, trace))
 		resp, err := client.Do(sample)
 		if err != nil {
 			return 0, err
@@ -79,20 +83,22 @@ func UrlTestContext(ctx context.Context, client *http.Client, link string, stand
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
+		mu.Lock()
 		if standard == UrlTestStandard_RTT {
 			if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+				mu.Unlock()
 				return 0, fmt.Errorf("URL test sample %d: HTTP %d", i+1, resp.StatusCode)
 			}
-			// The first request warms this private transport. Measure the
-			// second request through its final headers, including any redial
-			// if the endpoint could not keep the first connection alive.
-		} else {
-			mu.Lock()
-			if !firstByte.IsZero() {
-				end = firstByte
+			// The first request warms this private transport. Measure only the
+			// second request/response exchange, excluding connect and TLS setup.
+			if !requestWritten.IsZero() && !requestWritten.After(end) {
+				start = requestWritten
 			}
-			mu.Unlock()
 		}
+		if standard != UrlTestStandard_RTT && !firstByte.IsZero() {
+			end = firstByte
+		}
+		mu.Unlock()
 		elapsed = end.Sub(start)
 	}
 	return int32(elapsed.Milliseconds()), nil

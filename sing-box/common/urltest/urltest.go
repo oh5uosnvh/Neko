@@ -5,13 +5,13 @@ import (
 	"crypto/tls"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
-	"github.com/sagernet/sing/common"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/ntp"
@@ -95,14 +95,19 @@ func URLTest(ctx context.Context, link string, detour N.Dialer) (t uint16, err e
 		}
 	}
 
-	start := time.Now()
 	instance, err := detour.DialContext(ctx, "tcp", M.ParseSocksaddrHostPortStr(hostname, port))
 	if err != nil {
 		return
 	}
 	defer instance.Close()
-	if earlyConn, isEarlyConn := common.Cast[N.EarlyConn](instance); isEarlyConn && earlyConn.NeedHandshake() {
-		start = time.Now()
+	var requestWritten time.Time
+	var timingAccess sync.Mutex
+	trace := &httptrace.ClientTrace{
+		WroteHeaders: func() {
+			timingAccess.Lock()
+			requestWritten = time.Now()
+			timingAccess.Unlock()
+		},
 	}
 	req, err := http.NewRequest(http.MethodHead, link, nil)
 	if err != nil {
@@ -124,11 +129,18 @@ func URLTest(ctx context.Context, link string, detour N.Dialer) (t uint16, err e
 		Timeout: C.TCPTimeout,
 	}
 	defer client.CloseIdleConnections()
-	resp, err := client.Do(req.WithContext(ctx))
+	start := time.Now()
+	resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
 	if err != nil {
 		return
 	}
+	end := time.Now() // Final response headers, not an interim 1xx response.
 	resp.Body.Close()
-	t = uint16(time.Since(start) / time.Millisecond)
+	timingAccess.Lock()
+	if !requestWritten.IsZero() && !requestWritten.After(end) {
+		start = requestWritten
+	}
+	timingAccess.Unlock()
+	t = uint16(end.Sub(start) / time.Millisecond)
 	return
 }

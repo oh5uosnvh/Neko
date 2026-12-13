@@ -134,6 +134,14 @@ func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	return h.uotClient.ListenPacket(ctx, destination)
 }
 
+func (h *Outbound) InterfaceUpdated() {
+	h.ResetIdleConnections()
+}
+
+func (h *Outbound) ResetIdleConnections() {
+	h.client.ResetIdleSessions()
+}
+
 func (h *Outbound) Close() error {
 	return common.Close(h.client)
 }

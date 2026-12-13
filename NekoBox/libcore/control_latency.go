@@ -45,5 +45,8 @@ func controlProbeResult(ms int32, err error) int32 {
 }
 
 func (b *BoxInstance) MeasureControlLatency(link string, timeout int32, cancellation *LatencyCancellation) int32 {
-	return controlProbeResult(UrlTestCancellable(b, link, timeout, cancellation))
+	if b == nil {
+		return ControlProbeUnavailable
+	}
+	return controlProbeResult(runURLTest(b, link, timeout, cancellation, true))
 }

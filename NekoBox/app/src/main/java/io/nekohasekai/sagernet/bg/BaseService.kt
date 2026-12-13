@@ -278,7 +278,7 @@ class BaseService {
                                 val probeStart = SystemClock.elapsedRealtime()
                                 attempts++
                                 try {
-                                    latencyBlocking(cancellation::cancel) {
+                                    latencyBlocking(cancellation::cancel, onTimeout = cancellation::cancelForTimeout) {
                                         val remaining = budget.remainingOrZero()
                                         if (remaining == 0) ControlProbeFailure.TIMEOUT.code
                                         else box.measureControlLatency(url, remaining, cancellation)

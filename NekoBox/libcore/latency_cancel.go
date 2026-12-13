@@ -9,17 +9,24 @@ import (
 // Cancel also works if called before the native probe starts.
 type LatencyCancellation struct {
 	ctx    context.Context
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 }
 
 func NewLatencyCancellation() *LatencyCancellation {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	return &LatencyCancellation{ctx: ctx, cancel: cancel}
 }
 
 func (c *LatencyCancellation) Cancel() {
 	if c != nil && c.cancel != nil {
-		c.cancel()
+		c.cancel(context.Canceled)
+	}
+}
+
+// CancelForTimeout preserves the Android deadline when its timer fires first.
+func (c *LatencyCancellation) CancelForTimeout() {
+	if c != nil && c.cancel != nil {
+		c.cancel(context.DeadlineExceeded)
 	}
 }
 
