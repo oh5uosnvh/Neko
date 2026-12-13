@@ -9,7 +9,9 @@ import io.nekohasekai.sagernet.bg.ServiceNotification
 import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.fmt.buildConfig
 import io.nekohasekai.sagernet.fmt.tunnelInboundCount
-import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
+import io.nekohasekai.sagernet.ktx.Logs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
 
@@ -66,18 +68,20 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
                 "Unable to select configured profile ${profile.id}"
             }
         }
-        runOnDefaultDispatcher {
-            looper = service?.let { TrafficLooper(it.data, this) }
-            looper?.start()
+        looper = service?.let {
+            TrafficLooper(it.data, CoroutineScope(it.data.serviceScope.coroutineContext + Dispatchers.Default)).apply { start() }
         }
     }
 
     override fun close() {
+        val traffic = looper
+        looper = null
+        traffic?.cancelPolling()
         try {
-            runBlocking { looper?.stop() }
-        } finally {
-            looper = null
+            // Release the native TUN/listeners before persisting and broadcasting traffic totals.
             super.close()
+        } finally {
+            runCatching { runBlocking { traffic?.stop() } }.onFailure { Logs.w(it) }
         }
     }
 }

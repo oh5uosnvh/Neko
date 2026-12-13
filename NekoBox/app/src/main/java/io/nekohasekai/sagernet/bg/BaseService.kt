@@ -39,8 +39,6 @@ class BaseService {
         private var coreOwner: Interface? = null
         private var coreCleanupFailed = false
         private const val EXTRA_RESTART_TICKET = "restart_ticket"
-        // Keep a real stopped window between teardown and a requested restart.
-        private const val RESTART_STOPPED_GAP_MS = 700L
         private const val EXTRA_REASON = "reload_reason"
         private const val EXTRA_PROFILE_ID = "reload_profile_id"
 
@@ -343,16 +341,15 @@ class BaseService {
                         val runningGroupId = proxy.config.selectorGroupId
                         if (runningGroupId >= 0L) {
                             val generation = data.generation
-                            val ent = withContext(Dispatchers.IO) {
-                                SagerDatabase.proxyDao.getById(reason.profileId)
+                            val targetSelectorGroupId = withContext(Dispatchers.IO) {
+                                SagerDatabase.proxyDao.getById(reason.profileId)?.let {
+                                    ProxyInstance(it).apply { buildConfigTmp() }.lastSelectorGroupId
+                                } ?: -1L
                             }
-                            // Stop or a full rebuild won while the DAO lookup was suspended.
+                            // Stop or a newer selection won while the config was being built.
                             if (generation != data.generation || reason.profileId != DataStore.selectedProxy) return@launch
-                            val targetSelectorGroupId = ent?.let {
-                                ProxyInstance(it).apply { buildConfigTmp() }.lastSelectorGroupId
-                            } ?: -1L
                             if (data.state == State.Connected && data.proxy === proxy && proxy.isInitialized() &&
-                                ent != null && ReloadDecision.shouldSelectOnly(
+                                ReloadDecision.shouldSelectOnly(
                                     reason,
                                     proxy.lastSelectorGroupId.toString(),
                                     targetSelectorGroupId.toString()
@@ -421,13 +418,15 @@ class BaseService {
 
             val resetJob = data.detachNetwork()
             val stopping = data.serviceScope.launch(start = CoroutineStart.LAZY) {
+                val connecting = data.connectingJob
+                connecting?.cancel()
                 resetJob?.join()
-                data.connectingJob?.cancelAndJoin() // ensure stop connecting first
-                // Run blocking teardown off the main thread and make restart fail closed.
-                val pool = data.pluginPool
+                connecting?.join() // cannot close native resources while startup can still publish them
+                // Begin plugin termination before native close; don't serialize the two waits.
+                val pluginsStopped = data.pluginPool?.requestStop()
                 val cleanup = withContext(Dispatchers.IO) {
                     runCatching {
-                        try { killProcesses() } finally { pool?.closeAndJoin() }
+                        try { killProcesses() } finally { pluginsStopped?.join() }
                     }
                 }
                 data.pluginPool = null
@@ -441,14 +440,11 @@ class BaseService {
                     data.pendingRestart = false
                 }
 
-                // Keep the receiver registered while Stopped is visible. This is the explicit
-                // stop escape hatch for a queued restart and also makes the gap observable.
+                // Publish the real stop, then request the next start immediately. The CLOSE
+                // receiver stays registered until Android consumes (or we cancel) the ticket.
                 data.changeState(State.Stopped, msg ?: cleanup.exceptionOrNull()?.let {
                     "${getString(R.string.service_failed)}: ${Protocols.sanitizeErrorMessage(it.readableMessage)}"
                 })
-                if (data.pendingRestart && !data.destroyed && cleanup.isSuccess) {
-                    delay(RESTART_STOPPED_GAP_MS)
-                }
                 val shouldRestart = data.pendingRestart && !data.destroyed && cleanup.isSuccess &&
                     DataStore.serviceMode == serviceMode
                 if (shouldRestart) {

@@ -57,17 +57,23 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         suspend fun looper(onRestartCallback: (suspend () -> Unit)?) {
             var running = true
             val cmdName = File(cmd.first()).nameWithoutExtension
-            val exitChannel = Channel<Int>()
+            val exitChannel = Channel<Int>(capacity = 1)
+            fun watchProcess() {
+                val child = process
+                thread(name = "stderr-$cmdName", isDaemon = true) {
+                    streamLogger(child.errorStream) { Libcore.nekoLogPrintln("[$cmdName] $it") }
+                }
+                thread(name = "stdout-$cmdName", isDaemon = true) {
+                    streamLogger(child.inputStream) { Libcore.nekoLogPrintln("[$cmdName] $it") }
+                }
+                // Descendants can keep the stdout pipe open even after this child exits.
+                thread(name = "wait-$cmdName", isDaemon = true) {
+                    exitChannel.trySend(child.waitFor())
+                }
+            }
+            watchProcess()
             try {
                 while (true) {
-                    thread(name = "stderr-$cmdName") {
-                        streamLogger(process.errorStream) { Libcore.nekoLogPrintln("[$cmdName] $it") }
-                    }
-                    thread(name = "stdout-$cmdName") {
-                        streamLogger(process.inputStream) { Libcore.nekoLogPrintln("[$cmdName] $it") }
-                        // this thread also acts as a daemon thread for waitFor
-                        runBlocking { exitChannel.send(process.waitFor()) }
-                    }
                     val startTime = SystemClock.elapsedRealtime()
                     val exitCode = exitChannel.receive()
                     running = false
@@ -82,6 +88,7 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
                     Logs.i("restart process: ${Commandline.toString(cmd)} (last exit code: $exitCode)")
                     start()
                     running = true
+                    watchProcess()
                     onRestartCallback?.invoke()
                 }
             } catch (e: IOException) {
@@ -150,7 +157,7 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         }
     }
 
-    private fun stop(): Job {
+    internal fun requestStop(): Job {
         synchronized(stateLock) {
             isClosed = true
             cancel()
@@ -160,9 +167,9 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
 
     /** Marks the pool closed, cancels all supervisor coroutines, and joins cleanup on [scope]. */
     fun close(scope: CoroutineScope) {
-        val job = stop()
+        val job = requestStop()
         scope.launch { job.join() }
     }
 
-    suspend fun closeAndJoin() = stop().join()
+    suspend fun closeAndJoin() = requestStop().join()
 }

@@ -33,13 +33,13 @@ class TrafficLooper(
     private val idMap = mutableMapOf<Long, TrafficUpdater.TrafficLooperData>()
     private val tagMap = mutableMapOf<String, TrafficUpdater.TrafficLooperData>()
 
+    internal fun cancelPolling() { job?.cancel() }
+
     suspend fun stop() {
-        val runningJob = job
+        cancelPolling()
+        // Native stats are independent of the TUN. Join before taking the final snapshot.
+        job?.join()
         job = null
-        runningJob?.cancel()
-        withTimeoutOrNull(2000L) {
-            runningJob?.join()
-        }
         if (!DataStore.profileTrafficStatistics) return
         val snapshots = synchronized(stateLock) {
             idMap.mapValues { (_, v) -> v.tx to v.rx }
@@ -126,7 +126,7 @@ class TrafficLooper(
             secondaryTags = listOf(TAG_DIRECT),
         )
 
-        while (sc.isActive) {
+        while (currentCoroutineContext().isActive) {
             proxy = data.proxy
             if (proxy == null) {
                 delay(delayMs)
@@ -201,7 +201,7 @@ class TrafficLooper(
                     }.chunked(TRAFFIC_BATCH_SIZE).toList()
                 }
             }
-            if (!sc.isActive) return
+            currentCoroutineContext().ensureActive()
 
             val speed = SpeedDisplayData(
                 mainTxRate,
