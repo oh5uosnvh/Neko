@@ -137,7 +137,7 @@ class RemoteRouteConfigTest {
         val outboundTags = outbounds.map { it["tag"]?.asString }
         assertEquals(outbounds.size, outboundTags.toSet().size)
         assertNotEquals("missing-outbound", nestedRelay["detour"].asString)
-        assertNotEquals("missing-outbound", innerRelay["detour"].asString)
+        assertNotEquals("missing-outbound", innerFront["detour"].asString)
         assertNotEquals("missing-outbound", secondRelay["detour"].asString)
         assertEquals("Outer", selector["default"].asString)
         for (tag in listOf("Front", "Relay", "Exit", "Inner", "Outer", "Second outer")) {
