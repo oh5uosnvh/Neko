@@ -112,23 +112,21 @@ fun buildConfig(
     val selectorNames = hashSetOf(TAG_PROXY, TAG_DIRECT, TAG_BYPASS, TAG_BLOCK)
     val group = environment.group(proxy.groupId)
 
-    fun ProxyEntity.resolveChainInternal(visited: MutableSet<Long> = hashSetOf()): MutableList<ProxyEntity> {
-        if (!visited.add(id)) {
-            Logs.w("Detected proxy chain cycle at profile $id, breaking cycle")
-            return mutableListOf()
-        }
+    fun ProxyEntity.resolveChainInternal(ancestors: Set<Long> = emptySet()): MutableList<ProxyEntity> {
+        check(id !in ancestors) { "Circular proxy chain reference: $id" }
         val bean = requireBean()
-        if (bean is ChainBean) {
-            val beans = environment.profiles(bean.proxies!!)
-            val beansMap = beans.associateBy { it.id }
-            val beanList = ArrayList<ProxyEntity>()
-            for (proxyId in bean.proxies!!) {
-                val item = beansMap[proxyId] ?: continue
-                beanList.addAll(item.resolveChainInternal(HashSet(visited)))
-            }
-            return beanList.asReversed()
+        if (bean !is ChainBean) return mutableListOf(this)
+        val ids = bean.proxies.orEmpty()
+        check(ids.isNotEmpty()) { "Empty proxy chain: $id" }
+        val profiles = environment.profiles(ids).associateBy { it.id }
+        val path = ancestors + id
+        // Preserve the official per-ChainBean reversal. The fix above expands
+        // each child in UI order, so nested reversal now produces one correct
+        // end-to-end exit-to-entry path without duplicate or lost hops.
+        return ids.flatMapTo(ArrayList()) { memberId ->
+            val member = checkNotNull(profiles[memberId]) { "Missing proxy chain member: $memberId" }
+            member.resolveChainInternal(path)
         }
-        return mutableListOf(this)
     }
 
     fun selectorName(name_: String): String {
@@ -146,13 +144,12 @@ fun buildConfig(
         val thisGroup = environment.group(groupId)
         val frontProxy = thisGroup?.frontProxy?.takeIf { it > 0 && it != id }?.let { environment.profile(it) }
         val landingProxy = thisGroup?.landingProxy?.takeIf { it > 0 && it != id }?.let { environment.profile(it) }
-        val visited = hashSetOf<Long>()
-        val list = resolveChainInternal(visited)
+        val list = resolveChainInternal().asReversed().toMutableList()
         if (frontProxy != null) {
-            list.addAll(frontProxy.resolveChainInternal(HashSet(visited)))
+            list.add(frontProxy)
         }
         if (landingProxy != null) {
-            list.addAll(0, landingProxy.resolveChainInternal(HashSet(visited)))
+            list.addAll(0, landingProxy.resolveChainInternal(setOf(id)))
         }
         return list
     }
@@ -339,7 +336,6 @@ fun buildConfig(
             var pastEntity: ProxyEntity? = null
             val externalChainMap = LinkedHashMap<Int, ProxyEntity>()
             externalIndexMap.add(IndexEntity(externalChainMap))
-            val chainOutbounds = ArrayList<SingBoxOption>()
 
             // chainTagOut: v2ray outbound tag for this chain
             var chainTagOut = ""
@@ -356,6 +352,12 @@ fun buildConfig(
                     groupHostsCache.getOrPut(entityGroup.id) { environment.groupHosts(entityGroup) }
                 val sourceBean = proxyEntity.requireBean()
                 val external = proxyEntity.needExternal()
+                check(!external || index == profileList.lastIndex || sourceBean.canMapping()) {
+                    "Proxy chain member cannot be forwarded by its plugin: ${proxyEntity.id}"
+                }
+                check(sourceBean !is ConfigBean || sourceBean.type != 0) {
+                    "Full configurations cannot be used as proxy chain members: ${proxyEntity.id}"
+                }
                 // ⇆ only changes the persisted card. Build from the logical protocol settings;
                 // the runtime dial target is chosen independently of address persistence.
                 val logicalBean = if (forExport) GroupHostMapping.forPublicExport(sourceBean) else GroupHostMapping.forBuild(sourceBean)
@@ -366,7 +368,7 @@ fun buildConfig(
                 // profile2 (in) (global)   tag g-(id)
                 // profile1                 tag (chainTag)-(id)
                 // profile0 (out)           tag (chainTag)-(id) / single: "proxy"
-                var tagOut = "$chainTag-${proxyEntity.id}"
+                var tagOut = "$chainTag-$index-${proxyEntity.id}"
 
                 // needGlobal: can only contain one?
                 var needGlobal = false
@@ -401,7 +403,12 @@ fun buildConfig(
                     }
                 }
 
-                val existingGlobalTag = if (needGlobal) globalOutbounds[proxyEntity.id] else null
+                val existingGlobalTag = if (needGlobal && chainId == proxyEntity.id) globalOutbounds[proxyEntity.id] else null
+                if (needGlobal && chainId != proxyEntity.id) {
+                    // A chain hop must own its detour. Reusing the standalone node
+                    // outbound lets another chain overwrite this chain's gateway.
+                    tagOut = "$chainTag-$index-${proxyEntity.id}"
+                }
                 if (existingGlobalTag != null) {
                     tagOut = existingGlobalTag
                 } else {
@@ -412,7 +419,7 @@ fun buildConfig(
 
                     // selector human readable name
                     if (buildSelector && index == 0) {
-                        tagOut = selectorName(bean.displayName())
+                        tagOut = selectorName(entity.requireBean().displayName())
                     }
                 }
 
@@ -425,7 +432,13 @@ fun buildConfig(
                             outbound = tagOut
                         })
                     } else {
-                        pastOutbound._hack_config_map["detour"] = tagOut
+                        // The selected hop owns its route even after customOutboundJson is merged.
+                        val previousTransform = pastOutbound.transformSerializedMap
+                        val upstreamTag = tagOut
+                        pastOutbound.transformSerializedMap = java.util.function.Consumer { map ->
+                            previousTransform?.accept(map)
+                            map["detour"] = upstreamTag
+                        }
                     }
                 } else {
                     // index == 0 means last profile in chain / not chain
@@ -437,7 +450,9 @@ fun buildConfig(
                     if (existingGlobalTag != null) {
                         return@forEachIndexed
                     }
-                    globalOutbounds[proxyEntity.id] = tagOut
+                    if (chainId == proxyEntity.id) {
+                        globalOutbounds[proxyEntity.id] = tagOut
+                    }
                 }
 
                 if (external) {
@@ -615,7 +630,7 @@ fun buildConfig(
                             type = "direct"
                             listen = LOCALHOST
                             listen_port = mappingPort
-                            tag = "$chainTag-mapping-${proxyEntity.id}"
+                            tag = "$chainTag-mapping-$index-${proxyEntity.id}"
 
                             override_address = textAliasTarget ?: bean.serverAddress
                             override_port = bean.serverPort
@@ -644,10 +659,12 @@ fun buildConfig(
                 }
 
                 val isEndpoint = currentOutbound is Endpoint || customType == "wireguard"
-                if (!external && !isNonDialerCustom && groupHosts.isNotEmpty()) {
-                    currentOutbound.transformSerializedMap = java.util.function.Consumer {
-                        applyTextAliasDialTargets(it, groupHosts, isEndpoint)
+                val generatedTag = tagOut
+                currentOutbound.transformSerializedMap = java.util.function.Consumer { map ->
+                    if (!external && !isNonDialerCustom && groupHosts.isNotEmpty()) {
+                        applyTextAliasDialTargets(map, groupHosts, isEndpoint)
                     }
+                    map["tag"] = generatedTag
                 }
                 if (isEndpoint) {
                     if (endpoints == null) endpoints = mutableListOf()
@@ -655,7 +672,6 @@ fun buildConfig(
                 } else {
                     outbounds.add(currentOutbound)
                 }
-                chainOutbounds.add(currentOutbound)
                 pastOutbound = currentOutbound
                 pastEntity = proxyEntity
             }

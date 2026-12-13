@@ -137,7 +137,7 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
-      NEKOPRO_ARM64_CANDIDATE: ${{ github.ref == 'refs/heads/feat/cardstyle-73-arm64' || github.ref == 'refs/heads/feat/mg14-routing-candidate' || github.ref == 'refs/heads/feat/starifly-native-core' || github.ref == 'refs/heads/feat/urltest-recovery-rtt' }}
+      NEKOPRO_ARM64_CANDIDATE: ${{ github.ref == 'refs/heads/feat/cardstyle-73-arm64' || github.ref == 'refs/heads/feat/mg14-routing-candidate' || github.ref == 'refs/heads/feat/starifly-native-core' || github.ref == 'refs/heads/feat/urltest-recovery-rtt' || github.ref == 'refs/heads/feat/chain-routing-integrity' }}
     permissions:
       contents: write
       actions: read

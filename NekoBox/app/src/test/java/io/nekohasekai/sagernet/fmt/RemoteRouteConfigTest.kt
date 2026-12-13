@@ -61,6 +61,91 @@ class RemoteRouteConfigTest {
         return JsonParser.parseString(result.config).asJsonObject
     }
 
+    @Test fun nestedChainsPreserveDialOrderAndGeneratedDetoursOverCustomJson() {
+        val group = ProxyGroup(id = 55, isSelector = true)
+        fun node(id: Long, name: String, address: String, custom: String = "") =
+            ProxyEntity(id = id, groupId = group.id).putBean(TrojanBean().apply {
+                this.name = name
+                serverAddress = address
+                serverPort = 443
+                password = "fixture"
+                security = "tls"
+                type = "ws"
+                customOutboundJson = custom
+                initializeDefaultValues()
+            })
+        val front = node(101, "Front", "front.example")
+        val relay = node(102, "Relay", "relay.example", "{\"tag\":\"wrong\",\"detour\":\"missing-outbound\"}")
+        val exit = node(103, "Exit", "exit.example")
+        val inner = ProxyEntity(id = 201, groupId = group.id).putBean(
+            io.nekohasekai.sagernet.fmt.internal.ChainBean().apply {
+                name = "Inner"
+                proxies = mutableListOf(front.id, relay.id)
+                initializeDefaultValues()
+            },
+        )
+        val sharedInner = ProxyEntity(id = 204, groupId = group.id).putBean(
+            io.nekohasekai.sagernet.fmt.internal.ChainBean().apply {
+                name = "Shared inner"
+                proxies = mutableListOf(front.id, relay.id)
+                initializeDefaultValues()
+            },
+        )
+        val outer = ProxyEntity(id = 202, groupId = group.id).putBean(
+            io.nekohasekai.sagernet.fmt.internal.ChainBean().apply {
+                name = "Outer"
+                proxies = mutableListOf(inner.id, exit.id)
+                initializeDefaultValues()
+            },
+        )
+        val otherExit = node(104, "Other exit", "other.example")
+        val secondOuter = ProxyEntity(id = 203, groupId = group.id).putBean(
+            io.nekohasekai.sagernet.fmt.internal.ChainBean().apply {
+                name = "Second outer"
+                proxies = mutableListOf(sharedInner.id, otherExit.id)
+                initializeDefaultValues()
+            },
+        )
+        val environment = Environment(group, emptyList()).apply {
+            nodes = listOf(front, relay, exit, otherExit, inner, sharedInner, outer, secondOuter)
+        }
+        val root = JsonParser.parseString(buildConfig(outer, environment = environment).config).asJsonObject
+        val outbounds = root.getAsJsonArray("outbounds").map { it.asJsonObject }
+        fun outbound(tag: String) = outbounds.single { it["tag"]?.asString == tag }
+        val selector = outbounds.single { it["type"]?.asString == "selector" && it["tag"]?.asString == "proxy" }
+        val nestedFront = outbound("Outer")
+        val nestedFrontTag = nestedFront["detour"].asString
+        val nestedRelay = outbound(nestedFrontTag)
+        val nestedRelayTag = nestedRelay["detour"].asString
+        val nestedExit = outbound(nestedRelayTag)
+        val innerFront = outbound("Inner")
+        val innerRelay = outbound(innerFront["detour"].asString)
+        val secondFront = outbound("Second outer")
+        val secondRelayTag = secondFront["detour"].asString
+        val secondRelay = outbound(secondRelayTag)
+        val secondExit = outbound(secondRelay["detour"].asString)
+        assertEquals("exit.example", nestedFront["server"].asString)
+        assertEquals("relay.example", nestedRelay["server"].asString)
+        assertEquals("front.example", nestedExit["server"].asString)
+        assertEquals("relay.example", innerFront["server"].asString)
+        assertEquals("front.example", innerRelay["server"].asString)
+        assertEquals("other.example", secondFront["server"].asString)
+        assertEquals("relay.example", secondRelay["server"].asString)
+        assertEquals("front.example", secondExit["server"].asString)
+        assertTrue(nestedRelayTag != secondRelayTag)
+        assertNotEquals("wrong", nestedRelay["tag"].asString)
+        val outboundTags = outbounds.map { it["tag"]?.asString }
+        assertEquals(outbounds.size, outboundTags.toSet().size)
+        assertNotEquals("missing-outbound", nestedRelay["detour"].asString)
+        assertNotEquals("missing-outbound", innerRelay["detour"].asString)
+        assertNotEquals("missing-outbound", secondRelay["detour"].asString)
+        assertEquals("Outer", selector["default"].asString)
+        for (tag in listOf("Front", "Relay", "Exit", "Inner", "Outer", "Second outer")) {
+            assertTrue("selector misses $tag", selector["outbounds"].asJsonArray.any { it.asString == tag })
+        }
+        assertEquals("proxy", root.getAsJsonObject("route")["final"].asString)
+    }
+
     @Test fun rev24SniffModesPreserveDestinationOverrideAndDnsHijackPriority() {
         for (service in listOf(Key.MODE_PROXY, Key.MODE_VPN)) for (mode in 0..2) {
             val env = Environment(ProxyGroup(id = 31), emptyList()).apply {

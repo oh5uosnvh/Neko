@@ -9,6 +9,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.bg.proto.UrlTest
 import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.ProxyGroup
 import io.nekohasekai.sagernet.database.SagerDatabase
@@ -129,6 +130,75 @@ class ChainSettingsInstrumentedTest {
                         assertEquals(18765, last.get(2, TimeUnit.SECONDS).toInt())
                         assertEquals(ids, profiles.getById(chainId)?.chainBean?.proxies)
                         assertNotNull(profiles.getById(ids[1]))
+                    }
+                }
+            }
+        } finally {
+            workers.shutdownNow()
+            profiles.deleteByGroup(group.id)
+            groups.deleteGroup(group)
+        }
+    }
+
+    @Test fun nestedChainUsesAllThreeHopsDespiteCustomTagAndDetour() {
+        val groups = SagerDatabase.groupDao
+        val profiles = SagerDatabase.proxyDao
+        val group = ProxyGroup(name = "chain-nested-fixture")
+        group.id = groups.createGroup(group)
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val workers = Executors.newFixedThreadPool(8)
+        try {
+            ServerSocket(0, 1, loopback).use { front ->
+                ServerSocket(0, 1, loopback).use { relay ->
+                    ServerSocket(0, 1, loopback).use { exit ->
+                        listOf(front, relay, exit).forEach { it.soTimeout = 8000 }
+                        fun forward(server: ServerSocket, next: ServerSocket) = workers.submit {
+                            server.accept().use { incoming ->
+                                incoming.soTimeout = 8000
+                                check(acceptSocks(incoming) == next.localPort)
+                                Socket(loopback, next.localPort).use { upstream ->
+                                    upstream.soTimeout = 8000
+                                    val upload = workers.submit {
+                                        incoming.getInputStream().copyTo(upstream.getOutputStream())
+                                    }
+                                    try {
+                                        upstream.getInputStream().copyTo(incoming.getOutputStream())
+                                    } finally {
+                                        upload.cancel(true)
+                                    }
+                                }
+                            }
+                        }
+                        val first = forward(front, relay)
+                        val middle = forward(relay, exit)
+                        val last = workers.submit {
+                            exit.accept().use { socket ->
+                                socket.soTimeout = 8000
+                                check(acceptSocks(socket) == 18765)
+                                repeat(2) {
+                                    check(httpHeader(socket.getInputStream()).startsWith("GET /nested-probe "))
+                                    socket.getOutputStream().write("HTTP/1.1 204 No Content\r\n\r\n".toByteArray())
+                                    socket.getOutputStream().flush()
+                                }
+                            }
+                        }
+                        fun hop(name: String, server: ServerSocket) = ProxyEntity(groupId = group.id).putBean(SOCKSBean().apply {
+                            this.name = name
+                            serverAddress = "127.0.0.1"
+                            serverPort = server.localPort
+                            initializeDefaultValues()
+                            if (server == relay) customOutboundJson = """{"tag":"wrong-relay","detour":"missing-outbound"}"""
+                        })
+                        fun chain(name: String, ids: List<Long>) = ProxyEntity(groupId = group.id).putBean(ChainBean().apply {
+                            this.name = name
+                            proxies = ids.toMutableList()
+                            initializeDefaultValues()
+                        })
+                        val ids = profiles.insertAndGetIds(listOf(hop("Front", front), hop("Relay", relay), hop("Exit", exit)))
+                        val inner = profiles.insertAndGetIds(listOf(chain("Inner", ids.take(2)))).single()
+                        val outer = chain("Outer", listOf(inner, ids.last()))
+                        assertTrue(runBlocking { UrlTest("http://127.0.0.1:18765/nested-probe", 5000).doTest(outer) } >= 0)
+                        listOf(last, middle, first).forEach { it.get(3, TimeUnit.SECONDS) }
                     }
                 }
             }
