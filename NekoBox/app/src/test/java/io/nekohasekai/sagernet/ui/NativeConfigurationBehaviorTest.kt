@@ -201,9 +201,11 @@ class NativeConfigurationBehaviorTest {
         val section = source.substringAfter("private fun showTabGroupMenu").substringBefore("private var pendingLatencyRequest")
         val dispatch = section.substringAfter("onItem = action@").substringBefore("onDismissed =")
         assertTrue(dispatch.indexOf("if (!valid()) return@action false") in 0 until dispatch.indexOf("when (item.itemId)"))
-        for ((id, method) in listOf("clipboard" to "toClipboard", "file" to "toFile", "yaml" to "toYaml")) {
+        for ((id, method) in listOf("clipboard" to "toClipboard", "file" to "toFile")) {
             assertTrue(dispatch.contains("R.id.action_quick_export_$id -> export { groupActions.$method(group.displayName(), it) }"))
         }
+        assertTrue(dispatch.contains("R.id.action_quick_export_yaml -> groupActions.toYaml(group.displayName(), group.id)"))
+        assertTrue(section.contains("groupActions.hasOriginalYaml(group.id) && tabGroupPopup === popup && valid()"))
         assertTrue(dispatch.contains("R.id.action_quick_replace_credentials -> showGroupCredentialSheet("))
         assertTrue(section.contains("GroupCredentialStore.available(group.id) && tabGroupPopup === popup && valid()"))
         assertTrue(section.contains("GroupExportSelection(group.id, matches, hiddenIds, hideFailed, blocked, ordered)"))
@@ -227,6 +229,7 @@ class NativeConfigurationBehaviorTest {
         assertEquals("menu", submenu.tagName)
         assertEquals(listOf("action_quick_export_clipboard", "action_quick_export_file", "action_quick_export_yaml"),
             children(submenu).map(::id))
+        assertEquals("false", children(submenu).last().getAttribute("android:visible"))
         assertEquals(listOf("action_quick_clear_group", "action_quick_delete_group"), children(sections[4]).map(::id))
     }
 }
