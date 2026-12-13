@@ -1,5 +1,6 @@
 package io.nekohasekai.sagernet.group
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -13,6 +14,45 @@ class SubscriptionConfigStoreTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    @Test
+    fun onlyActualYamlQualifiesAndClassificationLeavesEveryByteIntact() {
+        val source = "\uFEFF# keep me  \r\n---\r\nproxies:\r\n  - {name: '测试🙂', type: socks5, server: node.example, port: 1080}\r\n# no final newline"
+        assertArrayEquals(source.encodeToByteArray(), OriginalYamlSource.find(source)?.encodeToByteArray())
+        assertEquals("{proxies: []}", OriginalYamlSource.find("{proxies: []}"))
+        for (notYaml in listOf(
+            "", "socks5://node.example:1080#sample", "c29ja3M1Oi8vbm9kZS5leGFtcGxlOjEwODA=",
+            "{\"proxies\":[]}", "{\"outbounds\":[]}", "proxies: [", "proxies: null", "dns: {}",
+            "[Interface]\nPrivateKey = sample", "# proxies: []\n<not-yaml>",
+        )) assertNull(notYaml, OriginalYamlSource.find(notYaml))
+    }
+
+    @Test
+    fun originalIsIndependentOfEditsAndRollsBackWithSnapshotButNotAcrossAFeedChange() {
+        val store = SubscriptionConfigFileStore(tempFolder.newFolder())
+        val original = "\uFEFF# original\r\nproxies: []\r\n"
+        val links = "socks5://node.example:1080#edited"
+        val generatedView = "# working view\nproxies: []\n"
+        store.save(1, original, "test-client", originalYaml = OriginalYamlSource.find(original))
+        val remote = checkNotNull(store.read(1))
+        assertEquals(original, remote.originalYaml)
+        store.save(1, links, SubscriptionConfigFileStore.LOCAL_EDIT_USER_AGENT,
+            editorYaml = generatedView, originalYaml = remote.originalYaml)
+        val edited = checkNotNull(store.read(1))
+        assertEquals(generatedView, edited.configurationText)
+        assertArrayEquals(original.encodeToByteArray(), edited.originalYaml?.encodeToByteArray())
+        store.save(1, links, "test-client", originalYaml = OriginalYamlSource.find(links))
+        assertNull(store.read(1)?.originalYaml)
+        store.restore(1, edited)
+        assertEquals(original, store.read(1)?.originalYaml)
+        assertEquals(edited.updatedAtMs, store.read(1)?.updatedAtMs)
+        store.save(2, generatedView, SubscriptionConfigFileStore.LOCAL_EDIT_USER_AGENT)
+        store.save(3, original, SubscriptionConfigStore.IMPORT_USER_AGENT) // Clipboard has no file provenance.
+        assertNull(store.read(2)?.originalYaml)
+        assertNull(store.read(3)?.originalYaml)
+        store.delete(1)
+        assertNull(store.read(1))
+    }
 
     @Test
     fun roundTripsExactSourceAndRollsBackWithoutDeletingImportedHosts() {
@@ -100,6 +140,23 @@ class SubscriptionConfigStoreTest {
         store.save(7, "new\n", "local-edit")
         assertEquals("new\n", store.read(7)?.content)
         assertTrue(store.isLocalEdit(7))
+    }
+
+    @Test
+    fun legacySnapshotsExposeOnlyRecognizableSubscriptionYaml() {
+        val directory = tempFolder.newFolder("legacy-yaml")
+        val yaml = "\uFEFF# keep\r\nproxies: []\r\n"
+        val store = SubscriptionConfigFileStore(directory)
+        for ((index, userAgent) in listOf("clash-meta", "content-uri", "imported", "local-edit", "").withIndex()) {
+            val id = index + 1L
+            directory.resolve("group_$id.conf").writeText(yaml)
+            directory.resolve("group_$id.meta.json").writeText("userAgent=$userAgent\nupdatedAtMs=15\n")
+            val snapshot = checkNotNull(store.read(id))
+            assertEquals(yaml, snapshot.content)
+            assertEquals(yaml.takeIf { index < 2 }, snapshot.originalYaml)
+            store.restore(id, snapshot)
+            assertEquals(snapshot.originalYaml, store.read(id)?.originalYaml)
+        }
     }
 
     @Test

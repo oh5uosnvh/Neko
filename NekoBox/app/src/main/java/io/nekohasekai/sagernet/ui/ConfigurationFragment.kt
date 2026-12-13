@@ -209,6 +209,7 @@ class ConfigurationFragment @JvmOverloads constructor(
     private val tabLongPressBindings = java.util.WeakHashMap<View, QuickLongPress>()
     internal var tabGroupPopup: FlMenuPopup? = null
         private set
+    private var tabGroupMenuLoad: Job? = null
     private val groupActions = ConfigurationGroupActions(this)
     private var searchQueryText = ""
     private var searchResultsAdapter: GroupFragment.ConfigurationAdapter? = null
@@ -413,6 +414,7 @@ class ConfigurationFragment @JvmOverloads constructor(
         duplicatePickerLoad = null
         duplicateGroupPicker?.cancelImmediately()
         duplicateGroupPicker = null
+        tabGroupMenuLoad?.cancel()
         tabGroupPopup?.cancelImmediately()
         dismissReviewPopup()
         duplicateCleanupDialog?.dismiss()
@@ -652,6 +654,7 @@ class ConfigurationFragment @JvmOverloads constructor(
         if (restoringPager || groupSelection.pendingId != null) return
         val id = adapter.groupList.getOrNull(position)?.id ?: return
         resultAnchor = null
+        tabGroupMenuLoad?.cancel()
         tabGroupPopup?.cancelImmediately()
         groupPillMotion?.finish()
         pageTransition?.request(id)
@@ -905,6 +908,7 @@ class ConfigurationFragment @JvmOverloads constructor(
             pageTransition?.isActive != false || !adapter.containsItem(profile.groupId)) return
         val rows = getCurrentGroupFragment()?.adapter ?: return
         if (!rows.hasCurrentSearchResult()) return
+        tabGroupMenuLoad?.cancel()
         tabGroupPopup?.cancelImmediately()
         groupPillMotion?.finish()
         cancelSelectedCardJump()
@@ -1164,6 +1168,7 @@ class ConfigurationFragment @JvmOverloads constructor(
         if (hidden) {
             settleNodeUndo()
             groupActions.close()
+            tabGroupMenuLoad?.cancel()
             tabGroupPopup?.cancelImmediately()
             groupPillMotion?.finish()
             if (view != null && pageTransition != null) {
@@ -1197,6 +1202,7 @@ class ConfigurationFragment @JvmOverloads constructor(
     override fun onStop() {
         settleNodeUndo()
         groupActions.close()
+        tabGroupMenuLoad?.cancel()
         tabGroupPopup?.cancelImmediately()
         duplicatePickerLoad?.cancel()
         duplicatePickerLoad = null
@@ -1583,6 +1589,7 @@ class ConfigurationFragment @JvmOverloads constructor(
             adapter.containsItem(group.id) && if (review == null) !isBrowsingDuplicates else
                 isCurrentReviewTarget(review) && group.id in duplicateGroupIds
         if (!valid()) return
+        tabGroupMenuLoad?.cancel()
         tabGroupPopup?.cancelImmediately()
         val context = requireContext()
 
@@ -1608,47 +1615,59 @@ class ConfigurationFragment @JvmOverloads constructor(
             }
         }
 
-        val menu = PopupMenu(anchor.context, anchor).apply { inflate(R.menu.configuration_group_quick_menu) }.menu
         val owner = viewLifecycleOwner
-        var eligibility: Job? = null
-        lateinit var popup: FlMenuPopup
-        popup = FlMenuPopup(anchor, menu, onItem = action@{ item ->
-            if (!valid()) return@action false
-            when (item.itemId) {
-                R.id.action_quick_edit_group -> context.startActivity(
-                    Intent(context, GroupSettingsActivity::class.java)
-                        .putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group.id)
-                )
-                R.id.action_quick_edit_config -> openSubscriptionConfigFromMainMenu(group.id)
-                R.id.action_quick_jump_group -> groupActions.openGroup(group.id)
-                R.id.action_quick_replace_credentials -> showGroupCredentialSheet(
-                    requireActivity() as AppCompatActivity, owner, group.id, ::valid)
-                R.id.action_quick_export_clipboard -> export { groupActions.toClipboard(group.displayName(), it) }
-                R.id.action_quick_export_file -> export { groupActions.toFile(group.displayName(), it) }
-                R.id.action_quick_export_yaml -> export { groupActions.toYaml(group.displayName(), it) }
-                R.id.action_quick_clear_group -> {
-                    if (review == null) groupActions.clear(group)
-                    else MaterialAlertDialogBuilder(context).setTitle(R.string.confirm)
-                        .setMessage(R.string.clear_profiles_message)
-                        .setPositiveButton(R.string.yes) { _, _ -> if (valid()) clearGroupNodes(group.id, review) }
-                        .setNegativeButton(android.R.string.cancel, null).show()
-                }
-                R.id.action_quick_delete_group -> MaterialAlertDialogBuilder(context).setTitle(R.string.confirm)
-                    .setMessage(R.string.delete_group_prompt)
-                    .setPositiveButton(R.string.yes) { _, _ -> if (valid()) groupActions.delete(group) }
-                    .setNegativeButton(android.R.string.cancel, null).show()
-                else -> return@action false
+        tabGroupMenuLoad = owner.lifecycleScope.launch {
+            val yamlRevision = withContext(Dispatchers.IO) {
+                io.nekohasekai.sagernet.group.SubscriptionConfigStore.read(group.id)?.takeIf {
+                    it.originalYaml != null
+                }?.updatedAtMs
             }
-            true
-        }, onBeforeItem = null, onCancelled = null, onDismissed = {
-            eligibility?.cancel()
-            if (tabGroupPopup === popup) tabGroupPopup = null
-        })
-        tabGroupPopup = popup
-        popup.show()
-        eligibility = owner.lifecycleScope.launch {
-            if (GroupCredentialStore.available(group.id) && tabGroupPopup === popup && valid()) {
-                popup.setItemEnabled(R.id.action_quick_replace_credentials, true)
+            if (!valid()) return@launch
+            val menu = PopupMenu(anchor.context, anchor).apply { inflate(R.menu.configuration_group_quick_menu) }.menu
+            menu.findItem(R.id.action_quick_export_yaml).isVisible = yamlRevision != null
+            var eligibility: Job? = null
+            lateinit var popup: FlMenuPopup
+            popup = FlMenuPopup(anchor, menu, onItem = action@{ item ->
+                if (!valid()) return@action false
+                when (item.itemId) {
+                    R.id.action_quick_edit_group -> context.startActivity(
+                        Intent(context, GroupSettingsActivity::class.java)
+                            .putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group.id)
+                    )
+                    R.id.action_quick_edit_config -> openSubscriptionConfigFromMainMenu(group.id)
+                    R.id.action_quick_jump_group -> groupActions.openGroup(group.id)
+                    R.id.action_quick_replace_credentials -> showGroupCredentialSheet(
+                        requireActivity() as AppCompatActivity, owner, group.id, ::valid)
+                    R.id.action_quick_export_clipboard -> export { groupActions.toClipboard(group.displayName(), it) }
+                    R.id.action_quick_export_file -> export { groupActions.toFile(group.displayName(), it) }
+                    R.id.action_quick_export_yaml -> {
+                        val revision = yamlRevision ?: return@action false
+                        groupActions.toOriginalYaml(group.displayName(), group.id, revision)
+                    }
+                    R.id.action_quick_clear_group -> {
+                        if (review == null) groupActions.clear(group)
+                        else MaterialAlertDialogBuilder(context).setTitle(R.string.confirm)
+                            .setMessage(R.string.clear_profiles_message)
+                            .setPositiveButton(R.string.yes) { _, _ -> if (valid()) clearGroupNodes(group.id, review) }
+                            .setNegativeButton(android.R.string.cancel, null).show()
+                    }
+                    R.id.action_quick_delete_group -> MaterialAlertDialogBuilder(context).setTitle(R.string.confirm)
+                        .setMessage(R.string.delete_group_prompt)
+                        .setPositiveButton(R.string.yes) { _, _ -> if (valid()) groupActions.delete(group) }
+                        .setNegativeButton(android.R.string.cancel, null).show()
+                    else -> return@action false
+                }
+                true
+            }, onBeforeItem = null, onCancelled = null, onDismissed = {
+                eligibility?.cancel()
+                if (tabGroupPopup === popup) tabGroupPopup = null
+            })
+            tabGroupPopup = popup
+            popup.show()
+            eligibility = owner.lifecycleScope.launch {
+                if (GroupCredentialStore.available(group.id) && tabGroupPopup === popup && valid()) {
+                    popup.setItemEnabled(R.id.action_quick_replace_credentials, true)
+                }
             }
         }
     }

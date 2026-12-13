@@ -84,37 +84,19 @@
         android:visibility="gone"
         app:indicatorColor="?colorPrimary" />
 
-    <FrameLayout
+    <io.nekohasekai.sagernet.ui.ConfigEditorPane
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:clipToPadding="false">
 
-        <io.nekohasekai.sagernet.ui.ConfigEditorPane
-            android:id="@+id/config_editor_pane"
+        <io.nekohasekai.sagernet.ui.ConfigCodeEditor
+            android:id="@+id/editor"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clipToPadding="false">
-
-            <io.nekohasekai.sagernet.ui.ConfigCodeEditor
-                android:id="@+id/editor"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:importantForAutofill="no"
-                android:saveEnabled="false" />
-        </io.nekohasekai.sagernet.ui.ConfigEditorPane>
-
-        <TextView
-            android:id="@+id/config_converting"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:accessibilityLiveRegion="polite"
-            android:maxLines="1"
-            android:text="@string/subscription_config_converting"
-            android:textColor="@color/surge_text_secondary"
-            android:textSize="14sp"
-            android:visibility="gone" />
-    </FrameLayout>
+            android:importantForAutofill="no"
+            android:saveEnabled="false" />
+    </io.nekohasekai.sagernet.ui.ConfigEditorPane>
 
     <View
         android:layout_width="match_parent"

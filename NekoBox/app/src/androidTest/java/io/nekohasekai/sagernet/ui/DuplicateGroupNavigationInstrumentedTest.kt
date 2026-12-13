@@ -396,18 +396,23 @@ class DuplicateGroupNavigationInstrumentedTest {
                     clickRowControl(scenario, R.id.duplicate_group_detail_list, family.copies[copy],
                         R.id.group_jump, "round $step detail")
                     awaitBrowse(scenario, family, family.copies[copy], initial)
-                    if (step == 0) scenario.onActivity { host ->
-                        val page = requireNotNull(findConfig(host))
-                        val tab = requireNotNull(page.tabLayout.getTabAt(page.groupPager.currentItem)).view
-                        if (Build.VERSION.SDK_INT >= 26) assertNull(tab.tooltipText)
-                        assertTrue(tab.performLongClick())
-                        val popup = requireNotNull(page.tabGroupPopup)
-                        assertTrue(popup.isShowing)
-                        val menuLabels = arrayListOf<View>()
-                        popup.contentView.findViewsWithText(menuLabels, host.getText(R.string.configuration_edit_group),
-                            View.FIND_VIEWS_WITH_TEXT)
-                        assertTrue(menuLabels.isNotEmpty())
-                        popup.cancelImmediately()
+                    if (step == 0) {
+                        scenario.onActivity { host ->
+                            val page = requireNotNull(findConfig(host))
+                            val tab = requireNotNull(page.tabLayout.getTabAt(page.groupPager.currentItem)).view
+                            if (Build.VERSION.SDK_INT >= 26) assertNull(tab.tooltipText)
+                            assertTrue(tab.performLongClick())
+                        }
+                        await(scenario, "quick group menu after original YAML lookup") { host ->
+                            val popup = findConfig(host)?.tabGroupPopup ?: return@await false
+                            if (!popup.isShowing) return@await false
+                            val menuLabels = arrayListOf<View>()
+                            popup.contentView.findViewsWithText(menuLabels, host.getText(R.string.configuration_edit_group),
+                                View.FIND_VIEWS_WITH_TEXT)
+                            if (menuLabels.isEmpty()) return@await false
+                            popup.cancelImmediately()
+                            true
+                        }
                     }
                     scenario.onActivity { host ->
                         assertTrue(findConfig(host)!!.requireView().findViewById<View>(R.id.native_topbar_jump).performClick())

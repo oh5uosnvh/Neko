@@ -9,11 +9,8 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.database.*
 import io.nekohasekai.sagernet.group.GroupClipboardExport
-import io.nekohasekai.sagernet.group.GroupDnsManagement
-import io.nekohasekai.sagernet.group.GroupYamlExport
 import io.nekohasekai.sagernet.group.SubscriptionConfigStore
 import io.nekohasekai.sagernet.ktx.*
-import io.nekohasekai.sagernet.template.BuiltInTemplates
 import io.nekohasekai.sagernet.widget.DurableUndoSnackbar
 import kotlinx.coroutines.*
 import java.io.Writer
@@ -53,68 +50,72 @@ internal class GroupExportSelection(
 
 /** Stable-ID commands for the tab being held, never DataStore.currentGroup(). */
 internal class ConfigurationGroupActions(private val host: ConfigurationFragment) {
-    private enum class ExportFormat(val extension: String) { LINKS("TXT"), YAML("yaml") }
-    private data class PendingExport(val selection: GroupExportSelection, val format: ExportFormat)
+    private sealed interface PendingExport {
+        data class Links(val selection: GroupExportSelection) : PendingExport
+        data class OriginalYaml(val groupId: Long, val revision: Long) : PendingExport
+    }
 
     private var pendingExport: PendingExport? = null
-    private var preparedYaml: GroupYamlExport.Result? = null
     private val busy = mutableSetOf<Long>()
     private var undo: DurableUndoSnackbar? = null
-    private val file = host.registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) {
-        onDocument(it, ExportFormat.LINKS)
-    }
-    private val yamlFile = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/yaml")) {
-        onDocument(it, ExportFormat.YAML)
-    }
-
-    private fun onDocument(uri: Uri?, format: ExportFormat) {
-        val pending = pendingExport?.takeIf { it.format == format } ?: return
-        val prepared = preparedYaml
+    private val file = host.registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val pending = pendingExport as? PendingExport.Links ?: return@registerForActivityResult
         pendingExport = null
-        preparedYaml = null
-        if (uri == null) return
-        launchExport {
-            if (format == ExportFormat.LINKS) {
-                writeDocument(uri) { writer ->
-                    nodeLinks(profiles(pending.selection)).forEachIndexed { index, link ->
-                        if (index > 0) writer.append('\n')
-                        writer.write(link)
-                    }
-                }
-            } else {
-                val yaml = prepared ?: buildYaml(pending.selection)
-                if (prepared != null) {
-                    writeYaml(uri, yaml)
-                } else {
-                    // Process recreation restores the selection, not the rendered YAML.
-                    confirmYaml(yaml) { launchExport { writeYaml(uri, yaml) } }
+        if (uri != null) launchExport {
+            writeDocument(uri) { writer ->
+                nodeLinks(profiles(pending.selection)).forEachIndexed { index, link ->
+                    if (index > 0) writer.append('\n')
+                    writer.write(link)
                 }
             }
+        }
+    }
+    private val yamlFile = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/yaml")) { uri ->
+        val pending = pendingExport as? PendingExport.OriginalYaml ?: return@registerForActivityResult
+        pendingExport = null
+        if (uri != null) launchExport {
+            val original = withContext(Dispatchers.IO) {
+                check(SagerDatabase.groupDao.getById(pending.groupId) != null)
+                // Refuse to substitute a different source after refresh or picker recreation.
+                val stored = SubscriptionConfigStore.read(pending.groupId)
+                checkNotNull(stored?.takeIf { it.updatedAtMs == pending.revision }?.originalYaml)
+            }
+            writeDocument(uri) { it.write(original) }
         }
     }
 
     fun restoreState(state: Bundle?) {
         state ?: return
         val id = state.getLong("native.group.export").takeIf { it > 0L } ?: return
-        val format = if (state.getBoolean("native.group.export.yaml")) ExportFormat.YAML else ExportFormat.LINKS
+        if (state.getBoolean("native.group.export.yaml")) {
+            val revision = state.getLong("native.group.export.revision").takeIf { it > 0L } ?: return
+            pendingExport = PendingExport.OriginalYaml(id, revision)
+            return
+        }
         val keywords = state.getStringArrayList("native.group.export.blocked") ?: return
-        val selection = GroupExportSelection(
+        pendingExport = PendingExport.Links(GroupExportSelection(
             id, state.getLongArray("native.group.export.matches"),
             state.getLongArray("native.group.export.pendingDeletion")?.toSet().orEmpty(),
             state.getBoolean("native.group.export.hideFailed"), keywords,
-        )
-        pendingExport = PendingExport(selection, format)
+        ))
     }
 
     fun saveState(state: Bundle) {
-        pendingExport?.let {
-            val selection = it.selection
-            state.putLong("native.group.export", selection.groupId)
-            state.putBoolean("native.group.export.yaml", it.format == ExportFormat.YAML)
-            state.putLongArray("native.group.export.matches", selection.searchMatches)
-            state.putLongArray("native.group.export.pendingDeletion", selection.pendingDeletionIds.toLongArray())
-            state.putBoolean("native.group.export.hideFailed", selection.hideFailed)
-            state.putStringArrayList("native.group.export.blocked", ArrayList(selection.blockedKeywords))
+        when (val pending = pendingExport) {
+            is PendingExport.OriginalYaml -> {
+                state.putLong("native.group.export", pending.groupId)
+                state.putBoolean("native.group.export.yaml", true)
+                state.putLong("native.group.export.revision", pending.revision)
+            }
+            is PendingExport.Links -> {
+                val selection = pending.selection
+                state.putLong("native.group.export", selection.groupId)
+                state.putLongArray("native.group.export.matches", selection.searchMatches)
+                state.putLongArray("native.group.export.pendingDeletion", selection.pendingDeletionIds.toLongArray())
+                state.putBoolean("native.group.export.hideFailed", selection.hideFailed)
+                state.putStringArrayList("native.group.export.blocked", ArrayList(selection.blockedKeywords))
+            }
+            null -> Unit
         }
     }
     fun bindUndo() {
@@ -131,7 +132,7 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
         try { block() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) {
-            // Conversion and I/O exceptions may contain node addresses or credentials.
+            // I/O exceptions may contain node addresses or credentials.
             if (host.isAdded && host.view != null) host.snackbar(R.string.action_export_err).show()
         }
     }
@@ -148,24 +149,6 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
     private fun nodeLinks(rows: List<ProxyEntity>): Sequence<String> =
         rows.asSequence().map { it.toStdLink(compact = true) }.filter(String::isNotBlank)
 
-    private suspend fun buildYaml(selection: GroupExportSelection): GroupYamlExport.Result {
-        val ctx = host.requireContext().applicationContext
-        return withContext(Dispatchers.IO) {
-            val id = selection.groupId
-            val group = checkNotNull(SagerDatabase.groupDao.getById(id))
-            val stored = SubscriptionConfigStore.read(id)
-            // A stored subscription can contain rows absent from the current group or hidden in it.
-            // Keep its DNS/hosts sidebands, but never use it as the node source for this action.
-            val rows = profiles(selection)
-            if (rows.isEmpty()) return@withContext GroupYamlExport.Result(null, 0)
-            GroupYamlExport.visibleGroup(
-                rows.map { it.requireBean() },
-                BuiltInTemplates.read(ctx, BuiltInTemplates.Kind.CONFIG),
-                GroupDnsManagement.yamlOverrides(group, stored),
-            )
-        }
-    }
-
     fun toClipboard(name: String, selection: GroupExportSelection) { launchExport {
         val text = withContext(Dispatchers.IO) {
             // Count the eligible rows for filtered/search exports, not the whole group or global result.
@@ -180,7 +163,7 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
             host.snackbar(R.string.group_export_yaml_empty).show()
             return@launchExport
         }
-        GroupClipboardExport.deliver(text, openFile = { openDocument(name, ExportFormat.LINKS, selection) }) { payload ->
+        GroupClipboardExport.deliver(text, openFile = { openLinkDocument(name, selection) }) { payload ->
             if (host.isAdded && host.view != null) {
                 check(SagerNet.trySetPrimaryClip(payload))
                 host.snackbar(R.string.action_export_msg).show()
@@ -197,47 +180,24 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
             host.snackbar(R.string.group_export_yaml_empty).show()
             return@launchExport
         }
-        openDocument(name, ExportFormat.LINKS, selection)
+        openLinkDocument(name, selection)
     } }
 
-    fun toYaml(name: String, selection: GroupExportSelection) { launchExport {
-        if (pendingExport != null) return@launchExport
-        val yaml = buildYaml(selection)
-        confirmYaml(yaml) { openDocument(name, ExportFormat.YAML, selection, yaml) }
+    fun toOriginalYaml(name: String, groupId: Long, revision: Long) { launchExport {
+        openDocument(PendingExport.OriginalYaml(groupId, revision)) {
+            yamlFile.launch(groupExportFileName(name, "yaml"))
+        }
     } }
 
-    private fun confirmYaml(yaml: GroupYamlExport.Result, proceed: () -> Unit) {
-        if (!host.isAdded || host.view == null) return
-        if (yaml.document != null && yaml.omitted == 0) {
-            proceed()
-            return
-        }
-        val dialog = MaterialAlertDialogBuilder(host.requireContext()).setTitle(R.string.group_export_yaml)
-        if (yaml.document == null) {
-            dialog.setMessage(if (yaml.omitted == 0) R.string.group_export_yaml_empty else R.string.group_export_yaml_unsupported)
-                .setPositiveButton(android.R.string.ok, null)
-        } else {
-            dialog.setMessage(host.getString(R.string.group_export_yaml_partial, yaml.omitted))
-                .setPositiveButton(R.string.group_export_yaml_continue) { _, _ -> launchExport { proceed() } }
-                .setNegativeButton(android.R.string.cancel, null)
-        }
-        dialog.show()
+    private fun openLinkDocument(name: String, selection: GroupExportSelection) {
+        openDocument(PendingExport.Links(selection)) { file.launch(groupExportFileName(name, "TXT")) }
     }
 
-    private fun openDocument(
-        name: String, format: ExportFormat, selection: GroupExportSelection, yaml: GroupYamlExport.Result? = null,
-    ) {
+    private fun openDocument(pending: PendingExport, launchPicker: () -> Unit) {
         if (pendingExport != null || !host.isAdded || host.view == null) return
-        pendingExport = PendingExport(selection, format)
-        preparedYaml = yaml
-        val filename = groupExportFileName(name, format.extension)
-        try { (if (format == ExportFormat.YAML) yamlFile else file).launch(filename) }
-        catch (e: Exception) { pendingExport = null; preparedYaml = null; throw e }
-    }
-
-    private suspend fun writeYaml(uri: Uri, yaml: GroupYamlExport.Result) {
-        val document = checkNotNull(yaml.document)
-        writeDocument(uri) { it.write(document) }
+        pendingExport = pending
+        try { launchPicker() }
+        catch (e: Exception) { pendingExport = null; throw e }
     }
 
     private suspend fun writeDocument(uri: Uri, render: (Writer) -> Unit) {

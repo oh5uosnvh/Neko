@@ -113,6 +113,7 @@ object GroupDnsManagement {
         var saveSource = source != null
         var storedSource = false
         val ids = try {
+            val originalYaml = source?.takeIf { appendFile }?.let(OriginalYamlSource::find)
             ProfileBulkImport.insert(SagerDatabase.instance, groupId, nodes, beforeInsert = { group ->
                 check(group.type == GroupType.BASIC)
                 previous = SubscriptionConfigStore.read(groupId)
@@ -135,7 +136,8 @@ object GroupDnsManagement {
                 SagerDatabase.groupDao.updateGroup(group)
             }, afterInsert = { inserted ->
                 if (saveSource && source != null) {
-                    SubscriptionConfigStore.save(groupId, source, SubscriptionConfigStore.IMPORT_USER_AGENT, inserted)
+                    SubscriptionConfigStore.save(groupId, source, SubscriptionConfigStore.IMPORT_USER_AGENT, inserted,
+                        originalYaml = originalYaml ?: previous?.originalYaml)
                     storedSource = true
                 }
             })

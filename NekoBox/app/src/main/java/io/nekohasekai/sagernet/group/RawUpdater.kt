@@ -281,6 +281,7 @@ object RawUpdater : GroupUpdater() {
                     byUser = byUser,
                     rawSource = editedText to SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT,
                     editorYaml = editorYaml,
+                    preserveOriginalYaml = true,
                     localDnsOverride = localDnsOverride,
                 )
             }
@@ -332,7 +333,8 @@ object RawUpdater : GroupUpdater() {
                 SagerDatabase.groupDao.updateGroup(group)
                 if (ownedIds.isEmpty()) {
                     // Legacy saved sources carry no ownership. Do not infer ownership from card contents.
-                    SubscriptionConfigStore.save(groupId, source, SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT, editorYaml = editorYaml)
+                    SubscriptionConfigStore.save(groupId, source, SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT,
+                        editorYaml = editorYaml, originalYaml = stored?.originalYaml)
                     storedSource = true
                     return@withTransaction 0
                 }
@@ -384,7 +386,8 @@ object RawUpdater : GroupUpdater() {
                     }
                     SagerDatabase.proxyDao.deleteProxy(removed)
                 }
-                SubscriptionConfigStore.save(group.id, source, SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT, newIds, editorYaml)
+                SubscriptionConfigStore.save(group.id, source, SubscriptionConfigStore.LOCAL_EDIT_USER_AGENT, newIds,
+                    editorYaml, stored?.originalYaml)
                 storedSource = true
                 nodes.size
             }
@@ -505,6 +508,7 @@ object RawUpdater : GroupUpdater() {
             rawSource = downloadedRawText?.let { it to winningUserAgent },
             restoreSubscriptionOrder = true,
             downloadedSidebands = downloadedSidebands,
+            originalYaml = downloadedRawText?.let(OriginalYamlSource::find),
         )
     }
 
@@ -520,6 +524,8 @@ object RawUpdater : GroupUpdater() {
         restoreSubscriptionOrder: Boolean = false,
         editorYaml: String? = null,
         downloadedSidebands: GroupYamlSidebands? = null,
+        originalYaml: String? = null,
+        preserveOriginalYaml: Boolean = false,
         localDnsOverride: String? = null,
     ): Int {
         val updateContext = currentCoroutineContext()
@@ -745,7 +751,8 @@ object RawUpdater : GroupUpdater() {
                     SagerDatabase.groupDao.updateGroup(currentGroup)
                     if (rawSource != null) {
                         updateContext.ensureActive()
-                        SubscriptionConfigStore.save(proxyGroup.id, rawSource.first, rawSource.second, editorYaml = editorYaml)
+                        SubscriptionConfigStore.save(proxyGroup.id, rawSource.first, rawSource.second, editorYaml = editorYaml,
+                            originalYaml = if (preserveOriginalYaml) previousSource?.originalYaml else originalYaml)
                         storedSource = true
                     }
                     // Last rollback point: if cancel won after saving the raw source, Room rolls

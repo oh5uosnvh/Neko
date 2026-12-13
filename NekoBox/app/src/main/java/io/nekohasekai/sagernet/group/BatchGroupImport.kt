@@ -45,7 +45,8 @@ internal object BatchGroupImport {
         template, links, files, SagerDatabase.instance,
         readFile = { uri, limit -> LocalNodeDocument.readLocalFile(app.contentResolver, uri, limit) },
         formatNodes = { BuiltInTemplates.formatImported(app, it) },
-        saveSource = { id, text, ids -> SubscriptionConfigStore.save(id, text, SubscriptionConfigStore.IMPORT_USER_AGENT, ids) },
+        saveSource = { id, text, ids -> SubscriptionConfigStore.save(id, text, SubscriptionConfigStore.IMPORT_USER_AGENT, ids,
+            originalYaml = OriginalYamlSource.find(text)) },
         removeSource = { id ->
             SubscriptionConfigStore.delete(id)
             check(!SubscriptionConfigStore.hasSourceFiles(id)) { "Unable to clean up an imported source" }

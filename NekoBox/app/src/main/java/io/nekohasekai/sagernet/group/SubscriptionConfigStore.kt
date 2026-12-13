@@ -1,6 +1,9 @@
 package io.nekohasekai.sagernet.group
 
 import io.nekohasekai.sagernet.SagerNet
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -32,9 +35,18 @@ class StoredSubscriptionConfig(
     val ownedProfileIds: List<Long> = emptyList(),
     val editorYaml: String? = null,
     private val storedSizeBytes: Int? = null,
+    originalYaml: String? = null,
+    legacySource: Boolean = false,
 ) {
     val sizeBytes: Int get() = storedSizeBytes ?: content.utf8Size().toInt()
     internal val configurationText: String get() = editorYaml ?: content
+
+    internal val originalYaml: String? by lazy {
+        // Legacy file and clipboard imports shared the same marker. Do not guess their provenance.
+        if (legacySource && userAgent.isNotEmpty() && userAgent != SubscriptionConfigStore.IMPORT_USER_AGENT &&
+            userAgent != SubscriptionConfigFileStore.LOCAL_EDIT_USER_AGENT && editorYaml == null
+        ) OriginalYamlSource.find(content) else originalYaml
+    }
 }
 
 /**
@@ -71,6 +83,7 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
         updatedAtMs: Long? = null,
         ownedProfileIds: List<Long> = emptyList(),
         editorYaml: String? = null,
+        originalYaml: String? = null,
     ) {
         require(groupId > 0L) { "groupId must be positive" }
         require(ownedProfileIds.size <= MAX_OWNED_PROFILES && ownedProfileIds.all { it > 0L })
@@ -80,6 +93,9 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
         }
         val yaml = editorYaml?.encodeToByteArray()
         require(yaml == null || yaml.size <= MAX_CONFIG_BYTES) { "Retained YAML exceeds 8 MiB limit" }
+        // Most snapshots still contain their original source; avoid storing it twice.
+        val separateOriginal = originalYaml?.takeUnless { it == content }?.encodeToByteArray()
+        require(separateOriginal == null || separateOriginal.size <= MAX_CONFIG_BYTES)
         val timestamp = updatedAtMs ?: nextTimestamp(groupId)
         ensureDirectory()
         writeAtomically(snapshotFile(groupId)) { stream ->
@@ -93,6 +109,8 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
                 write(encoded)
                 writeInt(yaml?.size ?: -1)
                 if (yaml != null) write(yaml)
+                writeInt(separateOriginal?.size ?: if (originalYaml != null) ORIGINAL_IS_BODY else -1)
+                if (separateOriginal != null) write(separateOriginal)
                 flush()
             }
         }
@@ -133,8 +151,16 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
                     check(size in -1..MAX_CONFIG_BYTES)
                     if (size < 0) null else ByteArray(size).also(input::readFully).decodeToString()
                 }
+                val content = body.decodeToString()
+                val original = if (version < 4) null else when (val originalSize = input.readInt()) {
+                    -1 -> null
+                    ORIGINAL_IS_BODY -> content
+                    in 1..MAX_CONFIG_BYTES -> ByteArray(originalSize).also(input::readFully).decodeToString(throwOnInvalidSequence = true)
+                    else -> error("Invalid original YAML size")
+                }
                 check(input.read() == -1)
-                StoredSubscriptionConfig(groupId, body.decodeToString(), userAgent, timestamp, ownedProfileIds, editorYaml, size)
+                StoredSubscriptionConfig(groupId, content, userAgent, timestamp, ownedProfileIds, editorYaml, size,
+                    originalYaml = original, legacySource = version < 4)
             }
         }.getOrNull()
         val file = configFile(groupId)
@@ -153,6 +179,7 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
             content = content,
             userAgent = userAgent,
             updatedAtMs = updatedAtMs,
+            legacySource = true,
         )
     }
 
@@ -171,7 +198,8 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
     @Synchronized
     fun restore(groupId: Long, previous: StoredSubscriptionConfig?) {
         if (previous != null) {
-            save(groupId, previous.content, previous.userAgent, previous.updatedAtMs, previous.ownedProfileIds, previous.editorYaml)
+            save(groupId, previous.content, previous.userAgent, previous.updatedAtMs, previous.ownedProfileIds,
+                previous.editorYaml, previous.originalYaml)
         } else {
             snapshotFile(groupId).delete()
             configFile(groupId).delete()
@@ -254,11 +282,30 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
     }
 
     companion object {
-        private const val SNAPSHOT_VERSION = 3
+        private const val SNAPSHOT_VERSION = 4
+        private const val ORIGINAL_IS_BODY = -2
         private const val MAX_OWNED_PROFILES = 1_000_000
         const val MAX_CONFIG_BYTES = 8 * 1024 * 1024
         const val LOCAL_EDIT_USER_AGENT = "local-edit"
     }
+}
+
+/** Classify the external body, never a filename, User-Agent, MIME type, or editor draft. */
+internal object OriginalYamlSource {
+    fun find(body: String): String? {
+        val text = body.removePrefix("\uFEFF")
+        if (text.firstOrNull { !it.isWhitespace() } == '{' && isJson(text)) return null
+        // SnakeYAML composes the document for detection only; do not print or normalize it.
+        return GroupYamlDocument.originalClashYaml(body)
+    }
+
+    private fun isJson(text: String): Boolean = runCatching {
+        JsonReader(StringReader(text)).use { reader ->
+            reader.strictness = Strictness.STRICT
+            reader.skipValue()
+            reader.peek() == JsonToken.END_DOCUMENT
+        }
+    }.getOrDefault(false)
 }
 
 /**
@@ -292,9 +339,10 @@ object SubscriptionConfigStore {
 
     fun save(
         groupId: Long, content: String, userAgent: String, ownedProfileIds: List<Long> = emptyList(),
-        editorYaml: String? = null,
+        editorYaml: String? = null, originalYaml: String? = null,
     ) {
-        delegate.save(groupId, content, userAgent, ownedProfileIds = ownedProfileIds, editorYaml = editorYaml)
+        delegate.save(groupId, content, userAgent, ownedProfileIds = ownedProfileIds,
+            editorYaml = editorYaml, originalYaml = originalYaml)
     }
 
     internal fun restore(groupId: Long, previous: StoredSubscriptionConfig?) = delegate.restore(groupId, previous)

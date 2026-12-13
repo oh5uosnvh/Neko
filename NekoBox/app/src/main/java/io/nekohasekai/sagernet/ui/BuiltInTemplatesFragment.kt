@@ -315,7 +315,7 @@ class BuiltInTemplatesFragment : ToolbarFragment() {
         private const val SCOPE_DRAFT = "templateScopeDraft"
         const val EDITOR_TAG = "built_in_template_editor"
         const val EDITOR_KIND = "kind"
-        val templateOrder = listOf(Kind.CONFIG, Kind.REGION, Kind.FLAG, Kind.ORDER, Kind.FILTER, Kind.SCRIPT)
+        val templateOrder = listOf(Kind.REGION, Kind.FLAG, Kind.ORDER, Kind.FILTER)
     }
 }
 

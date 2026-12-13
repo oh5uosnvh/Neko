@@ -51,7 +51,7 @@ class GroupExportVisibilityTest {
         assertEquals(ids, loaded)
     }
 
-    @Test fun normalMenuRoutesEveryFormatThroughTheSameSelection() {
+    @Test fun linkExportsUseVisibleRowsButYamlUsesOnlyOriginalSource() {
         val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
             .flatMap { sequenceOf(it, File(it, "app"), File(it, "NekoBox/app")) }
             .map { File(it, "src/main/java/io/nekohasekai/sagernet/ui") }
@@ -60,17 +60,26 @@ class GroupExportVisibilityTest {
         val menu = fragment.substringAfter("private fun showTabGroupMenu(").substringBefore("fun dp(")
         assertTrue(menu.contains("source?.exportMatches(group.id, query, global)"))
         assertTrue(menu.contains("GroupExportSelection(group.id, matches, hiddenIds, hideFailed, blocked)"))
-        for (format in listOf("toClipboard", "toFile", "toYaml")) {
+        for (format in listOf("toClipboard", "toFile")) {
             assertTrue(fragment.contains("export { groupActions.$format(group.displayName(), it) }"))
         }
         val actions = File(root, "ConfigurationGroupActions.kt").readText()
-        val yaml = actions.substringAfter("private suspend fun buildYaml(").substringBefore("fun toClipboard(")
-        assertTrue(yaml.contains("val rows = profiles(selection)"))
-        assertTrue(yaml.contains("GroupYamlExport.visibleGroup("))
-        assertFalse(yaml.contains("stored?.content"))
-        assertTrue(yaml.contains("GroupDnsManagement.yamlOverrides(group, stored)"))
-        assertTrue(actions.contains("openDocument(name, ExportFormat.LINKS, selection)"))
+        assertTrue(menu.contains("menu.findItem(R.id.action_quick_export_yaml).isVisible = yamlRevision != null"))
+        assertTrue(menu.contains("it.originalYaml != null"))
+        assertTrue(menu.contains("groupActions.toOriginalYaml(group.displayName(), group.id, revision)"))
+        assertTrue(actions.contains("openLinkDocument(name, selection)"))
         assertTrue(actions.contains("profiles(pending.selection)"))
-        assertTrue(actions.contains("buildYaml(pending.selection)"))
+        assertTrue(actions.contains("stored?.takeIf { it.updatedAtMs == pending.revision }?.originalYaml"))
+        assertTrue(actions.contains("writeDocument(uri) { it.write(original) }"))
+        assertFalse(actions.contains("GroupYamlExport"))
+        assertFalse(actions.contains("yamlOverrides"))
+
+        val groups = File(root, "GroupFragment.kt").readText()
+        assertTrue(groups.contains("CreateDocument(\"text/plain\")"))
+        assertFalse(groups.contains("GroupYamlExport"))
+        assertFalse(groups.contains("toOriginalYaml"))
+        val editor = File(root, "SubscriptionConfigActivity.kt").readText()
+        assertFalse(editor.contains("action_config_convert"))
+        assertFalse(editor.contains("SubscriptionEditorFormat.convert("))
     }
 }
