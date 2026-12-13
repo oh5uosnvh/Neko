@@ -103,10 +103,12 @@ class ChainConfigRegressionTest {
             val outbounds = result.root().outbounds()
             var tag: String? = TAG_PROXY
             val seen = mutableSetOf<String>()
-            for (hop in listOf(landing, c, b, a, a, front)) {
+            // Each wrapper is a chain too: [b, landing] and [front, c]
+            // become [landing, b] and [c, front] when following detours from the exit.
+            for ((index, hop) in listOf(landing, b, c, b, a, a, c, front).withIndex()) {
                 assertTrue("reused hop tag: $tag", seen.add(requireNotNull(tag)))
                 val outbound = outbounds.getValue(tag)
-                assertEquals(hop.requireBean().serverAddress, outbound.text("server"))
+                assertEquals("hop $index (test=$test, export=$export)", hop.requireBean().serverAddress, outbound.text("server"))
                 tag = outbound.text("detour")
             }
             assertNull(tag)

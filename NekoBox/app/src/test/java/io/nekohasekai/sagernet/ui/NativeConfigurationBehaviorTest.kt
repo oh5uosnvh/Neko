@@ -201,9 +201,16 @@ class NativeConfigurationBehaviorTest {
         val section = source.substringAfter("private fun showTabGroupMenu").substringBefore("private var pendingLatencyRequest")
         val dispatch = section.substringAfter("onItem = action@").substringBefore("onDismissed =")
         assertTrue(dispatch.indexOf("if (!valid()) return@action false") in 0 until dispatch.indexOf("when (item.itemId)"))
-        for ((id, method) in listOf("clipboard" to "toClipboard", "file" to "toFile", "yaml" to "toYaml")) {
+        for ((id, method) in listOf("clipboard" to "toClipboard", "file" to "toFile")) {
             assertTrue(dispatch.contains("R.id.action_quick_export_$id -> export { groupActions.$method(group.displayName(), it) }"))
         }
+        val yaml = dispatch.substringAfter("R.id.action_quick_export_yaml -> {").substringBefore("R.id.action_quick_clear_group")
+        assertTrue(section.contains("SubscriptionConfigStore.read(group.id)?.takeIf"))
+        assertTrue(section.contains("it.originalYaml != null"))
+        assertTrue(section.contains("findItem(R.id.action_quick_export_yaml).isVisible = yamlRevision != null"))
+        assertTrue(yaml.contains("val revision = yamlRevision ?: return@action false"))
+        assertTrue(yaml.contains("groupActions.toOriginalYaml(group.displayName(), group.id, revision)"))
+        assertFalse(yaml.contains("export {"))
         assertTrue(dispatch.contains("R.id.action_quick_replace_credentials -> showGroupCredentialSheet("))
         assertTrue(section.contains("GroupCredentialStore.available(group.id) && tabGroupPopup === popup && valid()"))
         assertTrue(section.contains("GroupExportSelection(group.id, matches, hiddenIds, hideFailed, blocked)"))
