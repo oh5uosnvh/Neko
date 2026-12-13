@@ -43,7 +43,7 @@ class ChainConfigRegressionTest {
         override val trafficSniffing = 1
         override val ipv6Mode = IPv6Mode.ENABLE
         override val enableClashAPI = false
-        var enableGlobalHotSwitch = false
+        override var enableGlobalHotSwitch = false
         override val enableCacheFile = false
         override val dashboardPanel = "metacubexd"
         override val logLevel = 1
