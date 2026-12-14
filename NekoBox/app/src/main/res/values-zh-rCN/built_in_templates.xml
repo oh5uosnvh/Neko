@@ -2,7 +2,7 @@
 <resources>
     <string name="built_in_templates_title">自定义区</string>
     <string name="global_hot_switch_title">全局免重载切换节点</string>
-    <string name="global_hot_switch_summary">保持 VPN 和内核运行，通过 sing-box selector 热切换。首次启用将重载一次以安装选择器。</string>
+    <string name="global_hot_switch_summary">同组切换节点无需重载，跨组切换节点会重启代理服务。已连接时首次启用会重载一次。</string>
     <string name="built_in_templates_back">返回</string>
     <string name="built_in_templates_config">配置模板</string>
     <string name="built_in_templates_region">地区映射</string>

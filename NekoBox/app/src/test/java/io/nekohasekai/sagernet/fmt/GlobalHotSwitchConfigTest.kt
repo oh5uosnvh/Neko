@@ -5,24 +5,28 @@ import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.ProxyGroup
 import io.nekohasekai.sagernet.database.RuleEntity
+import io.nekohasekai.sagernet.fmt.internal.ChainBean
+import io.nekohasekai.sagernet.fmt.shadowsocks.ShadowsocksBean
 import io.nekohasekai.sagernet.fmt.socks.SOCKSBean
-import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GlobalHotSwitchConfigTest {
-    private class Env(private val nodes: List<ProxyEntity>) : ConfigBuildEnvironment {
+    private class Env(
+        private val nodes: List<ProxyEntity>,
+        override val enableGlobalHotSwitch: Boolean = true,
+        private val unfilteredGroups: Boolean = false,
+    ) : ConfigBuildEnvironment {
         override fun group(id: Long) = ProxyGroup(id = id)
-        override fun groupProfiles(id: Long) = nodes.filter { it.groupId == id }
-        override fun allProfiles() = nodes
+        override fun groupProfiles(id: Long) = nodes.filter { unfilteredGroups || it.groupId == id }
         override fun profiles(ids: List<Long>) = nodes.filter { it.id in ids }
         override fun profile(id: Long) = nodes.find { it.id == id }
         override fun domainStrategy(tag: String) = ""
         override fun rules() = emptyList<RuleEntity>()
-        override val enableGlobalHotSwitch = true
         override val routeMode = 1
         override val serviceMode = Key.MODE_VPN
         override val allowAccess = false
@@ -49,21 +53,81 @@ class GlobalHotSwitchConfigTest {
         name = "node-$id"; serverAddress = "node-$id.example"; serverPort = 1080; initializeDefaultValues()
     })
 
-    @Test fun globalToggleBuildsCrossGroupSelectorWithoutInterruptingFlows() {
-        val a = node(41, 1); val b = node(42, 2)
-        val chain = ProxyEntity(id = 43, groupId = 2).putBean(io.nekohasekai.sagernet.fmt.internal.ChainBean().apply {
-            name = "chain"; proxies = mutableListOf(a.id, b.id); initializeDefaultValues()
-        })
-        val all = listOf(a, b, chain)
-        val result = buildConfig(a, environment = Env(all))
-        val root = JsonParser.parseString(result.config).asJsonObject
-        val selector = root.getAsJsonArray("outbounds").map { it.asJsonObject }.single { it["tag"].asString == "proxy" }
-        assertEquals(0L, result.selectorGroupId)
+    @Test fun globalHotSwitchUsesOnlyCurrentGroupAndRejectsCrossGroupMembers() {
+        val first = node(41, 1)
+        val second = node(42, 1)
+        val other = node(43, 2)
+        val env = Env(listOf(first, second, other), unfilteredGroups = true)
+        val result = buildConfig(first, environment = env)
+        val outbounds = JsonParser.parseString(result.config).asJsonObject.getAsJsonArray("outbounds").map { it.asJsonObject }
+        val selector = outbounds.single { it["tag"].asString == TAG_PROXY }
+        assertEquals(1L, result.selectorGroupId)
         assertTrue(result.preserveConnectionsOnSelectorSwitch)
-        assertEquals(setOf(result.profileTagMap.getValue(a.id), result.profileTagMap.getValue(b.id),
-            result.profileTagMap.getValue(chain.id)),
-            selector.getAsJsonArray("outbounds").map { it.asString }.toSet())
-        assertEquals(result.profileTagMap.getValue(a.id), selector["default"].asString)
+        assertEquals(setOf(result.profileTagMap.getValue(first.id), result.profileTagMap.getValue(second.id)),
+            selector["outbounds"].asJsonArray.map { it.asString }.toSet())
+        assertEquals("selector", selector["type"].asString)
+        assertFalse(result.profileTagMap.containsKey(other.id))
+        assertFalse(outbounds.any { it["server"]?.asString == other.requireBean().serverAddress })
         assertFalse(selector["interrupt_exist_connections"]?.asBoolean ?: true)
+        assertEquals(result.profileTagMap.getValue(first.id), selector["default"].asString)
+    }
+
+    private fun emptyPasswordSs(id: Long = 52, cipher: String = "aes-256-gcm") = ProxyEntity(id = id, groupId = 1).putBean(
+        ShadowsocksBean().apply {
+            name = "SS-$id"
+            serverAddress = "ss-$id.example"
+            serverPort = 8388
+            method = cipher
+            password = ""
+            initializeDefaultValues()
+        }
+    )
+
+    @Test fun globalHotSwitchOmitsEmptyPasswordAlternativeWithoutBreakingSelectedNode() {
+        val valid = node(51, 1)
+        val invalid = emptyPasswordSs()
+        val result = buildConfig(valid, environment = Env(listOf(valid, invalid)))
+        val outbounds = JsonParser.parseString(result.config).asJsonObject.getAsJsonArray("outbounds").map { it.asJsonObject }
+        val selector = outbounds.single { it["tag"].asString == TAG_PROXY }
+        assertEquals(listOf(result.profileTagMap.getValue(valid.id)), selector["outbounds"].asJsonArray.map { it.asString })
+        assertFalse(result.profileTagMap.containsKey(invalid.id))
+        assertFalse(outbounds.any { it["server"]?.asString == invalid.requireBean().serverAddress })
+    }
+
+    @Test fun selectorSkipsChainsWithMissingPasswordsButKeepsNoneCipher() {
+        val valid = node(51, 1)
+        val badHop = emptyPasswordSs()
+        val none = emptyPasswordSs(53, "none")
+        val chain = ProxyEntity(id = 54, groupId = 1).putBean(ChainBean().apply {
+            name = "chain with bad hop"
+            proxies = mutableListOf(badHop.id, valid.id)
+            initializeDefaultValues()
+        })
+        val env = Env(listOf(valid, badHop, none, chain))
+        val result = buildConfig(valid, environment = env)
+        assertEquals(setOf(valid.id, none.id), result.profileTagMap.keys)
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            buildConfig(chain, environment = env)
+        }
+        assertTrue(error.message.orEmpty().contains("Shadowsocks profile ${badHop.id}: missing password"))
+    }
+
+    @Test fun disabledHotSwitchDoesNotBuildSelectorForNormalGroup() {
+        val valid = node(51, 1)
+        val result = buildConfig(valid, environment = Env(listOf(valid, emptyPasswordSs()), false))
+        assertEquals(-1L, result.selectorGroupId)
+        assertFalse(result.preserveConnectionsOnSelectorSwitch)
+        assertEquals(mapOf(valid.id to TAG_PROXY), result.profileTagMap)
+    }
+
+    @Test fun globalHotSwitchRejectsSelectedShadowsocksWithoutPassword() {
+        val invalid = emptyPasswordSs()
+        val env = Env(listOf(node(51, 1), invalid))
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            buildConfig(invalid, environment = env)
+        }
+        val message = error.message.orEmpty()
+        assertTrue(message, message.contains(invalid.id.toString()))
+        assertTrue(message, message.contains("missing password"))
     }
 }

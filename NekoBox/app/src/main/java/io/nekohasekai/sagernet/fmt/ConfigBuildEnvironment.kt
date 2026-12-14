@@ -28,7 +28,6 @@ interface ConfigBuildEnvironment {
     fun profiles(ids: List<Long>): List<ProxyEntity> = SagerDatabase.proxyDao.getEntities(ids)
     fun profile(id: Long): ProxyEntity? = SagerDatabase.proxyDao.getById(id)
     fun groupProfiles(id: Long): List<ProxyEntity> = SagerDatabase.proxyDao.getByGroup(id)
-    fun allProfiles(): List<ProxyEntity> = SagerDatabase.proxyDao.getAll()
     fun rules(): List<RuleEntity> = SagerDatabase.rulesDao.enabledRules()
     fun packageUid(name: String): Int? {
         io.nekohasekai.sagernet.utils.PackageCache.awaitLoadSync()

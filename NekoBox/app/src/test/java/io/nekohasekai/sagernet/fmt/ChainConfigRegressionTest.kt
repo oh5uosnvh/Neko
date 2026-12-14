@@ -30,7 +30,6 @@ class ChainConfigRegressionTest {
         // Simulate a DB lookup that returns unique rows independently of the request order.
         override fun profiles(ids: List<Long>) = nodesById.values.filter { it.id in ids }.sortedBy { it.id }
         override fun groupProfiles(id: Long) = nodesById.values.filter { it.groupId == id }
-        override fun allProfiles() = nodesById.values.toList()
         override fun rules() = routeRules
         override fun domainStrategy(tag: String) = ""
         override val routeMode = if (routeRules.isEmpty()) 1 else 0
@@ -120,20 +119,24 @@ class ChainConfigRegressionTest {
         }
     }
 
-    @Test fun globalHotSwitchUsesOneSelectorAcrossGroupsAndPreservesExistingConnections() {
+    @Test fun globalHotSwitchOnlyIncludesNodesFromSelectedGroup() {
         val first = socks(41, group = 1)
-        val second = socks(42, group = 2)
-        val env = Environment(listOf(first, second), listOf(ProxyGroup(id = 1), ProxyGroup(id = 2))).apply {
+        val sameGroup = socks(42, group = 1)
+        val otherGroup = socks(43, group = 2)
+        val env = Environment(listOf(first, sameGroup, otherGroup), listOf(ProxyGroup(id = 1), ProxyGroup(id = 2))).apply {
             enableGlobalHotSwitch = true
         }
         val result = buildConfig(first, environment = env)
         val selector = result.root().outbounds().getValue(TAG_PROXY)
-        assertEquals(0L, result.selectorGroupId)
+        val firstTag = result.profileTagMap.getValue(first.id)
+        val sameGroupTag = result.profileTagMap.getValue(sameGroup.id)
+        assertEquals("selector", selector.text("type"))
+        assertEquals(1L, result.selectorGroupId)
         assertTrue(result.preserveConnectionsOnSelectorSwitch)
-        assertEquals(setOf(result.profileTagMap.getValue(first.id), result.profileTagMap.getValue(second.id)),
-            selector.strings("outbounds").toSet())
+        assertEquals(firstTag, selector.text("default"))
+        assertEquals(setOf(firstTag, sameGroupTag), selector.strings("outbounds").toSet())
+        assertFalse(result.profileTagMap.containsKey(otherGroup.id))
         assertFalse(selector["interrupt_exist_connections"]?.asBoolean ?: true)
-        assertEquals(result.profileTagMap.getValue(first.id), selector.text("default"))
     }
 
     @Test fun selectorAndExplicitRuleEntriesStaySeparateFromSharedFrontsAndTheirMux() {

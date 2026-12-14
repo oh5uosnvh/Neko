@@ -15,6 +15,7 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.BaseService
 import io.nekohasekai.sagernet.database.*
+import io.nekohasekai.sagernet.fmt.shadowsocks.ShadowsocksBean
 import io.nekohasekai.sagernet.ui.ConfigurationFragment
 import io.nekohasekai.sagernet.ui.MainActivity
 import kotlinx.coroutines.runBlocking
@@ -347,19 +348,34 @@ class AppRouteTrafficInstrumentedTest {
     @Test fun globalTrafficFollowsSelectedNodeThroughSelector() = switchGlobalNode(selector = true)
     @Test fun globalTrafficFollowsSelectedNodeThroughFullRebuild() = switchGlobalNode(selector = false)
 
-    @Test fun crossGroupHotSwitchKeepsVpnAndEstablishedStream() {
+    @Test fun groupHotSwitchKeepsVpnAndEstablishedStream() {
         Node("A").use { a -> Node("B", a.path).use { b -> withVpnFixture(a) { group, _ ->
             val previous = DataStore.enableGlobalHotSwitch
-            val other = SagerDatabase.groupDao.createGroup(ProxyGroup(name = "Second route fixture",
-                type = GroupType.BASIC, connectionTestOverride = b.testUrl))
             try {
-                val first = importNodes(group, a).single()
-                val second = importNodes(other, b).single()
+                val (first, second) = importNodes(group, a, b)
+                // Bypass import validation: an incomplete sibling must not prevent core startup on A.
+                val dao = SagerDatabase.proxyDao
+                val incomplete = ShadowsocksBean().apply {
+                    name = "Incomplete SS"
+                    serverAddress = "127.0.0.1"
+                    serverPort = 8388
+                    method = "aes-256-gcm"
+                    password = ""
+                    initializeDefaultValues()
+                }
+                val invalidId = dao.addProxy(
+                    ProxyEntity(groupId = group, userOrder = requireNotNull(dao.nextOrder(group))).putBean(incomplete)
+                )
+                val stored = requireNotNull(dao.getByGroup(group).single { it.id == invalidId }.ssBean)
+                assertEquals("aes-256-gcm", stored.method)
+                assertEquals("", stored.password)
+                SagerDatabase.groupDao.updateGroup(requireNotNull(SagerDatabase.groupDao.getById(group)).apply { isSelector = false })
                 DataStore.enableGlobalHotSwitch = true
                 DataStore.routeMode = 1
                 DataStore.selectedProxy = first
                 withRunningVpn { activity ->
                     awaitMarker(18080, a.marker)
+                    checkSameNode(first, activity)
                     val generation = serviceGeneration(activity)
                     appSocket().use { stream ->
                         val output = stream.getOutputStream()
@@ -374,17 +390,15 @@ class AppRouteTrafficInstrumentedTest {
                             val elapsed = SystemClock.elapsedRealtime() - started
                             await("Selector callback did not update current profile") { DataStore.currentProfile == id }
                             checkSameNode(id, activity)
-                            assertEquals("VPN restarted on cross-group switch", generation, serviceGeneration(activity))
+                            assertEquals("VPN restarted on same-group switch", generation, serviceGeneration(activity))
                             output.write("$marker\n".toByteArray())
-                            assertEquals("Established stream must still use A", "A $marker", reader.readLine())
-                            android.util.Log.i("HotSwitchTest", "fresh=$marker established=A elapsedMs=$elapsed")
+                            assertEquals("Established stream must remain on A", "A $marker", reader.readLine())
+                            android.util.Log.i("HotSwitchTest", "sameGroupFresh=$marker established=A elapsedMs=$elapsed")
                         }
                     }
                 }
             } finally {
                 DataStore.enableGlobalHotSwitch = previous
-                SagerDatabase.proxyDao.deleteByGroup(other)
-                SagerDatabase.groupDao.deleteById(other)
             }
         } } }
     }

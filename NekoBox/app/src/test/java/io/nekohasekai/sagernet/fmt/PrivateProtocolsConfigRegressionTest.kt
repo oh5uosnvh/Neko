@@ -31,7 +31,6 @@ class PrivateProtocolsConfigRegressionTest {
         override fun profiles(ids: List<Long>): List<ProxyEntity> = emptyList()
         override fun profile(id: Long): ProxyEntity? = null
         override fun groupProfiles(id: Long): List<ProxyEntity> = emptyList()
-        override fun allProfiles(): List<ProxyEntity> = emptyList()
         override fun rules(): List<RuleEntity> = emptyList()
         override fun domainStrategy(tag: String) = ""
         override val routeMode = 1
