@@ -2,6 +2,7 @@ package io.nekohasekai.sagernet.bg
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 
 /** Try every cleanup step, retaining the first failure and any later failures. */
 internal fun closeInOrder(vararg steps: () -> Unit): Result<Unit> {
