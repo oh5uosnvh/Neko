@@ -63,7 +63,8 @@ class ChainConfigTest {
         )
         val directory = System.getProperty("NEKOPRO_FIXTURE_DIR") ?: System.getenv("NEKOPRO_FIXTURE_DIR")
         if (!directory.isNullOrBlank()) java.io.File(directory).apply { mkdirs() }
-            .resolve("chain-${selected.id}-$test-${groups.first().isSelector}.json").writeText(result.config)
+            .resolve("chain-${selected.id}-${groups.first().isSelector}${if (test) "-test" else "-connection"}.json")
+            .writeText(result.config)
         return result to JsonParser.parseString(result.config).asJsonObject
     }
 
