@@ -88,7 +88,9 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
 
     override fun close() {
         closeInOrder(
-            { closeTunnel() },
+            // BaseService decides whether a VPN handover is restarting. The local
+            // instance cannot infer that safely and must not detach a live TUN.
+            { if (service == null) closeTunnel() },
             { try { runBlocking { looper?.stop() } } finally { looper = null } },
             { super.close() },
         ).getOrThrow()

@@ -425,13 +425,12 @@ class BaseService {
 
             val resetJob = data.detachNetwork()
             val stopping = data.serviceScope.launch(start = CoroutineStart.LAZY) {
-                // Close TUN before waiting for reset; helper retries after connecting publishes Box.
+                // Let Box.Close release the TUN after looper/reset cleanup. Closing it
+                // ahead of a full service restart can invalidate the replacement VPN.
                 val cleanup = stopCoreInOrder(
                     connectingJob = data.connectingJob,
                     resetJob = resetJob,
-                    closeTunnel = {
-                        withContext(Dispatchers.IO) { data.proxy?.closeTunnel() ?: true }
-                    },
+                    closeTunnel = { true },
                     closeCore = {
                         val pool = data.pluginPool // startup may publish this while cancellation settles
                         withContext(Dispatchers.IO) {

@@ -46,10 +46,10 @@ internal suspend fun stopCoreInOrder(
         }
     }
 
-    connectingJob?.cancel()
+    connectingJob?.cancelAndJoin()
     resetJob?.join()
-    // Close routing only once the old network-reset job has finished. A reset is
-    // not a service stop; detaching its live TUN here breaks every VPN handover.
+    // Only a terminal stop releases routing early. Restarts keep the established
+    // VPN interface alive until Box.Close owns the complete handover cleanup.
     var tunnelClosed = false
     attempt { tunnelClosed = closeTunnel() }
     connectingJob?.join()
