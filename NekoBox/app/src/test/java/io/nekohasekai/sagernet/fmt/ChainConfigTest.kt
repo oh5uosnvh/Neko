@@ -55,7 +55,12 @@ class ChainConfigTest {
 
     private fun build(selected: ProxyEntity, nodes: List<ProxyEntity>, groups: List<ProxyGroup> = listOf(ProxyGroup(id = 1)),
                       test: Boolean = false): Pair<ConfigBuildResult, JsonObject> {
-        val result = buildConfig(selected, forTest = test, environment = Environment(groups, nodes))
+        val result = buildConfig(
+            selected,
+            forTest = test,
+            environment = Environment(groups, nodes),
+            serviceMode = if (test) Key.MODE_PROXY else Key.MODE_VPN,
+        )
         val directory = System.getProperty("NEKOPRO_FIXTURE_DIR") ?: System.getenv("NEKOPRO_FIXTURE_DIR")
         if (!directory.isNullOrBlank()) java.io.File(directory).apply { mkdirs() }
             .resolve("chain-${selected.id}-$test-${groups.first().isSelector}.json").writeText(result.config)
