@@ -37,8 +37,10 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -46,6 +48,7 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /** Disposable API 35 emulator. Both YAML nodes terminate CONNECT locally. The TEST-NET
@@ -498,6 +501,188 @@ class AppRouteTrafficInstrumentedTest {
                 }
             }
         } } }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 24)
+    @TargetApi(24)
+    fun crossGroupConfigSwitchPreservesLiveTcpAndRoutesNewFlowsWithinOneSecond() {
+        Node("A").use { a -> Node("C", a.path).use { c ->
+            withVpnFixture(a, globalHotSwitch = true) { groupA, _ ->
+                val groups = SagerDatabase.groupDao
+                val groupC = groups.createGroup(ProxyGroup(name = "Live TCP handover target", type = GroupType.BASIC,
+                    isSelector = false, connectionTestOverride = c.testUrl))
+                val store = DataStore.configurationStore
+                val oldMtu = store.getString(Key.MTU)
+                val oldTun = store.getString(Key.TUN_IMPLEMENTATION)
+                val oldNetworkReset = store.getBoolean(Key.NETWORK_CHANGE_RESET_CONNECTIONS)
+                try {
+                    val first = importNodes(groupA, a).single()
+                    val target = importNodes(groupC, c).single()
+                    DataStore.routeMode = 1 // Global mode, two distinct non-selector configs.
+                    DataStore.mtu = 1500
+                    DataStore.tunImplementation = TunImplementation.GVISOR
+                    // Isolate this config switch from unrelated emulator underlay changes.
+                    DataStore.networkChangeResetConnections = false
+                    DataStore.selectedProxy = first
+                    withRunningVpn { activity ->
+                        awaitMarker(18080, a.marker) // Startup only; never retry away a measured failure.
+                        await("A must be active before measuring") { DataStore.currentProfile == first }
+                        checkSameNode(first, activity)
+                        assertEquals("C must not have served any app flows before the switch", 0, c.appConnects.get())
+                        assertMakeBeforeBreakTcp(a, c, groupC, target)
+                        checkSameNode(target, activity)
+                    }
+                } finally {
+                    store.putBoolean(Key.NETWORK_CHANGE_RESET_CONNECTIONS, oldNetworkReset)
+                    store.putString(Key.MTU, oldMtu)
+                    store.putString(Key.TUN_IMPLEMENTATION, oldTun)
+                    SagerDatabase.proxyDao.deleteByGroup(groupC)
+                    groups.deleteById(groupC)
+                }
+            }
+        } }
+    }
+
+    private data class TcpSample(val sequence: Int, val start: Long, val end: Long, val outcome: String)
+
+    private fun assertMakeBeforeBreakTcp(a: Node, c: Node, groupC: Long, target: Long) {
+        val cadenceMs = 50L
+        val maxGapMs = 250L
+        val firstCBudgetMs = 1_000L
+        val observationMs = 2_000L
+        val destination = InetSocketAddress("203.0.113.7", 18080)
+        val ready = CountDownLatch(2)
+        val stopAt = AtomicLong(SystemClock.elapsedRealtime() + 5_000)
+        val heartbeats = ConcurrentLinkedQueue<TcpSample>()
+        val freshFlows = ConcurrentLinkedQueue<TcpSample>()
+        val activeFresh = ConcurrentHashMap.newKeySet<Socket>()
+        val workers = Executors.newFixedThreadPool(2)
+        var switchAt: Long? = null
+        fun remaining(deadline: Long): Int {
+            val ms = deadline - SystemClock.elapsedRealtime()
+            if (ms <= 0) throw SocketTimeoutException("attempt budget exhausted")
+            return ms.toInt()
+        }
+        fun sample(trace: ConcurrentLinkedQueue<TcpSample>, persistent: Boolean, exchange: (Int, Long) -> String?) {
+            var sequence = 0
+            while (true) {
+                val start = SystemClock.elapsedRealtime()
+                if (start >= stopAt.get()) break
+                val n = ++sequence
+                val outcome = try {
+                    exchange(n, start + maxGapMs) ?: "EOF"
+                } catch (e: IOException) {
+                    "${e.javaClass.simpleName}: ${e.message}"
+                }
+                trace.add(TcpSample(n, start, SystemClock.elapsedRealtime(), outcome))
+                if (n == 3) ready.countDown()
+                // Never reconnect or consume another echo after a lost heartbeat. The independent
+                // fresh-flow worker still samples through the end, even if traffic recovers to C.
+                if (persistent && outcome != "${a.marker} $n") {
+                    if (n < 3) ready.countDown()
+                    return
+                }
+                Thread.sleep((start + cadenceMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            }
+        }
+        fun diagnostics(): String {
+            val origin = switchAt ?: heartbeats.peek()?.start ?: freshFlows.peek()?.start ?: SystemClock.elapsedRealtime()
+            fun render(trace: Iterable<TcpSample>) = trace.joinToString { s ->
+                "#${s.sequence}[${s.start - origin}..${s.end - origin}ms]=${s.outcome}"
+            }
+            return "Times relative to ${if (switchAt == null) "warm-up" else "switch request"}; " +
+                "selected=${DataStore.selectedProxy} active=${DataStore.currentProfile} target=$target " +
+                "state=${DataStore.serviceState}; CONNECTs A=${a.appConnects.get()} C=${c.appConnects.get()}\n" +
+                "old TCP: ${render(heartbeats)}\nfresh TCP: ${render(freshFlows)}"
+        }
+
+        appSocket().use { old ->
+            try {
+                val reader = old.getInputStream().bufferedReader()
+                val out = old.getOutputStream()
+                out.write("stream\n".toByteArray())
+                val oldWorker = workers.submit {
+                    sample(heartbeats, persistent = true) { n, deadline ->
+                        out.write("$n\n".toByteArray())
+                        old.soTimeout = remaining(deadline)
+                        reader.readLine()
+                    }
+                }
+                val freshWorker = workers.submit {
+                    sample(freshFlows, persistent = false) { _, deadline ->
+                        // One independent socket per attempt; no retry within an attempt.
+                        Socket().use { socket ->
+                            activeFresh.add(socket)
+                            try {
+                                if (Thread.currentThread().isInterrupted) throw IOException("sampler stopped")
+                                socket.connect(destination, remaining(deadline))
+                                socket.getOutputStream().write("probe\n".toByteArray())
+                                socket.soTimeout = remaining(deadline)
+                                socket.getInputStream().bufferedReader().readLine()
+                            } finally { activeFresh.remove(socket) }
+                        }
+                    }
+                }
+                val warmedUp = ready.await(3, TimeUnit.SECONDS)
+                fun onTime(s: TcpSample) = s.end - s.start <= maxGapMs
+                fun fromOld(s: TcpSample) = s.outcome == "${a.marker} ${s.sequence}"
+                val baselineOld = heartbeats.toList()
+                val baselineFresh = freshFlows.toList()
+                assertTrue("Need three on-time A samples on both lanes before switching\n${diagnostics()}",
+                    warmedUp && baselineOld.size >= 3 && baselineFresh.size >= 3 &&
+                        baselineOld.all { onTime(it) && fromOld(it) } &&
+                        baselineFresh.all { onTime(it) && it.outcome == a.marker })
+
+                val requestedAt = SystemClock.elapsedRealtime()
+                switchAt = requestedAt
+                val end = requestedAt + observationMs
+                stopAt.set(end)
+                DataStore.selectedGroup = groupC
+                DataStore.selectedProxy = target
+                SagerNet.reloadService(ReloadReason.SelectorOnly(target))
+                try {
+                    val joinBy = end + 1_000
+                    oldWorker.get((joinBy - SystemClock.elapsedRealtime()).coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+                    freshWorker.get((joinBy - SystemClock.elapsedRealtime()).coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+                } catch (e: TimeoutException) {
+                    throw AssertionError("Traffic samplers exceeded the observation window\n${diagnostics()}", e)
+                } catch (e: ExecutionException) {
+                    throw AssertionError("Traffic sampler crashed\n${diagnostics()}", e.cause ?: e)
+                }
+
+                val oldTrace = heartbeats.toList()
+                val freshTrace = freshFlows.toList()
+                fun coversWindow(trace: List<TcpSample>) = trace.last().end >= end - maxGapMs &&
+                    trace.zipWithNext().all { (before, after) -> after.end - before.end <= maxGapMs }
+                val firstC = freshTrace.firstOrNull { it.start >= requestedAt && it.outcome == c.marker }
+                val firstCMs = firstC?.let { it.end - requestedAt }
+                val detail = diagnostics()
+                val failures = mutableListOf<String>()
+                if (!oldTrace.all { onTime(it) && fromOld(it) } || !coversWindow(oldTrace)) {
+                    failures += "Original A stream lost an echo or exceeded the ${maxGapMs}ms heartbeat gap"
+                }
+                if (!freshTrace.all { onTime(it) && (it.outcome == a.marker || it.outcome == c.marker) } ||
+                    !coversWindow(freshTrace)) {
+                    failures += "Fresh TCP had an unsuccessful/slow attempt or a sampling gap over ${maxGapMs}ms"
+                }
+                if (firstC == null || firstCMs == null || firstCMs > firstCBudgetMs) {
+                    failures += "First post-request TCP reply from C: ${firstCMs?.let { "${it}ms" } ?: "missing"} (limit ${firstCBudgetMs}ms)"
+                } else {
+                    val afterC = freshTrace.filter { it.sequence > firstC.sequence }
+                    if (afterC.size < 2 || afterC.any { it.outcome != c.marker }) failures += "Fresh flows did not stay on C"
+                    if (oldTrace.count { it.start >= firstC.end && fromOld(it) } < 2) {
+                        failures += "Original A stream did not keep echoing after new flows reached C"
+                    }
+                }
+                assertTrue("${failures.joinToString("; ")}\n$detail", failures.isEmpty())
+            } finally {
+                workers.shutdownNow()
+                old.close()
+                activeFresh.forEach { it.close() }
+                check(workers.awaitTermination(2, TimeUnit.SECONDS)) { "Traffic samplers still active\n${diagnostics()}" }
+            }
+        }
     }
 
     @Test fun globalTrafficFollowsSelectedNodeThroughSelector() = switchGlobalNode(selector = true)
