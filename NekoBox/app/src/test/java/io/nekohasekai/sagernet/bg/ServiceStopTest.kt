@@ -48,7 +48,7 @@ class ServiceStopTest {
         )
 
         assertTrue(result.isSuccess)
-        assertEquals(listOf("tun1", "reset", "tun2", "core"), events)
+        assertEquals(listOf("reset", "tun1", "tun2", "core"), events)
     }
 
     @Test

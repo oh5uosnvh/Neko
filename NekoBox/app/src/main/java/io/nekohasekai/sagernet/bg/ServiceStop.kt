@@ -47,11 +47,13 @@ internal suspend fun stopCoreInOrder(
     }
 
     connectingJob?.cancel()
+    resetJob?.join()
+    // Close routing only once the old network-reset job has finished. A reset is
+    // not a service stop; detaching its live TUN here breaks every VPN handover.
     var tunnelClosed = false
     attempt { tunnelClosed = closeTunnel() }
     connectingJob?.join()
     if (!tunnelClosed) attempt { closeTunnel() }
-    resetJob?.join()
     attempt { closeCore() }
     return failure?.let { Result.failure(it) } ?: Result.success(Unit)
 }
