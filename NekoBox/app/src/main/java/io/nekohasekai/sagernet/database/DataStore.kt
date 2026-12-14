@@ -174,6 +174,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     }
 
     var appTLSVersion by configurationStore.string(Key.APP_TLS_VERSION)
+    var enableGlobalHotSwitch by configurationStore.boolean(Key.ENABLE_GLOBAL_HOT_SWITCH) { false }
     var enableClashAPI by configurationStore.boolean(Key.ENABLE_CLASH_API) { false }
     var enableCacheFile by configurationStore.boolean(Key.ENABLE_CACHE_FILE) { true }
     var routeMode by configurationStore.int("routeMode") { 0 } // 0 = 智能分流 (Rule), 1 = 全局代理 (Global)

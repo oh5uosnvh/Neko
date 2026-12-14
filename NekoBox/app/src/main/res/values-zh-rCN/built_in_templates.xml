@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="global_hot_switch_title">全局免重载</string>
+    <string name="global_hot_switch_summary">使用 gVisor 栈时，可在不重建 Android VPN 的情况下跨组切换节点、应用兼容的配置。</string>
+    <string name="global_hot_switch_incompatible">VPN 参数或 TUN 栈不兼容，本次更改未应用。若要重建 VPN，请关闭「全局免重载」后重新应用。</string>
+    <string name="global_hot_switch_failed">切换失败：%1$s。原 VPN 配置仍在使用。</string>
     <string name="built_in_templates_title">自定义区</string>
     <string name="built_in_templates_back">返回</string>
     <string name="built_in_templates_config">配置模板</string>

@@ -21,6 +21,8 @@ object Key {
     const val MODE_VPN = "vpn"
     const val MODE_PROXY = "proxy"
 
+    // A stored opt-in to the retired selector must not enable VPN core replacement.
+    const val ENABLE_GLOBAL_HOT_SWITCH = "enableGlobalHotSwitchV2"
     const val GLOBAL_CUSTOM_CONFIG = "globalCustomConfig"
 
     const val REMOTE_DNS = "remoteDns"

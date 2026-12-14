@@ -7,6 +7,7 @@ import (
 	"io"
 	"libcore/device"
 	"log"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -48,7 +49,12 @@ func hasActiveMainInstance() bool {
 	mainInstanceAccess.RLock()
 	active := mainInstance != nil
 	mainInstanceAccess.RUnlock()
-	return active
+	if active {
+		return true
+	}
+	protectMu.Lock()
+	defer protectMu.Unlock()
+	return protectServerPinned
 }
 
 func VersionBox() string {
@@ -124,17 +130,34 @@ type BoxInstance struct {
 	dnsTransportManager adapter.DNSTransportManager
 }
 
-func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *BoxInstance, err error) {
-	defer device.DeferPanicToError("NewSingBoxInstance", func(err_ error) { err = err_ })
-
-	// create box context
-	ctx, cancel := context.WithCancel(context.Background())
+func androidBoxContext(ctx context.Context, localTransport LocalDNSTransport) context.Context {
 	ctx = box.Context(ctx,
 		nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(),
 		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(),
 	)
 	ctx = service.ContextWithDefaultRegistry(ctx)
 	service.MustRegister[platform.Interface](ctx, &boxPlatformInterfaceWrapper{})
+	return ctx
+}
+
+// DecodeAndroidConfig checks the production config schema without creating a Box.
+// It does not open listeners or validate protocol constructors and startup resources.
+func DecodeAndroidConfig(config string, localTransport LocalDNSTransport) (err error) {
+	defer device.DeferPanicToError("DecodeAndroidConfig", func(err_ error) { err = err_ })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err = decodeLegacyDNSConfig(androidBoxContext(ctx, localTransport), config)
+	if err != nil {
+		return fmt.Errorf("decode config: %w", err)
+	}
+	return nil
+}
+
+func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *BoxInstance, err error) {
+	defer device.DeferPanicToError("NewSingBoxInstance", func(err_ error) { err = err_ })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ctx = androidBoxContext(ctx, localTransport)
 
 	// parse options
 	options, err := decodeLegacyDNSConfig(ctx, config)
@@ -232,7 +255,15 @@ func NewTestSingBoxInstanceCancellable(config string, localTransport LocalDNSTra
 	return b, nil
 }
 
-func (b *BoxInstance) Start() (err error) {
+func (b *BoxInstance) Start() error {
+	return b.start(false)
+}
+
+func (b *BoxInstance) StartForHandover() error {
+	return b.start(true)
+}
+
+func (b *BoxInstance) start(handover bool) (err error) {
 	b.access.Lock()
 	defer b.access.Unlock()
 
@@ -240,14 +271,26 @@ func (b *BoxInstance) Start() (err error) {
 
 	if b.state == boxStateIdle {
 		b.state = boxStateStarted
-		err = b.Box.Start()
+		if handover {
+			err = b.Box.StartForHandover()
+		} else {
+			err = b.Box.Start()
+		}
 		b.probeReady.Store(err == nil)
 		return err
 	}
 	return errors.New("already started")
 }
 
-func (b *BoxInstance) Close() (err error) {
+func (b *BoxInstance) Close() error {
+	return b.close(false)
+}
+
+func (b *BoxInstance) CloseForHandover() error {
+	return b.close(true)
+}
+
+func (b *BoxInstance) close(handover bool) (err error) {
 	b.access.Lock()
 	defer b.access.Unlock()
 
@@ -273,7 +316,9 @@ func (b *BoxInstance) Close() (err error) {
 
 	// close box
 	if b.Box != nil {
-		b.Box.Close()
+		if closeErr := b.Box.Close(); handover && closeErr != os.ErrClosed {
+			return closeErr
+		}
 	}
 
 	return nil

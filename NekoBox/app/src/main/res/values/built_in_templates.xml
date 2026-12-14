@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="global_hot_switch_title">Global no-reload switching</string>
+    <string name="global_hot_switch_summary">Switch across groups and apply compatible configuration changes without disconnecting the Android VPN. Requires the gVisor stack.</string>
+    <string name="global_hot_switch_incompatible">VPN settings or TUN stack are incompatible. Changes were not applied. Turn off Global no-reload switching and reapply to rebuild the VPN.</string>
+    <string name="global_hot_switch_failed">Switch failed: %1$s. The previous VPN configuration is still active.</string>
     <string name="built_in_templates_title">Custom</string>
     <string name="built_in_templates_back">Back</string>
     <string name="built_in_templates_config">Configuration Template</string>

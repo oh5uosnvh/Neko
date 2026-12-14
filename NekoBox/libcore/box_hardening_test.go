@@ -246,6 +246,17 @@ func TestPlatformLocalDNSTransportBlocksZeroNetworkHandleWhenMainActive(t *testi
 	}
 }
 
+func TestDecodeAndroidConfigPreflight(t *testing.T) {
+	valid := `{"inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/30"],"mtu":1500}],"outbounds":[{"type":"direct","tag":"proxy"}],"route":{"final":"proxy"}}`
+	if err := DecodeAndroidConfig(valid, nil); err != nil {
+		t.Fatalf("decode production TUN config without opening a device: %v", err)
+	}
+	invalid := strings.Replace(valid, `"type":"direct"`, `"type":"unknown-outbound-for-test"`, 1)
+	if err := DecodeAndroidConfig(invalid, nil); err == nil || !strings.Contains(err.Error(), "unknown-outbound-for-test") {
+		t.Fatalf("expected unsupported outbound in decode error, got %v", err)
+	}
+}
+
 func TestBoxInstanceStartDoesNotPauseBeforeAnyUnderlayEvent(t *testing.T) {
 	b, err := NewSingBoxInstance(`{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"direct"}]}`, nil)
 	if err != nil {

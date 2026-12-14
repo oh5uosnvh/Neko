@@ -92,6 +92,10 @@ abstract class BoxInstance(
 
     protected fun prepareConfig() {
         buildConfig()
+        preparePlugins()
+    }
+
+    protected fun preparePlugins() {
         for ((chain) in config.externalIndex) {
             chain.entries.forEachIndexed { index, (port, profile) ->
                 when (val bean = profile.requireBean()) {
@@ -234,7 +238,9 @@ abstract class BoxInstance(
     }
 
     @Suppress("EXPERIMENTAL_API_USAGE")
-    override fun close() {
+    override fun close() = closeResources(false)
+
+    protected fun closeResources(handover: Boolean) {
         for (instance in externalInstances.values) {
             runCatching {
                 instance.close()
@@ -246,7 +252,9 @@ abstract class BoxInstance(
         try {
             if (::processes.isInitialized) processes.close(GlobalScope + Dispatchers.IO)
         } finally {
-            if (::box.isInitialized) box.close()
+            if (::box.isInitialized) {
+                if (handover) box.closeForHandover() else box.close()
+            }
         }
     }
 

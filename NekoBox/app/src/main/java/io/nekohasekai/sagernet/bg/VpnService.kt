@@ -9,8 +9,11 @@ import android.net.ProxyInfo
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import com.google.common.collect.ImmutableList
+import com.google.common.collect.ImmutableSet
 import io.nekohasekai.sagernet.*
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.fmt.ConfigBuildResult
 import io.nekohasekai.sagernet.fmt.LOCALHOST
 import io.nekohasekai.sagernet.fmt.hysteria.HysteriaBean
 import io.nekohasekai.sagernet.ktx.*
@@ -30,6 +33,32 @@ class VpnService : BaseVpnService(),
     }
 
     private val tunnel = VpnTunnelState()
+    // All accesses to these fields share the descriptor state machine's lock.
+    private data class EstablishedPlan(
+        val options: String, val platform: String, val ipv6Mode: Int, val plan: VpnBuilderPlan,
+    )
+    private data class Replacement(val config: ConfigBuildResult, val rollback: Boolean)
+    private var establishedPlan: EstablishedPlan? = null
+    private var replacement: Replacement? = null
+
+    internal class IncompatiblePlan : IllegalStateException("NEKO_VPN_PLAN_CHANGED")
+
+    internal fun checkReplacementSettings(config: ConfigBuildResult) = synchronized(tunnel) {
+        val active = checkNotNull(establishedPlan)
+        if (active.ipv6Mode != DataStore.ipv6Mode ||
+            active.plan != buildVpnPlan(active.options, active.platform, config, active.ipv6Mode)
+        ) throw IncompatiblePlan()
+    }
+
+    internal fun beginReplacement(config: ConfigBuildResult, rollback: Boolean = false) = synchronized(tunnel) {
+        if (rollback) tunnel.retryReplacement() else tunnel.beginReplacement()
+        replacement = Replacement(config, rollback)
+    }
+
+    internal fun confirmReplacement() = synchronized(tunnel) {
+        verifyStartup()
+        replacement = null
+    }
     override val serviceMode: String get() = Key.MODE_VPN
     override val vpnEstablished: Boolean get() = tunnel.isEstablished
 
@@ -44,7 +73,13 @@ class VpnService : BaseVpnService(),
         check(tunnel.confirm()) { getString(R.string.vpn_tun_not_established) }
     }
 
-    override fun invalidateStartup() = tunnel.reset()
+    override fun invalidateStartup() {
+        synchronized(tunnel) {
+            establishedPlan = null
+            replacement = null
+            runCatching { tunnel.reset() }.onFailure { Logs.w(it) }
+        }
+    }
 
     override var wakeLock: PowerManager.WakeLock? = null
 
@@ -56,8 +91,7 @@ class VpnService : BaseVpnService(),
 
     override fun killProcesses() {
         try {
-            // Native owns the detached descriptor; closing a detached ParcelFileDescriptor
-            // is not what tears down the Android VPN. Keep protect live until core close.
+            // Native owns its duplicate. Keep protect live until core close.
             super.killProcesses()
         } finally {
             releaseProtectServer()
@@ -100,30 +134,97 @@ class VpnService : BaseVpnService(),
         override fun getLocalizedMessage() = getString(R.string.reboot_required)
     }
 
-    fun startVpn(optionsJson: String, platformJson: String): Int = tunnel.handOff {
-        val options = AndroidTunOptions.parse(optionsJson, platformJson, DataStore.ipv6Mode)
+    fun startVpn(optionsJson: String, platformJson: String): Int = synchronized(tunnel) {
+        val candidate = replacement
+        if (candidate != null) {
+            val active = checkNotNull(establishedPlan)
+            if (!candidate.rollback) {
+                if (active.ipv6Mode != DataStore.ipv6Mode ||
+                    buildVpnPlan(optionsJson, platformJson, candidate.config, active.ipv6Mode) != active.plan
+                ) throw IncompatiblePlan()
+            } else {
+                // Rollback uses the exact applied core snapshot, never edited preferences.
+                val original = AndroidTunOptions.parse(active.options, active.platform, active.ipv6Mode)
+                val restored = AndroidTunOptions.parse(optionsJson, platformJson, active.ipv6Mode)
+                check(restored.mtu == original.mtu && restored.addresses == original.addresses &&
+                    restored.dnsServers == original.dnsServers) { "Rollback does not match the retained TUN" }
+            }
+            return@synchronized tunnel.handOffReplacement()
+        }
+        val ipv6Mode = DataStore.ipv6Mode
+        val plan = buildVpnPlan(optionsJson, platformJson, checkNotNull(data.proxy).config, ipv6Mode)
+        val fd = tunnel.establish { establishPlan(plan) }
+        establishedPlan = EstablishedPlan(optionsJson, platformJson, ipv6Mode, plan)
+        fd
+    }
+
+    private fun establishPlan(plan: VpnBuilderPlan): VpnTunnelState.Descriptor {
         val builder = Builder().setConfigureIntent(SagerNet.configureIntent(this))
             .setSession(getString(R.string.app_name))
-            .setMtu(options.mtu)
-        options.addresses.forEach { builder.addAddress(it.address, it.length) }
-        options.dnsServers.forEach { builder.addDnsServer(it) }
-        options.routes(DataStore.bypassLan, DataStore.enableFakeDns) {
-            resources.getStringArray(R.array.bypass_private_route).asList()
-        }.forEach { route ->
-            val (address, length) = route.split('/')
-            builder.addRoute(address, length.toInt())
-        }
+            .setMtu(plan.mtu)
+        plan.addresses.forEach { builder.addAddress(it.address, it.length) }
+        plan.dnsServers.forEach { builder.addDnsServer(it) }
+        plan.routes.forEach { builder.addRoute(it.address, it.length) }
 
         updateUnderlyingNetwork(builder)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(DataStore.meteredNetwork)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            plan.metered?.let { builder.setMetered(it) }
+        }
+        plan.appRouting?.let { builder.applyAppRouting(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            plan.httpProxy?.let {
+                builder.setHttpProxy(ProxyInfo.buildDirectProxy(it.host, it.port, it.exclusions))
+            }
+        }
 
-        // app route
+        val conn = builder.establish() ?: throw NullConnectionException()
+        return object : VpnTunnelState.Descriptor {
+            override fun duplicate(): Int = ParcelFileDescriptor.dup(conn.fileDescriptor).use { it.detachFd() }
+            override fun close() = conn.close()
+        }
+    }
+
+    private fun buildVpnPlan(
+        optionsJson: String, platformJson: String, config: ConfigBuildResult, ipv6Mode: Int,
+    ): VpnBuilderPlan {
+        val options = AndroidTunOptions.parse(optionsJson, platformJson, ipv6Mode)
+        val routes = options.routes(DataStore.bypassLan, DataStore.enableFakeDns) {
+            resources.getStringArray(R.array.bypass_private_route).asList()
+        }.map { route ->
+            val (address, length) = route.split('/')
+            VpnBuilderPlan.Route(address, length.toInt())
+        }
+        val supportsQ = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val metered = if (supportsQ) DataStore.meteredNetwork else null
+        val appRouting = resolveAppRouting(config)
+        val httpProxy = if (supportsQ && DataStore.appendHttpProxy) {
+            // WHY: Without loopback exclusions, Android WebView routes `http://127.0.0.1:9090` and
+            // `ws://127.0.0.1:9090/{traffic,connections,logs}` through the HTTP forward proxy (`mixed-in`),
+            // breaking WebSocket upgrades and causing Yacd dashboard authentication/connection failures.
+            VpnBuilderPlan.HttpProxy(
+                LOCALHOST,
+                DataStore.mixedPort,
+                ImmutableList.of("localhost", "127.0.0.1", "::1"),
+            )
+        } else null
+        return VpnBuilderPlan(
+            mtu = options.mtu,
+            addresses = ImmutableList.copyOf(options.addresses),
+            dnsServers = ImmutableList.copyOf(options.dnsServers),
+            routes = ImmutableList.copyOf(routes),
+            appRouting = appRouting,
+            httpProxy = httpProxy,
+            metered = metered,
+        )
+    }
+
+    private fun resolveAppRouting(config: ConfigBuildResult): VpnBuilderPlan.AppRouting? {
         val packageName = packageName
         val proxyApps = DataStore.proxyApps
         var bypass = DataStore.bypass
         val workaroundSYSTEM = false /* DataStore.tunImplementation == TunImplementation.SYSTEM */
-        val needBypassRootUid = workaroundSYSTEM || data.proxy!!.config.trafficMap.values.any {
-            it[0].hysteriaBean?.protocol == HysteriaBean.PROTOCOL_FAKETCP
+        val needBypassRootUid = workaroundSYSTEM || config.trafficMap.values.any {
+            it.firstOrNull()?.hysteriaBean?.protocol == HysteriaBean.PROTOCOL_FAKETCP
         }
 
         if (proxyApps || needBypassRootUid) {
@@ -153,52 +254,33 @@ class VpnService : BaseVpnService(),
                 bypass = false
             }
 
-            val added = mutableListOf<String>()
+            // Allow Matsuri itself using VPN.
+            individual.remove(packageName)
+            if (!bypass) individual.add(packageName)
+            return VpnBuilderPlan.AppRouting(bypass, ImmutableSet.copyOf(individual))
+        }
+        return null
+    }
 
-            individual.apply {
-                // Allow Matsuri itself using VPN.
-                remove(packageName)
-                if (!bypass) add(packageName)
-            }.forEach {
-                try {
-                    if (bypass) {
-                        builder.addDisallowedApplication(it)
-                    } else {
-                        builder.addAllowedApplication(it)
-                    }
-                    added.add(it)
-                } catch (ex: PackageManager.NameNotFoundException) {
-                    Logs.w(ex)
+    private fun Builder.applyAppRouting(routing: VpnBuilderPlan.AppRouting) {
+        val added = mutableListOf<String>()
+        routing.packages.forEach {
+            try {
+                if (routing.bypass) {
+                    addDisallowedApplication(it)
+                } else {
+                    addAllowedApplication(it)
                 }
-            }
-
-            if (bypass) {
-                Logs.d("Add bypass: ${added.joinToString(", ")}")
-            } else {
-                Logs.d("Add allow: ${added.joinToString(", ")}")
+                added.add(it)
+            } catch (ex: PackageManager.NameNotFoundException) {
+                Logs.w(ex)
             }
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && DataStore.appendHttpProxy) {
-            // WHY: Without loopback exclusions, Android WebView routes `http://127.0.0.1:9090` and
-            // `ws://127.0.0.1:9090/{traffic,connections,logs}` through the HTTP forward proxy (`mixed-in`),
-            // breaking WebSocket upgrades and causing Yacd dashboard authentication/connection failures.
-            builder.setHttpProxy(
-                ProxyInfo.buildDirectProxy(
-                    LOCALHOST,
-                    DataStore.mixedPort,
-                    listOf("localhost", "127.0.0.1", "::1"),
-                )
-            )
-        }
-
-        val conn = builder.establish() ?: throw NullConnectionException()
-        try {
-            // Go receives the owned raw FD and closes it after dup; sing-tun owns the dup.
-            conn.detachFd()
-        } catch (error: Throwable) {
-            runCatching { conn.close() }
-            throw error
+        if (routing.bypass) {
+            Logs.d("Add bypass: ${added.joinToString(", ")}")
+        } else {
+            Logs.d("Add allow: ${added.joinToString(", ")}")
         }
     }
 

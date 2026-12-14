@@ -29,6 +29,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.widget.ReferenceSwitch
 import io.nekohasekai.sagernet.template.BuiltInTemplates
 import io.nekohasekai.sagernet.template.BuiltInTemplates.Kind
@@ -79,8 +80,29 @@ class BuiltInTemplatesFragment : ToolbarFragment() {
             context.theme.resolveAttribute(android.R.attr.textAppearanceListItem, this, true)
         }.resourceId
         val rowMinimum = context.editorDp(60)
-        templateOrder.forEachIndexed { index, kind ->
-            if (index > 0) addView(View(context).apply {
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPaddingRelative(inset, context.editorDp(8), inset, 0)
+            val row = LayoutInflater.from(context).inflate(R.layout.layout_latency_switch_row, this, false)
+            row.minimumHeight = context.editorDp(48)
+            val toggle = row.findViewById<ReferenceSwitch>(R.id.latency_preset_switch)
+            val label = row.findViewById<TextView>(R.id.latency_preset_label)
+            label.setText(R.string.global_hot_switch_title)
+            label.setOnClickListener { toggle.performClick() }
+            label.isFocusable = false
+            toggle.contentDescription = label.text
+            toggle.isChecked = DataStore.enableGlobalHotSwitch
+            toggle.setOnCheckedChangeListener { _, checked -> DataStore.enableGlobalHotSwitch = checked }
+            addView(row)
+            addView(AppCompatTextView(context).apply {
+                setText(R.string.global_hot_switch_summary)
+                setTextColor(context.editorColor(R.color.surge_text_secondary))
+                textSize = 12f
+                setPaddingRelative(0, 0, context.editorDp(56), context.editorDp(10))
+            }, LinearLayout.LayoutParams(-1, -2))
+        })
+        templateOrder.forEach { kind ->
+            addView(View(context).apply {
                 setBackgroundColor(context.editorColor(R.color.pre26_card_outline))
             }, LinearLayout.LayoutParams(-1, 1).apply {
                 marginStart = inset

@@ -1,5 +1,9 @@
 package io.nekohasekai.sagernet.group
 
+import android.annotation.TargetApi
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
@@ -8,16 +12,22 @@ import android.view.View
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import io.nekohasekai.sagernet.GroupType
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.TunImplementation
 import io.nekohasekai.sagernet.bg.BaseService
+import io.nekohasekai.sagernet.bg.ReloadReason
 import io.nekohasekai.sagernet.database.*
+import io.nekohasekai.sagernet.ui.BuiltInTemplatesFragment
 import io.nekohasekai.sagernet.ui.ConfigurationFragment
 import io.nekohasekai.sagernet.ui.MainActivity
+import io.nekohasekai.sagernet.widget.ReferenceSwitch
 import kotlinx.coroutines.runBlocking
+import moe.matsuri.nb4a.proxy.config.ConfigBean
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -342,6 +352,152 @@ class AppRouteTrafficInstrumentedTest {
                 }
             }
         } }
+    }
+
+    @Test fun customAreaGlobalHotSwitchPersistsAcrossRecreation() {
+        val previous = DataStore.enableGlobalHotSwitch
+        try {
+            DataStore.enableGlobalHotSwitch = false
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.displayFragmentWithId(R.id.nav_builtin_templates)
+                    activity.supportFragmentManager.executePendingTransactions()
+                }
+                fun checkSwitch(expected: Boolean, click: Boolean = false) {
+                    scenario.onActivity { activity ->
+                        val screen = activity.supportFragmentManager.fragments
+                            .filterIsInstance<BuiltInTemplatesFragment>().single().requireView()
+                        val title = screen.findViewById<TextView>(R.id.latency_preset_label)
+                        assertEquals(activity.getString(R.string.global_hot_switch_title), title.text.toString())
+                        val toggle = screen.findViewById<ReferenceSwitch>(R.id.latency_preset_switch)
+                        assertEquals(expected, toggle.isChecked)
+                        if (click) {
+                            toggle.performClick()
+                            assertTrue(toggle.isChecked)
+                        }
+                    }
+                }
+                checkSwitch(false, click = true)
+                assertTrue(DataStore.enableGlobalHotSwitch)
+                scenario.recreate()
+                checkSwitch(true)
+            }
+        } finally {
+            DataStore.enableGlobalHotSwitch = previous
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 24)
+    @TargetApi(24)
+    fun crossGroupAndConfigChangesKeepOriginalAndroidVpn() {
+        Node("A").use { a -> Node("C", a.path).use { c -> Node("C-edited", a.path).use { editedExit ->
+            withVpnFixture(a, globalHotSwitch = true) { groupA, _ ->
+                val groups = SagerDatabase.groupDao
+                val profiles = SagerDatabase.proxyDao
+                val store = DataStore.configurationStore
+                val oldMtu = store.getString(Key.MTU)
+                val oldTun = store.getString(Key.TUN_IMPLEMENTATION)
+                val groupC = groups.createGroup(ProxyGroup(name = "VPN handover target", type = GroupType.BASIC,
+                    isSelector = false, connectionTestOverride = c.testUrl))
+                try {
+                    val first = importNodes(groupA, a).single()
+                    val target = importNodes(groupC, c).single()
+                    val bad = profiles.addProxy(ProxyEntity(groupId = groupC, userOrder = 2L).putBean(ConfigBean().apply {
+                        name = "Invalid outbound candidate"
+                        type = 1
+                        // Valid JSON, but the core cannot construct this outbound. A proxy outage
+                        // alone would not make an otherwise valid candidate fail to start.
+                        config = """{"type":"fixture-invalid-outbound","server":"127.0.0.1","server_port":${c.port}}"""
+                        initializeDefaultValues()
+                    }))
+                    val badMethod = profiles.addProxy(ProxyEntity(groupId = groupC, userOrder = 3L).putBean(ConfigBean().apply {
+                        name = "Unsupported Shadowsocks method"
+                        type = 1
+                        // Known schema: decoding succeeds, but the native constructor rejects the method.
+                        config = """{"type":"shadowsocks","server":"127.0.0.1","server_port":${c.port},"method":"fixture-unsupported-method","password":"fixture"}"""
+                        initializeDefaultValues()
+                    }))
+                    DataStore.routeMode = 1 // Global mode ignores custom routing rules.
+                    DataStore.mtu = 1500
+                    DataStore.tunImplementation = TunImplementation.GVISOR
+                    DataStore.selectedProxy = first
+                    withRunningVpn { activity ->
+                        awaitMarker(18080, a.marker)
+                        assertEquals("A must be active before switching", first, DataStore.currentProfile)
+                        val manager = requireNotNull(activity.getSystemService(ConnectivityManager::class.java))
+                        val original = checkNotNull(manager.activeNetwork)
+                        assertTrue(manager.getNetworkCapabilities(original)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true)
+                        val lost = AtomicInteger()
+                        val subscribed = CountDownLatch(1)
+                        val callback = object : ConnectivityManager.NetworkCallback() {
+                            override fun onAvailable(network: Network) {
+                                if (network == original) subscribed.countDown()
+                            }
+                            override fun onLost(network: Network) {
+                                if (network == original) lost.incrementAndGet()
+                            }
+                        }
+                        manager.registerDefaultNetworkCallback(callback)
+                        try {
+                            assertTrue("VPN observer did not see the initial network", subscribed.await(5, TimeUnit.SECONDS))
+                            fun assertSameVpn(stage: String) {
+                                assertEquals("$stage: Android VPN network was replaced", original, manager.activeNetwork)
+                                assertTrue("$stage: original network must still be a VPN",
+                                    manager.getNetworkCapabilities(original)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true)
+                                assertEquals("$stage: original Android VPN network was lost", 0, lost.get())
+                            }
+                            fun select(id: Long) {
+                                DataStore.selectedProxy = id // persisted PROFILE_ID, not a UI card position
+                                SagerNet.reloadService(ReloadReason.SelectorOnly(id))
+                            }
+                            fun assertRejected(stage: String, id: Long) {
+                                select(id)
+                                // Waiting only for C's marker could pass before the reload was handled.
+                                await("$stage: persisted selection did not roll back to C") { DataStore.selectedProxy == target }
+                                assertEquals("$stage: active profile changed", target, DataStore.currentProfile)
+                                appSocket().use { fresh ->
+                                    fresh.getOutputStream().write("probe\n".toByteArray())
+                                    assertEquals("$stage: fresh traffic must use the committed config", editedExit.marker,
+                                        fresh.getInputStream().bufferedReader().readLine())
+                                }
+                                assertSameVpn(stage)
+                            }
+
+                            DataStore.selectedGroup = groupC
+                            select(target)
+                            await("C must become the active profile") { DataStore.currentProfile == target }
+                            awaitMarker(18080, c.marker)
+                            assertEquals("C must remain selected", target, DataStore.selectedProxy)
+                            assertSameVpn("A to C")
+
+                            // Keep C's ID and Android Builder inputs; require different egress from
+                            // a whole-config apply rather than a selector change or Global-mode rule.
+                            val edited = requireNotNull(profiles.getById(target))
+                            requireNotNull(edited.httpBean).serverPort = editedExit.port
+                            assertEquals(1, profiles.updateProxy(edited))
+                            SagerNet.reloadService(ReloadReason.CoreConfigChanged)
+                            awaitMarker(18080, editedExit.marker)
+                            assertEquals("Editing C must not change the active profile", target, DataStore.currentProfile)
+                            assertSameVpn("Compatible config edit")
+
+                            assertRejected("Invalid core candidate", bad)
+                            assertRejected("Native constructor failure", badMethod)
+                            // A previously started successfully; the MTU is the incompatible input.
+                            DataStore.mtu = 1400
+                            assertRejected("Incompatible Builder MTU", first)
+                        } finally {
+                            manager.unregisterNetworkCallback(callback)
+                        }
+                    }
+                } finally {
+                    store.putString(Key.MTU, oldMtu)
+                    store.putString(Key.TUN_IMPLEMENTATION, oldTun)
+                    profiles.deleteByGroup(groupC)
+                    groups.deleteById(groupC)
+                }
+            }
+        } } }
     }
 
     @Test fun globalTrafficFollowsSelectedNodeThroughSelector() = switchGlobalNode(selector = true)
@@ -684,7 +840,7 @@ class AppRouteTrafficInstrumentedTest {
         checkTraffic() // Same TCP stream also survived ephemeral box teardown.
     }
 
-    private fun withVpnFixture(a: Node, test: (Long, MutableList<Long>) -> Unit) {
+    private fun withVpnFixture(a: Node, globalHotSwitch: Boolean = false, test: (Long, MutableList<Long>) -> Unit) {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         assertNull("CI must grant ACTIVATE_VPN on the disposable emulator", VpnService.prepare(ctx))
         val groups = SagerDatabase.groupDao
@@ -695,6 +851,7 @@ class AppRouteTrafficInstrumentedTest {
         val oldCurrent = DataStore.currentProfile
         val oldMode = DataStore.serviceMode
         val oldRoute = DataStore.routeMode
+        val oldGlobalHotSwitch = DataStore.enableGlobalHotSwitch
         val oldApps = DataStore.proxyApps
         val oldSniff = DataStore.trafficSniffing
         val oldEnabled = rules.enabledRules().map { it.id }
@@ -705,6 +862,7 @@ class AppRouteTrafficInstrumentedTest {
             oldEnabled.forEach { rules.updateEnabled(it, false) }
             DataStore.serviceMode = Key.MODE_VPN
             DataStore.routeMode = 0
+            DataStore.enableGlobalHotSwitch = globalHotSwitch
             DataStore.proxyApps = false
             DataStore.trafficSniffing = 0
             DataStore.selectedGroup = group
@@ -716,6 +874,7 @@ class AppRouteTrafficInstrumentedTest {
             DataStore.selectedProxy = oldProxy
             DataStore.currentProfile = oldCurrent
             DataStore.routeMode = oldRoute
+            DataStore.enableGlobalHotSwitch = oldGlobalHotSwitch
             DataStore.serviceMode = oldMode
             DataStore.trafficSniffing = oldSniff
             DataStore.proxyApps = oldApps

@@ -77,7 +77,12 @@ class BaseService {
 
         val serviceMode: String get() = service.serviceMode
         val vpnEstablished: Boolean get() = state == State.Connected && service.vpnEstablished
-        var proxy: ProxyInstance? = null
+        @Volatile var proxy: ProxyInstance? = null
+        @Volatile internal var replacingCore = false
+        @Volatile internal var runningProfileId = 0L
+        internal val reloadMutex = Mutex()
+        internal var reloadSerial = 0L
+        internal var handoverJob: Job? = null
         var notification: ServiceNotification? = null
 
         val receiver = broadcastReceiver { ctx, intent ->
@@ -92,7 +97,7 @@ class BaseService {
                 }
 
                 Action.RESET_UPSTREAM_CONNECTIONS -> serviceScope.launch {
-                    val active = proxy?.takeIf { state.connected && it.isInitialized() } ?: return@launch
+                    val active = proxy?.takeIf { state.connected && !replacingCore && it.isInitialized() } ?: return@launch
                     val didReset = withContext(Dispatchers.IO) { active.box.resetConnections() }
                     if (!didReset || proxy !== active || !state.connected) return@launch
                     Util.collapseStatusBar(ctx)
@@ -103,6 +108,9 @@ class BaseService {
             }
         }
         internal var recovery: NetworkRecovery<android.net.Network>? = null
+        internal var underlayNetwork: android.net.Network? = null
+        internal var underlayName: String? = null
+        internal var underlayListening = false
 
         @android.annotation.TargetApi(23)
         internal fun updateIdleState() {
@@ -143,11 +151,16 @@ class BaseService {
 
         /** Detach first, then join any in-flight native reset before closing/replacing the core. */
         internal fun detachNetwork(): Job? {
-            val active = recovery ?: return null
+            val active = recovery
             recovery = null
-            DefaultNetworkListener.stop(service)
-            SagerNet.underlyingNetwork = null
-            return active.stop()
+            if (underlayListening) {
+                underlayListening = false
+                DefaultNetworkListener.stop(service)
+                SagerNet.underlyingNetwork = null
+            }
+            underlayNetwork = null
+            underlayName = null
+            return active?.stop()
         }
 
         fun close() {
@@ -229,7 +242,7 @@ class BaseService {
         override fun queryExitReport(profileId: Long): ByteArray? {
             val session = data ?: return null
             val proxy = session.proxy ?: return null
-            fun current() = profileId > 0 && session.state == State.Connected && session.proxy === proxy &&
+            fun current() = profileId > 0 && session.state == State.Connected && !session.replacingCore && session.proxy === proxy &&
                 DataStore.currentProfile == profileId && (session.serviceMode != Key.MODE_VPN || session.vpnEstablished)
             if (!current() || !proxy.isInitialized()) return null
             val generation = session.generation
@@ -334,47 +347,211 @@ class BaseService {
                 stopRunner(false, (this as Context).getString(R.string.profile_empty))
                 return
             }
+            val request = ++data.reloadSerial
             data.serviceScope.launch {
-                if (!ReloadDecision.requiresFullRebuild(reason) && reason is ReloadReason.SelectorOnly) {
-                    val proxy = data.proxy
-                    if (data.state == State.Connected && proxy != null && proxy.isInitialized()) {
-                        val runningGroupId = proxy.config.selectorGroupId
-                        if (runningGroupId >= 0L) {
-                            val generation = data.generation
-                            val targetSelectorGroupId = withContext(Dispatchers.IO) {
-                                try {
-                                    SagerDatabase.proxyDao.getById(reason.profileId)?.let {
-                                        ProxyInstance(it).apply { buildConfigTmp() }.lastSelectorGroupId
-                                    } ?: -1L
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    // Let normal startup report an invalid configuration instead of
-                                    // throwing from the selector shortcut on the service dispatcher.
-                                    -1L
-                                }
+                data.reloadMutex.withLock { applyReload(reason, request) }
+            }
+        }
+
+        private suspend fun applyReload(reason: ReloadReason, request: Long) {
+            if (request != data.reloadSerial || data.destroyed || !data.state.canStop) return
+            if (reason is ReloadReason.SelectorOnly && reason.profileId != DataStore.selectedProxy) return
+            if (!ReloadDecision.requiresFullRebuild(reason) && reason is ReloadReason.SelectorOnly) {
+                val proxy = data.proxy
+                if (data.state == State.Connected && proxy != null && proxy.isInitialized()) {
+                    val runningGroupId = proxy.config.selectorGroupId
+                    if (runningGroupId >= 0L) {
+                        val generation = data.generation
+                        val targetSelectorGroupId = withContext(Dispatchers.IO) {
+                            try {
+                                SagerDatabase.proxyDao.getById(reason.profileId)?.let {
+                                    ProxyInstance(it).apply { buildConfigTmp() }.lastSelectorGroupId
+                                } ?: -1L
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                // Let normal startup report an invalid configuration instead of
+                                // throwing from the selector shortcut on the service dispatcher.
+                                -1L
                             }
-                            // Stop or a newer selection won while the config was being built.
-                            if (generation != data.generation || reason.profileId != DataStore.selectedProxy) return@launch
-                            if (data.state == State.Connected && data.proxy === proxy && proxy.isInitialized() &&
-                                ReloadDecision.shouldSelectOnly(
-                                    reason,
-                                    proxy.lastSelectorGroupId.toString(),
-                                    targetSelectorGroupId.toString()
-                                )
-                            ) {
-                                val tag = proxy.config.profileTagMap[reason.profileId].orEmpty()
-                                if (ReloadDecision.selectMember(tag) { proxy.box.selectOutbound(it) }) return@launch
-                            }
+                        }
+                        // Stop or a newer selection won while the config was being built.
+                        if (request != data.reloadSerial || generation != data.generation || reason.profileId != DataStore.selectedProxy) return
+                        if (data.state == State.Connected && data.proxy === proxy && proxy.isInitialized() &&
+                            ReloadDecision.shouldSelectOnly(
+                                reason,
+                                proxy.lastSelectorGroupId.toString(),
+                                targetSelectorGroupId.toString()
+                            )
+                        ) {
+                            val tag = proxy.config.profileTagMap[reason.profileId].orEmpty()
+                            if (ReloadDecision.selectMember(tag) { proxy.box.selectOutbound(it) }) return
                         }
                     }
                 }
-                val s = data.state
-                when {
-                    // Coalesce configuration changes; never re-arm an explicit Stop.
-                    data.destroyed || s == State.Stopping || s == State.Stopped -> Unit
-                    s.canStop -> stopRunner(true)
-                    else -> Logs.w("Illegal state $s when invoking use")
+            }
+            if (this is VpnService && data.state == State.Connected && vpnEstablished &&
+                DataStore.serviceMode == serviceMode && DataStore.enableGlobalHotSwitch
+            ) {
+                replaceVpnCore(request)
+                return
+            }
+            val s = data.state
+            when {
+                // Coalesce configuration changes; never re-arm an explicit Stop.
+                data.destroyed || s == State.Stopping || s == State.Stopped -> Unit
+                s.canStop -> stopRunner(true)
+                else -> Logs.w("Illegal state $s when invoking use")
+            }
+        }
+
+        private suspend fun VpnService.replaceVpnCore(request: Long) {
+            val session = data
+            val old = session.proxy ?: return
+            val targetId = DataStore.selectedProxy
+            val activeId = session.runningProfileId.takeIf { it > 0 } ?: old.profile.id
+            val generation = session.generation
+            var candidate: ProxyInstance? = null
+            var rollback: ProxyInstance? = null
+            var nextPool: GuardedProcessPool? = null
+            var swapped = false
+            var cleanupUncertain = false
+            val job = currentCoroutineContext()[Job]
+            session.handoverJob = job
+            fun current() = !session.destroyed && session.state == State.Connected &&
+                generation == session.generation && vpnEstablished
+            fun latest() = current() && DataStore.serviceMode == serviceMode && request == session.reloadSerial && targetId == DataStore.selectedProxy
+            suspend fun dispose(instance: ProxyInstance?, pool: GuardedProcessPool?, handover: Boolean) {
+                val stopped = pool?.requestStop()
+                try {
+                    withContext(Dispatchers.IO) {
+                        if (handover) instance?.closeForHandover() else instance?.close()
+                    }
+                } catch (e: Exception) {
+                    cleanupUncertain = true
+                    throw e
+                } finally {
+                    stopped?.join()
+                }
+            }
+            suspend fun launchPrepared(instance: ProxyInstance, restoring: Boolean) {
+                nextPool = GuardedProcessPool {
+                    if (session.proxy === instance && current()) {
+                        stopRunner(false, Protocols.sanitizeErrorMessage(it.readableMessage))
+                    }
+                }.also { instance.processes = it }
+                beginReplacement(instance.config, restoring)
+                withContext(Dispatchers.IO) {
+                    instance.loadPreparedCore()
+                    instance.launchCoreForHandover()
+                }
+            }
+            suspend fun publish(instance: ProxyInstance, id: Long, message: String? = null) {
+                session.proxy = instance
+                session.pluginPool = nextPool
+                session.runningProfileId = id
+                session.recovery = newNetworkRecovery(instance).also {
+                    it.network(session.underlayNetwork, session.underlayName)
+                }
+                DataStore.currentProfile = id
+                val ticket = session.controlRoute.begin(id)
+                session.controlRoute.confirm(ticket)
+                session.replacingCore = false
+                if (Build.VERSION.SDK_INT >= 23) session.updateIdleState()
+                session.recovery?.started()
+                instance.startTrafficPolling()
+                if (message != null && latest()) DataStore.selectedProxy = id
+                session.changeState(State.Connected, message)
+                runCatching {
+                    session.binder.broadcast { it.cbSelectorUpdate(id) }
+                    session.notification?.postNotificationTitle(instance.displayProfileName)
+                }.onFailure { Logs.w(it) }
+            }
+            fun rejected(e: Exception): String = if (e is VpnService.IncompatiblePlan ||
+                e.readableMessage.contains("NEKO_VPN_PLAN_CHANGED")
+            ) getString(R.string.global_hot_switch_incompatible) else getString(
+                R.string.global_hot_switch_failed, Protocols.sanitizeErrorMessage(e.readableMessage)
+            )
+            try {
+                val next = withContext(Dispatchers.IO) {
+                    val profile = requireNotNull(SagerDatabase.proxyDao.getById(targetId))
+                    ProxyInstance(profile, this@replaceVpnCore)
+                }.also { candidate = it }
+                withContext(Dispatchers.IO) {
+                    next.prepareReplacement()
+                    // Only the gVisor Android reader has a synchronous detach fence.
+                    if (!old.hasGvisorTun() || !next.hasGvisorTun() ||
+                        old.tunInbound() != next.tunInbound()
+                    ) throw VpnService.IncompatiblePlan()
+                    checkReplacementSettings(next.config)
+                }
+                if (!latest()) return
+
+                session.replacingCore = true
+                session.controlRoute.begin(0L)
+                val recovery = session.recovery
+                session.recovery = null
+                val reset = recovery?.stop()
+                val oldPool = session.pluginPool
+                swapped = true
+                reset?.join()
+                // Keep the old proxy published until its traffic snapshot is saved. Control
+                // callers are fenced; after close, Stop can only see the retained VPN session.
+                try { dispose(old, oldPool, true) } finally {
+                    session.proxy = null
+                    session.pluginPool = null
+                }
+                if (!current()) return
+                launchPrepared(next, false)
+                if (!current()) return
+                // From here the service owns the instance, even if UI notifications suspend.
+                confirmReplacement()
+                candidate = null
+                publish(next, targetId)
+            } catch (failure: Exception) {
+                Logs.w(failure)
+                if (!swapped) {
+                    if (latest()) {
+                        DataStore.selectedProxy = activeId
+                        session.changeState(State.Connected, rejected(failure))
+                        session.binder.broadcast { it.cbSelectorUpdate(activeId) }
+                    }
+                    return
+                }
+                if (!current()) return
+                if (!cleanupUncertain && session.proxy == null) {
+                    try {
+                        val failed = candidate
+                        candidate = null
+                        dispose(failed, nextPool, true)
+                        nextPool = null
+                        if (!current()) return
+                        val restored = ProxyInstance(old.profile, this).also { rollback = it }
+                        restored.displayProfileName = old.displayProfileName
+                        withContext(Dispatchers.IO) { restored.prepareRollback(old, activeId) }
+                        if (!current()) return
+                        launchPrepared(restored, true)
+                        if (!current()) return
+                        confirmReplacement()
+                        rollback = null
+                        publish(restored, activeId, rejected(failure))
+                        return
+                    } catch (restoreError: Exception) {
+                        Logs.w(restoreError)
+                    }
+                }
+                if (current()) stopRunner(false, getString(R.string.service_failed))
+            } finally {
+                try {
+                    if (candidate != null || rollback != null) {
+                        dispose(candidate ?: rollback, nextPool, swapped)
+                    }
+                } catch (cleanup: Exception) {
+                    Logs.w(cleanup)
+                    if (current()) stopRunner(false, getString(R.string.service_failed))
+                } finally {
+                    if (cleanupUncertain) coreCleanupFailed = true
+                    if (session.handoverJob === job) session.handoverJob = null
                 }
             }
         }
@@ -425,11 +602,13 @@ class BaseService {
             data.generation++
 
             val resetJob = data.detachNetwork()
+            val handover = data.handoverJob
             val stopping = data.serviceScope.launch(start = CoroutineStart.LAZY) {
                 val connecting = data.connectingJob
                 connecting?.cancel()
                 resetJob?.join()
                 connecting?.join() // cannot close native resources while startup can still publish them
+                handover?.join()
                 // Begin plugin termination before native close; don't serialize the two waits.
                 val pluginsStopped = data.pluginPool?.requestStop()
                 val cleanup = withContext(Dispatchers.IO) {
@@ -441,7 +620,9 @@ class BaseService {
                 cleanup.exceptionOrNull()?.let { Logs.w(it) }
                 val data = data
                 data.proxy = null
-                if (cleanup.isSuccess) {
+                data.replacingCore = false
+                data.runningProfileId = 0L
+                if (cleanup.isSuccess && !coreCleanupFailed) {
                     if (coreOwner === this@Interface) coreOwner = null
                 } else {
                     coreCleanupFailed = true
@@ -478,19 +659,21 @@ class BaseService {
             // TODO NEW save app stats?
         }
 
-        suspend fun preInit() {
-            val active = checkNotNull(data.proxy)
-            val recovery = NetworkRecovery<android.net.Network>(data.serviceScope, SystemClock::elapsedRealtime,
+        private fun newNetworkRecovery(active: ProxyInstance) = NetworkRecovery<android.net.Network>(data.serviceScope, SystemClock::elapsedRealtime,
                 { DataStore.networkChangeResetConnections }, { DataStore.wakeResetConnections }) {
                 withContext(Dispatchers.IO) { active.box.resetConnections() }
             }
-            data.recovery = recovery
-            DefaultNetworkListener.start(this, beforeChange = recovery::networkChanging) { network, interfaceName ->
+        suspend fun preInit() {
+            data.recovery = newNetworkRecovery(checkNotNull(data.proxy))
+            data.underlayListening = true
+            DefaultNetworkListener.start(this, beforeChange = { data.recovery?.networkChanging() }) { network, interfaceName ->
+                data.underlayNetwork = network
+                data.underlayName = interfaceName
                 if (network != SagerNet.underlyingNetwork) {
                     SagerNet.underlyingNetwork = network
                     DataStore.vpnService?.updateUnderlyingNetwork()
                 }
-                recovery.network(network, interfaceName)
+                data.recovery?.network(network, interfaceName)
             }
         }
 
@@ -596,6 +779,7 @@ class BaseService {
 
             // Publish the captured startup target before Connecting becomes visible to the UI.
             val startupRoute = data.controlRoute.begin(profile.id)
+            data.runningProfileId = profile.id
             DataStore.currentProfile = profile.id
             data.changeState(State.Connecting)
             val startGeneration = ++data.generation

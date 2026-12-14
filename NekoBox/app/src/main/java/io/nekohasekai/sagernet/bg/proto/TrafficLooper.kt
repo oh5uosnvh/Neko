@@ -21,6 +21,7 @@ import kotlinx.coroutines.*
 class TrafficLooper(
     val data: BaseService.Data,
     private val sc: CoroutineScope,
+    private val initialProfileId: Long,
 ) {
 
     private companion object {
@@ -162,7 +163,7 @@ class TrafficLooper(
                         }
                     }
                     if (proxy.config.selectorGroupId >= 0L) {
-                        selectMain(proxy.config.mainEntId)
+                        selectMain(initialProfileId)
                     }
                     TrafficUpdater(
                         box = proxy.box,

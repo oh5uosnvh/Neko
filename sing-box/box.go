@@ -436,6 +436,12 @@ func (s *Box) Start() error {
 	return nil
 }
 
+// StartForHandover leaves cleanup to the caller so it can verify that Close
+// drained the candidate before another reader attaches to the same TUN.
+func (s *Box) StartForHandover() error {
+	return s.start()
+}
+
 func (s *Box) preStart() error {
 	monitor := taskmonitor.New(s.logger, C.StartTimeout)
 	monitor.Start("start logger")

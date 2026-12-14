@@ -88,9 +88,11 @@ class NativeInterface : BoxPlatformInterface, NB4AInterface {
         }
         val service = DataStore.baseService ?: return
         val data = service.data
+        if (data.replacingCore) return
         val proxy = data.proxy ?: return
         if (!proxy.isInitialized()) return
         val id = proxy.config.profileTagMap.entries.firstOrNull { it.value == tag }?.key ?: return
+        data.runningProfileId = id
         val ticket = data.controlRoute.begin(id)
         val selectionAtSwitch = DataStore.selectedProxy
         // SelectOutbound calls back synchronously. Do not reset from inside that native
