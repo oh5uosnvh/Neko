@@ -697,10 +697,6 @@
     <string name="error_dialog_open_doh_manager">Open DoH Manager</string>
     <string name="subscription_config_title">Subscription Config</string>
     <string name="group_config_title">Group Configuration</string>
-    <string name="subscription_config_convert_yaml">Convert to YAML</string>
-    <string name="subscription_config_convert_links">Convert to node links</string>
-    <string name="subscription_config_converting">Converting…</string>
-    <string name="subscription_config_convert_failed">Could not convert this configuration without losing nodes or settings. The draft was not changed.</string>
     <string name="subscription_config_unsupported_format">This source could not be opened as YAML or node links.</string>
     <string name="subscription_config_find_replace">Find and Replace</string>
     <string name="subscription_config_find">Find</string>

@@ -6,6 +6,7 @@ import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.ReloadDecision
 import io.nekohasekai.sagernet.bg.BaseService
 import io.nekohasekai.sagernet.bg.ServiceNotification
+import io.nekohasekai.sagernet.bg.closeInOrder
 import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.fmt.buildConfig
 import io.nekohasekai.sagernet.fmt.tunnelInboundCount
@@ -72,12 +73,24 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         }
     }
 
+    @Volatile
+    private var tunnelClosed = false
+
+    /** Release VPN routing before waiting for statistics, DNS reset, or plugin teardown. */
+    @Synchronized
+    fun closeTunnel(): Boolean {
+        if (tunnelClosed) return true
+        if (!isBoxInitialized) return false
+        box.closeTun()
+        tunnelClosed = true
+        return true
+    }
+
     override fun close() {
-        try {
-            runBlocking { looper?.stop() }
-        } finally {
-            looper = null
-            super.close()
-        }
+        closeInOrder(
+            { closeTunnel() },
+            { try { runBlocking { looper?.stop() } } finally { looper = null } },
+            { super.close() },
+        ).getOrThrow()
     }
 }

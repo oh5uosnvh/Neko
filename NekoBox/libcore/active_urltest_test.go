@@ -203,6 +203,51 @@ func TestActiveURLTestSameNodeRecovery(t *testing.T) {
 	}
 }
 
+func TestIndependentControlURLTestEscapesHalfOpenOutbound(t *testing.T) {
+	a := newTrafficPeer(t)
+	box := activeTrafficBox(t, a)
+	box.SetAsMain()
+	if err := probeTraffic(box, 2500); err != nil {
+		t.Fatal(err)
+	}
+	// Leave the VPN's already-established session half-open. Control probes
+	// must use their own core, not reset the shared VPN or inherit its pool.
+	a.mu.Lock()
+	for path := range a.conns {
+		path.blackhole.Store(true)
+	}
+	a.mu.Unlock()
+	before := a.accepted.Load()
+	if got := box.MeasureControlLatency("http://"+trafficHost+"/probe", 250, NewLatencyCancellation()); got != ControlProbeTimeout {
+		t.Fatalf("control probe during blackhole = %d, want timeout", got)
+	}
+	probeConfig := fmt.Sprintf(`{"log":{"disabled":true},"outbounds":[{"type":"anytls","tag":"proxy","server":"127.0.0.1","server_port":%d,"password":"fixture","tls":{"enabled":true,"insecure":true}}]}`, a.ln.Addr().(*net.TCPAddr).Port)
+	for attempt := 0; attempt < 2; attempt++ {
+		probe, err := NewTestSingBoxInstanceCancellable(probeConfig, nil, NewLatencyCancellation())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = probe.Start(); err != nil {
+			probe.Close()
+			t.Fatal(err)
+		}
+		result := probe.MeasureControlLatency("http://"+trafficHost+"/probe", 2500, NewLatencyCancellation())
+		probe.Close()
+		if result < 0 {
+			t.Fatalf("fresh independent probe %d returned %d", attempt, result)
+		}
+		mainInstanceAccess.RLock()
+		stillMain := mainInstance == box
+		mainInstanceAccess.RUnlock()
+		if !stillMain || !box.probeReady.Load() {
+			t.Fatal("temporary probe replaced or stopped VPN core")
+		}
+	}
+	if a.accepted.Load() != before+2 {
+		t.Fatal("independent probes did not each own a fresh session")
+	}
+}
+
 func TestActiveURLTestResetDiscardsHalfOpenAnyTLS(t *testing.T) {
 	a := newTrafficPeer(t)
 	box := activeTrafficBox(t, a)

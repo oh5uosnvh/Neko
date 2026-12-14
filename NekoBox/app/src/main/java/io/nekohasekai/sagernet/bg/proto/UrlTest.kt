@@ -16,6 +16,14 @@ class UrlTest private constructor(
     suspend fun doTest(profile: ProxyEntity): Int = TestInstance(profile, link, timeout, environment).doTest()
 
     companion object {
+        /** Each invocation owns a fresh core; never borrow the VPN's protocol sessions. */
+        internal suspend fun controlTest(
+            profile: ProxyEntity,
+            link: String,
+            timeout: Int,
+            cancellation: libcore.LatencyCancellation,
+        ): Int = TestInstance(profile, link, timeout, AndroidConfigBuildEnvironment).doControlTest(cancellation)
+
         internal fun forBatch(link: String): UrlTest =
             UrlTest(link, DataStore.connectionTestTimeoutMs, UrlTestBuildEnvironment())
     }

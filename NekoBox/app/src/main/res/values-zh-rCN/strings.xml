@@ -627,10 +627,6 @@
     <string name="subscription_config_meta_uncached">本地尚无缓存，正在拉取远程订阅配置…</string>
     <string name="subscription_config_applied_toast">已保存配置并同步 %1$d 个节点</string>
     <string name="group_config_title">分组配置</string>
-    <string name="subscription_config_convert_yaml">转换为 YAML</string>
-    <string name="subscription_config_convert_links">转换为节点链接</string>
-    <string name="subscription_config_converting">转换中……</string>
-    <string name="subscription_config_convert_failed">无法在保留节点和配置的情况下转换，草稿未更改。</string>
     <string name="subscription_config_unsupported_format">此来源无法作为 YAML 或节点链接打开。</string>
     <string name="subscription_config_find_replace">查找和替换</string>
     <string name="subscription_config_find">查找</string>

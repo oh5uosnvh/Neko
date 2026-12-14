@@ -4,16 +4,12 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.database.*
 import io.nekohasekai.sagernet.group.GroupClipboardExport
-import io.nekohasekai.sagernet.group.GroupDnsManagement
-import io.nekohasekai.sagernet.group.GroupYamlExport
 import io.nekohasekai.sagernet.group.SubscriptionConfigStore
 import io.nekohasekai.sagernet.ktx.*
-import io.nekohasekai.sagernet.template.BuiltInTemplates
 import io.nekohasekai.sagernet.widget.DurableUndoSnackbar
 import kotlinx.coroutines.*
 import java.io.Writer
@@ -57,7 +53,7 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
     private data class PendingExport(val selection: GroupExportSelection, val format: ExportFormat)
 
     private var pendingExport: PendingExport? = null
-    private var preparedYaml: GroupYamlExport.Result? = null
+    private var preparedYaml: String? = null
     private val busy = mutableSetOf<Long>()
     private var undo: DurableUndoSnackbar? = null
     private val file = host.registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) {
@@ -83,12 +79,8 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
                 }
             } else {
                 val yaml = prepared ?: buildYaml(pending.selection)
-                if (prepared != null) {
-                    writeYaml(uri, yaml)
-                } else {
-                    // Process recreation restores the selection, not the rendered YAML.
-                    confirmYaml(yaml) { launchExport { writeYaml(uri, yaml) } }
-                }
+                check(yaml != null) { "No retained original YAML source" }
+                writeYaml(uri, yaml)
             }
         }
     }
@@ -148,22 +140,12 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
     private fun nodeLinks(rows: List<ProxyEntity>): Sequence<String> =
         rows.asSequence().map { it.toStdLink(compact = true) }.filter(String::isNotBlank)
 
-    private suspend fun buildYaml(selection: GroupExportSelection): GroupYamlExport.Result {
-        val ctx = host.requireContext().applicationContext
-        return withContext(Dispatchers.IO) {
-            val id = selection.groupId
-            val group = checkNotNull(SagerDatabase.groupDao.getById(id))
-            val stored = SubscriptionConfigStore.read(id)
-            // A stored subscription can contain rows absent from the current group or hidden in it.
-            // Keep its DNS/hosts sidebands, but never use it as the node source for this action.
-            val rows = profiles(selection)
-            if (rows.isEmpty()) return@withContext GroupYamlExport.Result(null, 0)
-            GroupYamlExport.visibleGroup(
-                rows.map { it.requireBean() },
-                BuiltInTemplates.read(ctx, BuiltInTemplates.Kind.CONFIG),
-                GroupDnsManagement.yamlOverrides(group, stored),
-            )
-        }
+    internal fun hasRawYaml(groupId: Long): Boolean =
+        SubscriptionConfigStore.read(groupId)?.rawYamlForExport() != null
+
+    /** Returns only the exact YAML source retained at import time. */
+    private suspend fun buildYaml(selection: GroupExportSelection): String? = withContext(Dispatchers.IO) {
+        SubscriptionConfigStore.read(selection.groupId)?.rawYamlForExport()
     }
 
     fun toClipboard(name: String, selection: GroupExportSelection) { launchExport {
@@ -202,30 +184,12 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
 
     fun toYaml(name: String, selection: GroupExportSelection) { launchExport {
         if (pendingExport != null) return@launchExport
-        val yaml = buildYaml(selection)
-        confirmYaml(yaml) { openDocument(name, ExportFormat.YAML, selection, yaml) }
+        val yaml = buildYaml(selection) ?: return@launchExport
+        openDocument(name, ExportFormat.YAML, selection, yaml)
     } }
 
-    private fun confirmYaml(yaml: GroupYamlExport.Result, proceed: () -> Unit) {
-        if (!host.isAdded || host.view == null) return
-        if (yaml.document != null && yaml.omitted == 0) {
-            proceed()
-            return
-        }
-        val dialog = MaterialAlertDialogBuilder(host.requireContext()).setTitle(R.string.group_export_yaml)
-        if (yaml.document == null) {
-            dialog.setMessage(if (yaml.omitted == 0) R.string.group_export_yaml_empty else R.string.group_export_yaml_unsupported)
-                .setPositiveButton(android.R.string.ok, null)
-        } else {
-            dialog.setMessage(host.getString(R.string.group_export_yaml_partial, yaml.omitted))
-                .setPositiveButton(R.string.group_export_yaml_continue) { _, _ -> launchExport { proceed() } }
-                .setNegativeButton(android.R.string.cancel, null)
-        }
-        dialog.show()
-    }
-
     private fun openDocument(
-        name: String, format: ExportFormat, selection: GroupExportSelection, yaml: GroupYamlExport.Result? = null,
+        name: String, format: ExportFormat, selection: GroupExportSelection, yaml: String? = null,
     ) {
         if (pendingExport != null || !host.isAdded || host.view == null) return
         pendingExport = PendingExport(selection, format)
@@ -235,9 +199,8 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
         catch (e: Exception) { pendingExport = null; preparedYaml = null; throw e }
     }
 
-    private suspend fun writeYaml(uri: Uri, yaml: GroupYamlExport.Result) {
-        val document = checkNotNull(yaml.document)
-        writeDocument(uri) { it.write(document) }
+    private suspend fun writeYaml(uri: Uri, yaml: String) {
+        writeDocument(uri) { it.write(yaml) }
     }
 
     private suspend fun writeDocument(uri: Uri, render: (Writer) -> Unit) {

@@ -62,9 +62,12 @@ internal object ClashDnsCandidates {
         fun privateCandidates(): Profile? {
             if (!matchesPrivateNode && proxyAuto.isEmpty()) return null
             fun rows(category: Category, rules: Map<String, List<String>>) = rules.flatMap { (pattern, servers) ->
-                servers.map { Row(category, pattern, it, Status.SELECTABLE) }
+                servers.map { Row(category, pattern, it, Status.SELECTABLE, listOf(pattern), matchesNode = true) }
             }
-            val choices = rows(Category.POLICY, privatePolicy.rules)
+            // The two tables have different runtime scopes even when they contain the
+            // same URL. Never project the node-only table into nameserver-policy.
+            val choices = rows(Category.POLICY, privatePolicy.rules) +
+                rows(Category.PROXY_POLICY, privatePolicy.serverRules)
             return Profile(choices, proxyAuto, true, false,
                 smart = choices.mapNotNull(Row::selectable).distinct(), privatePolicy = privatePolicy,
                 matchesPrivateNode = true, proxyAuto = proxyAuto)
@@ -327,32 +330,15 @@ internal object ClashDnsCandidates {
             if (inspected.all { it.status == Status.SELECTABLE && !it.lossy })
                 inspected.map { checkNotNull(it.label) } else emptyList()
         } else emptyList()
-        val rows = mutableListOf<Row>()
-        var truncated = false
-
-        fun append(value: Any?, policy: String? = null) {
-            for (entry in (value as? List<*> ?: listOf(value))) {
-                if (rows.size == MAX_ROWS) {
-                    truncated = true
-                    break
-                }
-                val endpoint = inspect(entry, listener, preferH3)
-                rows.add(Row(Category.POLICY, policy, endpoint.label, endpoint.status))
-            }
-        }
+        // Use the same normalized selectors and endpoint validation as the local
+        // row picker, but do not expose ordinary/default DNS as automatic policy.
+        val inspectedPolicies = inspectLocalDns(dns.filterKeys {
+            it == GroupDnsPolicy.POLICY || it == GroupDnsPolicy.SERVER_POLICY ||
+                it == "listen" || it == "prefer-h3"
+        }, nodeAddresses)
+        val rows = inspectedPolicies.rows
+        val truncated = inspectedPolicies.truncated
         val rawPolicy = dns[GroupDnsPolicy.POLICY]
-        if (rawPolicy is Map<*, *>) {
-            for ((key, endpoints) in rawPolicy) {
-                if (rows.size == MAX_ROWS) {
-                    truncated = true
-                    break
-                }
-                val label = (key as? String)?.takeIf { it.isNotBlank() && safeText(it) }
-                if (label == null) append(null) else append(endpoints, label)
-            }
-        } else if (dns.containsKey(GroupDnsPolicy.POLICY)) {
-            append(null)
-        }
 
         val enabled = !truncated && dns["enable"] == true
         val domains = if (enabled) nodeAddresses.asSequence().map(String::trim).filterNot(GroupHosts::isIp)
@@ -436,7 +422,7 @@ internal object ClashDnsCandidates {
                 val chain = values.map { inspect(it, listener, preferH3) }
                 if (chain.any { it.status != Status.SELECTABLE || it.lossy }) continue
                 if (chain.any { if (scopedEditor) it.privateResolver else it.privateDoh }) privatePatterns.addAll(keys)
-                keys.forEach { rules[it] = chain.map { server -> checkNotNull(server.label) }.distinct() }
+                keys.forEach { rules[it] = chain.map { server -> checkNotNull(server.label) } }
             }
             if (privatePatterns.isEmpty()) GroupDnsPolicy.Empty to emptySet()
             else GroupDnsPolicy(rules = rules) to privatePatterns

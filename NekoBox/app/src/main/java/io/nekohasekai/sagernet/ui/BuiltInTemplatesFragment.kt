@@ -205,7 +205,7 @@ class BuiltInTemplatesFragment : ToolbarFragment() {
                             templateGroups.clearFilters()
                         }
                     }) {
-                        if (kind != Kind.CONFIG) (activity as? MainActivity)?.refreshTemplateOrdering()
+                        (activity as? MainActivity)?.refreshTemplateOrdering()
                         dismissAllowingStateLoss()
                     }
                 }
@@ -315,7 +315,7 @@ class BuiltInTemplatesFragment : ToolbarFragment() {
         private const val SCOPE_DRAFT = "templateScopeDraft"
         const val EDITOR_TAG = "built_in_template_editor"
         const val EDITOR_KIND = "kind"
-        val templateOrder = listOf(Kind.CONFIG, Kind.REGION, Kind.FLAG, Kind.ORDER, Kind.FILTER, Kind.SCRIPT)
+        val templateOrder = listOf(Kind.REGION, Kind.FLAG, Kind.ORDER, Kind.FILTER)
     }
 }
 
@@ -333,10 +333,9 @@ private fun readTemplateText(stream: InputStream): String {
 
 private val Kind.titleRes: Int
     get() = when (this) {
-        Kind.CONFIG -> R.string.built_in_templates_config
         Kind.REGION -> R.string.built_in_templates_region
         Kind.FLAG -> R.string.built_in_templates_flag
         Kind.ORDER -> R.string.built_in_templates_order
         Kind.FILTER -> R.string.node_custom_filter
-        Kind.SCRIPT -> R.string.built_in_templates_script
+        else -> error("Non-editable built-in template kind: $this")
     }

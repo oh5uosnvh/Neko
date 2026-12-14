@@ -122,6 +122,8 @@ class FlMenuPagingInstrumentedTest {
                 try {
                     scenario.onActivity { host ->
                         val menu = PopupMenu(host, anchor).apply { inflate(R.menu.configuration_group_quick_menu) }.menu
+                        assertFalse(menu.findItem(R.id.action_quick_export_yaml).isVisible)
+                        menu.findItem(R.id.action_quick_export_yaml).isVisible = format == R.id.action_quick_export_yaml
                         popup = FlMenu.showReserved(anchor, menu, { item -> selected = item.itemId; true }, null, null) as FlMenuPopup
                     }
                     val window = checkNotNull(popup)

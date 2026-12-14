@@ -113,20 +113,21 @@ fun buildConfig(
     val group = environment.group(proxy.groupId)
 
     fun ProxyEntity.resolveChainInternal(visited: MutableSet<Long> = hashSetOf()): MutableList<ProxyEntity> {
-        if (!visited.add(id)) {
-            Logs.w("Detected proxy chain cycle at profile $id, breaking cycle")
-            return mutableListOf()
-        }
+        require(visited.add(id)) { "Proxy chain cycle at profile $id" }
         val bean = requireBean()
         if (bean is ChainBean) {
-            val beans = environment.profiles(bean.proxies!!)
-            val beansMap = beans.associateBy { it.id }
+            val ids = bean.proxies.orEmpty()
+            require(ids.isNotEmpty()) { "Empty proxy chain at profile $id" }
+            val beansMap = environment.profiles(ids).associateBy { it.id }
             val beanList = ArrayList<ProxyEntity>()
-            for (proxyId in bean.proxies!!) {
-                val item = beansMap[proxyId] ?: continue
+            // Stored order is physical entry -> landing. The builder consumes it
+            // landing -> entry. Reverse the slots, not the already expanded hops:
+            // reversing a flattened nested chain a second time changes its path.
+            for (proxyId in ids.asReversed()) {
+                val item = requireNotNull(beansMap[proxyId]) { "Missing proxy chain profile $proxyId" }
                 beanList.addAll(item.resolveChainInternal(HashSet(visited)))
             }
-            return beanList.asReversed()
+            return beanList
         }
         return mutableListOf(this)
     }
@@ -328,6 +329,7 @@ fun buildConfig(
             if (profileList.isEmpty()) {
                 throw IllegalStateException("Empty proxy chain for ${entity.displayName()}")
             }
+            val profileCounts = profileList.groupingBy { it.id }.eachCount()
             val chainTrafficSet = HashSet<ProxyEntity>().apply {
                 plusAssign(profileList)
                 add(entity)
@@ -366,7 +368,8 @@ fun buildConfig(
                 // profile2 (in) (global)   tag g-(id)
                 // profile1                 tag (chainTag)-(id)
                 // profile0 (out)           tag (chainTag)-(id) / single: "proxy"
-                var tagOut = "$chainTag-${proxyEntity.id}"
+                var tagOut = "$chainTag-${proxyEntity.id}" +
+                    if (profileCounts.getValue(proxyEntity.id) > 1) "-$index" else ""
 
                 // needGlobal: can only contain one?
                 var needGlobal = false
@@ -426,6 +429,13 @@ fun buildConfig(
                         })
                     } else {
                         pastOutbound._hack_config_map["detour"] = tagOut
+                        // A hop's custom JSON is merged after _hack_config_map.
+                        // The chain edge must survive that merge (and Hosts rewrite).
+                        val transform = pastOutbound.transformSerializedMap
+                        pastOutbound.transformSerializedMap = java.util.function.Consumer { map ->
+                            transform?.accept(map)
+                            map["detour"] = tagOut
+                        }
                     }
                 } else {
                     // index == 0 means last profile in chain / not chain
@@ -615,7 +625,8 @@ fun buildConfig(
                             type = "direct"
                             listen = LOCALHOST
                             listen_port = mappingPort
-                            tag = "$chainTag-mapping-${proxyEntity.id}"
+                            tag = "$chainTag-mapping-${proxyEntity.id}" +
+                                if (profileCounts.getValue(proxyEntity.id) > 1) "-$index" else ""
 
                             override_address = textAliasTarget ?: bean.serverAddress
                             override_port = bean.serverPort

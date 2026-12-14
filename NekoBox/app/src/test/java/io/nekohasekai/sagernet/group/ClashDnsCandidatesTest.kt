@@ -28,7 +28,7 @@ class ClashDnsCandidatesTest {
             dns.trimIndent().prependIndent("  "),
     )
 
-    @Test fun onlyNameserverPolicySuppliesClashCandidatesAndAutomaticResolvers() {
+    @Test fun bothPolicyTablesSupplyDistinctCandidatesWithoutFlatteningNodePolicy() {
         val first = "https://first.example/dns-query"
         val second = "https://second.example/dns-query"
         val policy = "enable: true\nnameserver-policy: {entry.example: [$first, $second]}"
@@ -47,8 +47,8 @@ class ClashDnsCandidatesTest {
         )) {
             val result = profile("$policy\n$unrelated\nproxy-server-nameserver: $nodeResolvers")
             assertFalse(result.truncated)
-            assertEquals(listOf(first, second), result.rows.mapNotNull { it.selectable })
-            assertEquals(listOf(Category.POLICY, Category.POLICY), result.rows.map { it.category })
+            assertEquals(listOf(first, second, "https://ignored.example/dns-query"), result.rows.mapNotNull { it.selectable })
+            assertEquals(listOf(Category.POLICY, Category.POLICY, Category.PROXY_POLICY), result.rows.map { it.category })
             assertEquals((if (nodeResolvers == "[https://ignored.example/dns-query]")
                 listOf("https://ignored.example/dns-query") else emptyList()) + listOf(first, second), result.auto)
             assertEquals(listOf(first, second), result.recommended)
@@ -58,7 +58,7 @@ class ClashDnsCandidatesTest {
         }
         val ignoredOnly = profile("enable: true\n$unrelated\nproxy-server-nameserver: [$first]")
         assertTrue(ignoredOnly.hasDns)
-        assertTrue(ignoredOnly.rows.isEmpty())
+        assertEquals(listOf(Category.PROXY_POLICY), ignoredOnly.rows.map { it.category })
         assertEquals(listOf(first), ignoredOnly.auto)
         assertTrue(ignoredOnly.recommended.isEmpty())
         assertTrue(ignoredOnly.smart.isEmpty())

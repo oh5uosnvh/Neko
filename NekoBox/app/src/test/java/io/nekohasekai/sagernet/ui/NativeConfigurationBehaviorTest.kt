@@ -205,7 +205,9 @@ class NativeConfigurationBehaviorTest {
             assertTrue(dispatch.contains("R.id.action_quick_export_$id -> export { groupActions.$method(group.displayName(), it) }"))
         }
         assertTrue(dispatch.contains("R.id.action_quick_replace_credentials -> showGroupCredentialSheet("))
-        assertTrue(section.contains("GroupCredentialStore.available(group.id) && tabGroupPopup === popup && valid()"))
+        assertTrue(section.contains("if (tabGroupPopup === popup && valid())"))
+        assertTrue(section.contains("if (GroupCredentialStore.available(group.id))"))
+        assertTrue(section.contains("popup.setItemVisible(R.id.action_quick_export_yaml, hasYamlSource)"))
         assertTrue(section.contains("GroupExportSelection(group.id, matches, hiddenIds, hideFailed, blocked)"))
     }
 

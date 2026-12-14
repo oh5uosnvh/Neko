@@ -31,10 +31,13 @@ class StoredSubscriptionConfig(
     val updatedAtMs: Long,
     val ownedProfileIds: List<Long> = emptyList(),
     val editorYaml: String? = null,
+    val originalYaml: String? = null,
     private val storedSizeBytes: Int? = null,
 ) {
     val sizeBytes: Int get() = storedSizeBytes ?: content.utf8Size().toInt()
     internal val configurationText: String get() = editorYaml ?: content
+    /** Exact original YAML input, never a rendered editor/export overlay. */
+    fun rawYamlForExport(): String? = originalYaml
 }
 
 /**
@@ -71,6 +74,8 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
         updatedAtMs: Long? = null,
         ownedProfileIds: List<Long> = emptyList(),
         editorYaml: String? = null,
+        originalYaml: String? = if (userAgent == LOCAL_EDIT_USER_AGENT) read(groupId)?.originalYaml
+            else RawYamlSource.retain(content),
     ) {
         require(groupId > 0L) { "groupId must be positive" }
         require(ownedProfileIds.size <= MAX_OWNED_PROFILES && ownedProfileIds.all { it > 0L })
@@ -80,6 +85,11 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
         }
         val yaml = editorYaml?.encodeToByteArray()
         require(yaml == null || yaml.size <= MAX_CONFIG_BYTES) { "Retained YAML exceeds 8 MiB limit" }
+        val rawYaml = originalYaml?.encodeToByteArray()
+        require(rawYaml == null || rawYaml.size <= MAX_CONFIG_BYTES) { "Original YAML exceeds 8 MiB limit" }
+        require(rawYaml == null || RawYamlSource.retain(originalYaml.orEmpty()) == originalYaml) {
+            "Original YAML must be an untouched YAML source"
+        }
         val timestamp = updatedAtMs ?: nextTimestamp(groupId)
         ensureDirectory()
         writeAtomically(snapshotFile(groupId)) { stream ->
@@ -93,6 +103,8 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
                 write(encoded)
                 writeInt(yaml?.size ?: -1)
                 if (yaml != null) write(yaml)
+                writeInt(rawYaml?.size ?: -1)
+                if (rawYaml != null) write(rawYaml)
                 flush()
             }
         }
@@ -133,8 +145,19 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
                     check(size in -1..MAX_CONFIG_BYTES)
                     if (size < 0) null else ByteArray(size).also(input::readFully).decodeToString()
                 }
+                val rawYaml = if (version < 4) {
+                    // Older snapshots already retained the unedited downloaded/imported body.
+                    // A local edit or retained editor overlay cannot establish original provenance.
+                    if (userAgent != LOCAL_EDIT_USER_AGENT && editorYaml == null)
+                        RawYamlSource.retain(body.decodeToString()) else null
+                } else input.readInt().let { rawSize ->
+                    check(rawSize in -1..MAX_CONFIG_BYTES)
+                    rawSize.takeIf { it >= 0 }?.let {
+                        ByteArray(it).also(input::readFully).decodeToString()
+                    }
+                }
                 check(input.read() == -1)
-                StoredSubscriptionConfig(groupId, body.decodeToString(), userAgent, timestamp, ownedProfileIds, editorYaml, size)
+                StoredSubscriptionConfig(groupId, body.decodeToString(), userAgent, timestamp, ownedProfileIds, editorYaml, rawYaml, size)
             }
         }.getOrNull()
         val file = configFile(groupId)
@@ -153,6 +176,7 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
             content = content,
             userAgent = userAgent,
             updatedAtMs = updatedAtMs,
+            originalYaml = if (userAgent == LOCAL_EDIT_USER_AGENT) null else RawYamlSource.retain(content),
         )
     }
 
@@ -171,7 +195,7 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
     @Synchronized
     fun restore(groupId: Long, previous: StoredSubscriptionConfig?) {
         if (previous != null) {
-            save(groupId, previous.content, previous.userAgent, previous.updatedAtMs, previous.ownedProfileIds, previous.editorYaml)
+            save(groupId, previous.content, previous.userAgent, previous.updatedAtMs, previous.ownedProfileIds, previous.editorYaml, previous.originalYaml)
         } else {
             snapshotFile(groupId).delete()
             configFile(groupId).delete()
@@ -254,7 +278,7 @@ class SubscriptionConfigFileStore(private val baseDirectory: File) {
     }
 
     companion object {
-        private const val SNAPSHOT_VERSION = 3
+        private const val SNAPSHOT_VERSION = 4
         private const val MAX_OWNED_PROFILES = 1_000_000
         const val MAX_CONFIG_BYTES = 8 * 1024 * 1024
         const val LOCAL_EDIT_USER_AGENT = "local-edit"
@@ -293,8 +317,10 @@ object SubscriptionConfigStore {
     fun save(
         groupId: Long, content: String, userAgent: String, ownedProfileIds: List<Long> = emptyList(),
         editorYaml: String? = null,
+        originalYaml: String? = if (userAgent == LOCAL_EDIT_USER_AGENT) read(groupId)?.originalYaml
+            else RawYamlSource.retain(content),
     ) {
-        delegate.save(groupId, content, userAgent, ownedProfileIds = ownedProfileIds, editorYaml = editorYaml)
+        delegate.save(groupId, content, userAgent, ownedProfileIds = ownedProfileIds, editorYaml = editorYaml, originalYaml = originalYaml)
     }
 
     internal fun restore(groupId: Long, previous: StoredSubscriptionConfig?) = delegate.restore(groupId, previous)

@@ -6,7 +6,6 @@
     <string name="built_in_templates_region">Region Mapping</string>
     <string name="built_in_templates_flag">Flag Mapping</string>
     <string name="built_in_templates_order">Custom Order</string>
-    <string name="built_in_templates_script">Conversion Script</string>
     <string name="built_in_templates_upload">Upload</string>
     <string name="built_in_templates_read_failed">Could not open the template</string>
     <string name="built_in_templates_upload_failed">Could not import the file</string>

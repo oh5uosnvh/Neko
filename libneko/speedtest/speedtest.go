@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -75,6 +76,13 @@ func UrlTestContext(ctx context.Context, client *http.Client, link string, stand
 			return 0, err
 		}
 		end := time.Now() // Do has parsed a complete final response header.
+		// A non-empty warm-up body must reach EOF before Close: otherwise
+		// net/http discards the connection and the measured request pays TCP,
+		// proxy and TLS setup all over again. Bound the drain for custom URLs;
+		// large/streaming responses deliberately redial rather than hang here.
+		if standard == UrlTestStandard_RTT && i == 0 {
+			_, _ = io.CopyN(io.Discard, resp.Body, 64*1024+1)
+		}
 		resp.Body.Close()
 		if err := ctx.Err(); err != nil {
 			return 0, err

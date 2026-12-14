@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -21,6 +22,8 @@ import (
 	anytls "github.com/anytls/sing-anytls"
 )
 
+var _ adapter.InterfaceUpdateListener = (*Outbound)(nil)
+
 func RegisterOutbound(registry *outbound.Registry) {
 	outbound.Register[option.AnyTLSOutboundOptions](registry, C.TypeAnyTLS, NewOutbound)
 }
@@ -33,6 +36,13 @@ type Outbound struct {
 	client    *anytls.Client
 	uotClient *uot.Client
 	logger    log.ContextLogger
+
+	clientConfig   anytls.ClientConfig
+	clientCtx      context.Context
+	clientLifetime context.Context
+	clientCancel   context.CancelFunc
+	clientMu       sync.RWMutex
+	closed         bool
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.AnyTLSOutboundOptions) (adapter.Outbound, error) {
@@ -68,21 +78,25 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	outbound.dialer = outboundDialer
 
-	client, err := anytls.NewClient(ctx, anytls.ClientConfig{
+	outbound.clientCtx = ctx
+	outbound.clientConfig = anytls.ClientConfig{
 		Password:                 options.Password,
 		IdleSessionCheckInterval: options.IdleSessionCheckInterval.Build(),
 		IdleSessionTimeout:       options.IdleSessionTimeout.Build(),
 		MinIdleSession:           options.MinIdleSession,
 		DialOut:                  outbound.dialOut,
 		Logger:                   logger,
-	})
+	}
+	outbound.clientLifetime, outbound.clientCancel = context.WithCancel(ctx)
+	client, err := anytls.NewClient(outbound.clientLifetime, outbound.clientConfig)
 	if err != nil {
+		outbound.clientCancel()
 		return nil, err
 	}
 	outbound.client = client
 
 	outbound.uotClient = &uot.Client{
-		Dialer:  (anytlsDialer)(client.CreateProxy),
+		Dialer:  anytlsDialer(outbound.createProxy),
 		Version: uot.Version,
 	}
 	return outbound, nil
@@ -118,7 +132,7 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination 
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
 		h.logger.InfoContext(ctx, "outbound connection to ", destination)
-		return h.client.CreateProxy(ctx, destination)
+		return h.createProxy(ctx, destination)
 	case N.NetworkUDP:
 		h.logger.InfoContext(ctx, "outbound UoT packet connection to ", destination)
 		return h.uotClient.DialContext(ctx, network, destination)
@@ -134,6 +148,70 @@ func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	return h.uotClient.ListenPacket(ctx, destination)
 }
 
+// createProxy snapshots the current generation without holding clientMu over a
+// potentially blocking dial. UoT must also come through here, rather than retain
+// a method value bound to a client that has been retired by InterfaceUpdated.
+func (h *Outbound) createProxy(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
+	h.clientMu.RLock()
+	client, lifetime := h.client, h.clientLifetime
+	closed := h.closed
+	h.clientMu.RUnlock()
+	if closed || client == nil {
+		return nil, net.ErrClosed
+	}
+
+	dialCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(lifetime, cancel)
+	defer stop()
+	defer cancel()
+	conn, err := client.CreateProxy(dialCtx, destination)
+
+	h.clientMu.RLock()
+	retired := h.closed || h.client != client
+	h.clientMu.RUnlock()
+	if retired {
+		common.Close(conn)
+		// A dial may finish after Client.Close took its session snapshot. Close
+		// again to collect that late session, and never return its stream.
+		client.Close()
+		return nil, net.ErrClosed
+	}
+	return conn, err
+}
+
+func (h *Outbound) InterfaceUpdated() {
+	h.clientMu.Lock()
+	if h.closed {
+		h.clientMu.Unlock()
+		return
+	}
+	lifetime, cancel := context.WithCancel(h.clientCtx)
+	client, err := anytls.NewClient(lifetime, h.clientConfig)
+	if err != nil {
+		h.clientMu.Unlock()
+		cancel()
+		h.logger.Error("reset AnyTLS client: ", err)
+		return
+	}
+	oldClient, oldCancel := h.client, h.clientCancel
+	h.client, h.clientLifetime, h.clientCancel = client, lifetime, cancel
+	h.clientMu.Unlock()
+
+	oldCancel()
+	oldClient.Close()
+}
+
 func (h *Outbound) Close() error {
-	return common.Close(h.client)
+	h.clientMu.Lock()
+	if h.closed {
+		h.clientMu.Unlock()
+		return nil
+	}
+	h.closed = true
+	client, cancel := h.client, h.clientCancel
+	h.client = nil
+	h.clientMu.Unlock()
+
+	cancel()
+	return client.Close()
 }

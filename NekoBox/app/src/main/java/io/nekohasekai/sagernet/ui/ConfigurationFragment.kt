@@ -1647,8 +1647,12 @@ class ConfigurationFragment @JvmOverloads constructor(
         tabGroupPopup = popup
         popup.show()
         eligibility = owner.lifecycleScope.launch {
-            if (GroupCredentialStore.available(group.id) && tabGroupPopup === popup && valid()) {
-                popup.setItemEnabled(R.id.action_quick_replace_credentials, true)
+            val hasYamlSource = withContext(Dispatchers.IO) { groupActions.hasRawYaml(group.id) }
+            if (tabGroupPopup === popup && valid()) {
+                popup.setItemVisible(R.id.action_quick_export_yaml, hasYamlSource)
+                if (GroupCredentialStore.available(group.id)) {
+                    popup.setItemEnabled(R.id.action_quick_replace_credentials, true)
+                }
             }
         }
     }

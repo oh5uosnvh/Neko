@@ -27,7 +27,16 @@ class TestInstance(
     private val environment: ConfigBuildEnvironment = AndroidConfigBuildEnvironment,
 ) : BoxInstance(profile) {
 
-    suspend fun doTest(): Int = withContext(Dispatchers.IO) {
+    suspend fun doTest(): Int = runTest(controlProbe = false)
+
+    /** Preserve native error codes before gomobile flattens the error chain. */
+    internal suspend fun doControlTest(cancellation: libcore.LatencyCancellation): Int =
+        runTest(controlProbe = true, suppliedCancellation = cancellation)
+
+    private suspend fun runTest(
+        controlProbe: Boolean,
+        suppliedCancellation: libcore.LatencyCancellation? = null,
+    ): Int = withContext(Dispatchers.IO) {
         val fatal = CompletableDeferred<IOException>()
         processes = GuardedProcessPool { fatal.complete(it) }
         try {
@@ -37,7 +46,7 @@ class TestInstance(
                     ensureActive()
                     prepareConfig()
                     withLatencyBudget(timeout, android.os.SystemClock::elapsedRealtime) { budget ->
-                        val cancellation = Libcore.newLatencyCancellation()
+                        val cancellation = suppliedCancellation ?: Libcore.newLatencyCancellation()
                         try {
                             latencyBlocking(cancellation::cancel) {
                                 traced("NekoPro.latency.createBox") {
@@ -49,7 +58,11 @@ class TestInstance(
                             if (processes.processCount > 0) delay(500) // plugin bind time is budgeted, not RTT
                             latencyBlocking(cancellation::cancel) {
                                 traced("NekoPro.latency.probe") {
-                                    Libcore.urlTestCancellable(box, link, budget.remainingMs(), cancellation)
+                                    if (controlProbe) {
+                                        box.measureControlLatency(link, budget.remainingMs(), cancellation)
+                                    } else {
+                                        Libcore.urlTestCancellable(box, link, budget.remainingMs(), cancellation)
+                                    }
                                 }
                             }
                         } finally {

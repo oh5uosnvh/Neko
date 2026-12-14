@@ -73,6 +73,9 @@ internal class LocalDnsRowSelection(
         else -> GroupDnsPolicy(servers = current.lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().toList())
     }
     private val selected = linkedSetOf<Int>()
+    // A comma selector is one source row, but a saved override may adopt only
+    // some of its domains. Merely reopening/confirming must not broaden it.
+    private val selectedPatterns = mutableMapOf<Int, List<String>>()
     private val nodeDefaults = setOf(ClashDnsCandidates.Category.PROXY, ClashDnsCandidates.Category.NAMESERVER,
         ClashDnsCandidates.Category.FALLBACK, ClashDnsCandidates.Category.DIRECT)
     private val defaultRows = profile.rows.indices.filter { profile.rows[it].defaultInLocalPicker }
@@ -87,21 +90,32 @@ internal class LocalDnsRowSelection(
                 ClashDnsCandidates.Category.BOOTSTRAP -> endpoint in existing.bootstrap
                 else -> row.category in nodeDefaults && endpoint in existing.servers
             }
-            if (saved) selected.add(index)
+            if (saved) {
+                selected.add(index)
+                if (row.isNodePolicy) {
+                    val rules = if (row.category == ClashDnsCandidates.Category.POLICY) existing.rules else existing.serverRules
+                    selectedPatterns[index] = row.patterns.filter { endpoint in rules[it].orEmpty() }
+                }
+            }
         }
         hadSelection = selected.isNotEmpty()
-        if (suggestDefaults) selected.addAll(defaultRows)
+        if (suggestDefaults) defaultRows.forEach { setChecked(it, true) }
     }
 
     fun checked(index: Int) = index in selected
 
     fun setChecked(index: Int, value: Boolean) {
-        if (value && profile.rows.getOrNull(index)?.selectable != null) selected.add(index)
-        else selected.remove(index)
+        if (value && profile.rows.getOrNull(index)?.selectable != null) {
+            selected.add(index)
+            selectedPatterns.remove(index) // Explicitly checking adopts the entire source row.
+        } else {
+            selected.remove(index)
+            selectedPatterns.remove(index)
+        }
     }
 
-    fun clear() = selected.clear()
-    fun selectSmart() { clear(); selected.addAll(defaultRows) }
+    fun clear() { selected.clear(); selectedPatterns.clear() }
+    fun selectSmart() { clear(); defaultRows.forEach { setChecked(it, true) } }
     fun canConfirm() = selected.isNotEmpty() || hadSelection
     fun endpoints() = profile.rows.mapIndexedNotNull { index, row -> row.selectable.takeIf { index in selected } }.toSet()
 
@@ -112,7 +126,7 @@ internal class LocalDnsRowSelection(
                 val endpoint = row.selectable ?: return@forEachIndexed
                 if (row.category == category) row.patterns.forEach { pattern ->
                     val chain = source.getOrPut(pattern) { mutableListOf() }
-                    if (index in selected) chain.add(endpoint)
+                    if (index in selected && (selectedPatterns[index]?.contains(pattern) != false)) chain.add(endpoint)
                 }
             }
             return buildMap {

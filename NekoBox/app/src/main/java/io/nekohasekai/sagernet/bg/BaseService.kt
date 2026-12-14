@@ -15,9 +15,9 @@ import io.nekohasekai.sagernet.aidl.ILatencyProbe
 import io.nekohasekai.sagernet.aidl.ISagerNetService
 import io.nekohasekai.sagernet.aidl.ISagerNetServiceCallback
 import io.nekohasekai.sagernet.bg.proto.ControlProbeFailure
-import io.nekohasekai.sagernet.bg.proto.latencyBlocking
 import io.nekohasekai.sagernet.bg.proto.measureControlProbe
 import io.nekohasekai.sagernet.bg.proto.ProxyInstance
+import io.nekohasekai.sagernet.bg.proto.UrlTest
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.ktx.*
@@ -26,7 +26,6 @@ import io.nekohasekai.sagernet.utils.DefaultNetworkListener
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import libcore.Libcore
 import moe.matsuri.nb4a.Protocols
 import moe.matsuri.nb4a.utils.Util
 import java.net.UnknownHostException
@@ -260,8 +259,14 @@ class BaseService {
                 error("core not started")
             }
             val network = data.recovery?.probeNetwork ?: error("core not started")
-            val box = proxy.box
-            val url = DataStore.connectionTestUrlForGroup(proxy.profile.groupId)
+            // Selector-only switches do not replace ProxyInstance.profile. Resolve
+            // the current card, not the profile that originally started the VPN.
+            val selectedId = DataStore.selectedProxy
+            val profile = SagerDatabase.proxyDao.getById(selectedId) ?: error("selected profile missing")
+            if (session != getControlProbeSession() || selectedId != DataStore.selectedProxy) {
+                error("probe selection changed")
+            }
+            val url = DataStore.connectionTestUrlForGroup(profile.groupId)
             val timeout = DataStore.connectionTestTimeoutMs
             return object : ILatencyProbe.Stub() {
                 private val waitJob = Job()
@@ -275,16 +280,15 @@ class BaseService {
                             if (session != getControlProbeSession()) return@runBlocking ControlProbeFailure.CANCELED.code
                             measureControlProbe(timeout, SystemClock::elapsedRealtime, network) { budget ->
                                 if (session != getControlProbeSession()) return@measureControlProbe ControlProbeFailure.CANCELED.code
-                                val cancellation = Libcore.newLatencyCancellation()
                                 val probeStart = SystemClock.elapsedRealtime()
+                                val cancellation = libcore.Libcore.newLatencyCancellation()
                                 attempts++
                                 try {
-                                    latencyBlocking(cancellation::cancel) {
-                                        val remaining = budget.remainingOrZero()
-                                        if (remaining == 0) ControlProbeFailure.TIMEOUT.code
-                                        else box.measureControlLatency(url, remaining, cancellation)
-                                    }
+                                    val remaining = budget.remainingOrZero()
+                                    if (remaining == 0) ControlProbeFailure.TIMEOUT.code
+                                    else UrlTest.controlTest(profile, url, remaining, cancellation)
                                 } finally {
+                                    cancellation.cancel()
                                     probeMs += SystemClock.elapsedRealtime() - probeStart
                                 }
                             }
@@ -421,15 +425,20 @@ class BaseService {
 
             val resetJob = data.detachNetwork()
             val stopping = data.serviceScope.launch(start = CoroutineStart.LAZY) {
-                resetJob?.join()
-                data.connectingJob?.cancelAndJoin() // ensure stop connecting first
-                // Run blocking teardown off the main thread and make restart fail closed.
-                val pool = data.pluginPool
-                val cleanup = withContext(Dispatchers.IO) {
-                    runCatching {
-                        try { killProcesses() } finally { pool?.closeAndJoin() }
-                    }
-                }
+                // Close TUN before waiting for reset; helper retries after connecting publishes Box.
+                val cleanup = stopCoreInOrder(
+                    connectingJob = data.connectingJob,
+                    resetJob = resetJob,
+                    closeTunnel = {
+                        withContext(Dispatchers.IO) { data.proxy?.closeTunnel() ?: true }
+                    },
+                    closeCore = {
+                        val pool = data.pluginPool // startup may publish this while cancellation settles
+                        withContext(Dispatchers.IO) {
+                            try { killProcesses() } finally { pool?.closeAndJoin() }
+                        }
+                    },
+                )
                 data.pluginPool = null
                 cleanup.exceptionOrNull()?.let { Logs.w(it) }
                 val data = data

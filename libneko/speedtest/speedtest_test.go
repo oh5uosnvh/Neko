@@ -50,6 +50,32 @@ func TestURLTestMeasuresSecondRequestThroughFinalHeaders(t *testing.T) {
 	}
 }
 
+func TestURLTestWarmupDrainsResponseSoFirstRTTReusesConnection(t *testing.T) {
+	var hits, dials atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, strings.Repeat("warm", 128))
+	}))
+	defer srv.Close()
+	tr := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		var d net.Dialer
+		return d.DialContext(ctx, network, addr)
+	}}
+	var reuse []bool
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { reuse = append(reuse, info.Reused) },
+	})
+	_, err := UrlTestContext(ctx, &http.Client{Transport: tr}, srv.URL, UrlTestStandard_RTT)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 2 || dials.Load() != 1 || len(reuse) != 2 || reuse[0] || !reuse[1] {
+		t.Fatalf("warmup did not leave a reusable connection: dials=%d reused=%v", dials.Load(), reuse)
+	}
+}
+
 func TestURLTestStatusAndCancellation(t *testing.T) {
 	for _, status := range [][]int{{503}, {204, 429}, {302, 204}, {204, 204}} {
 		var hits int

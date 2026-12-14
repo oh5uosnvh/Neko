@@ -6,7 +6,6 @@
     <string name="built_in_templates_region">地区映射</string>
     <string name="built_in_templates_flag">旗帜映射</string>
     <string name="built_in_templates_order">自定义排序</string>
-    <string name="built_in_templates_script">转换脚本</string>
     <string name="built_in_templates_upload">上传</string>
     <string name="built_in_templates_read_failed">无法打开模板</string>
     <string name="built_in_templates_upload_failed">无法导入文件</string>

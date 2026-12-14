@@ -89,6 +89,14 @@ class SubscriptionConfigStoreTest {
     }
 
     @Test
+    fun legacyLocallyEditedSnapshotsDoNotInventOriginalYamlProvenance() {
+        val directory = tempFolder.newFolder("legacy-yaml-edit")
+        directory.resolve("group_11.conf").writeText("proxies: []\n")
+        directory.resolve("group_11.meta.json").writeText("userAgent=local-edit\n")
+        assertNull(SubscriptionConfigFileStore(directory).read(11)?.rawYamlForExport())
+    }
+
+    @Test
     fun readsAndReplacesLegacySnapshot() {
         val directory = tempFolder.newFolder("legacy")
         directory.resolve("group_7.conf").writeText("legacy\r\n")
