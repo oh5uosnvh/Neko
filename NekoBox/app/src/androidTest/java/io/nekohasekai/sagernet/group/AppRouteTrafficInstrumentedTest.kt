@@ -15,7 +15,6 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.BaseService
 import io.nekohasekai.sagernet.database.*
-import io.nekohasekai.sagernet.fmt.shadowsocks.ShadowsocksBean
 import io.nekohasekai.sagernet.ui.ConfigurationFragment
 import io.nekohasekai.sagernet.ui.MainActivity
 import kotlinx.coroutines.runBlocking
@@ -347,61 +346,6 @@ class AppRouteTrafficInstrumentedTest {
 
     @Test fun globalTrafficFollowsSelectedNodeThroughSelector() = switchGlobalNode(selector = true)
     @Test fun globalTrafficFollowsSelectedNodeThroughFullRebuild() = switchGlobalNode(selector = false)
-
-    @Test fun groupHotSwitchKeepsVpnAndEstablishedStream() {
-        Node("A").use { a -> Node("B", a.path).use { b -> withVpnFixture(a) { group, _ ->
-            val previous = DataStore.enableGlobalHotSwitch
-            try {
-                val (first, second) = importNodes(group, a, b)
-                // Bypass import validation: an incomplete sibling must not prevent core startup on A.
-                val dao = SagerDatabase.proxyDao
-                val incomplete = ShadowsocksBean().apply {
-                    name = "Incomplete SS"
-                    serverAddress = "127.0.0.1"
-                    serverPort = 8388
-                    method = "aes-256-gcm"
-                    password = ""
-                    initializeDefaultValues()
-                }
-                val invalidId = dao.addProxy(
-                    ProxyEntity(groupId = group, userOrder = requireNotNull(dao.nextOrder(group))).putBean(incomplete)
-                )
-                val stored = requireNotNull(dao.getByGroup(group).single { it.id == invalidId }.ssBean)
-                assertEquals("aes-256-gcm", stored.method)
-                assertEquals("", stored.password)
-                SagerDatabase.groupDao.updateGroup(requireNotNull(SagerDatabase.groupDao.getById(group)).apply { isSelector = false })
-                DataStore.enableGlobalHotSwitch = true
-                DataStore.routeMode = 1
-                DataStore.selectedProxy = first
-                withRunningVpn { activity ->
-                    awaitMarker(18080, a.marker)
-                    checkSameNode(first, activity)
-                    val generation = serviceGeneration(activity)
-                    appSocket().use { stream ->
-                        val output = stream.getOutputStream()
-                        val reader = stream.getInputStream().bufferedReader()
-                        output.write("stream\n0\n".toByteArray())
-                        assertEquals("A 0", reader.readLine())
-                        for ((id, marker) in listOf(second to b.marker, first to a.marker)) {
-                            val started = SystemClock.elapsedRealtime()
-                            DataStore.selectedProxy = id
-                            SagerNet.reloadService(io.nekohasekai.sagernet.bg.ReloadReason.SelectorOnly(id))
-                            awaitMarker(18080, marker)
-                            val elapsed = SystemClock.elapsedRealtime() - started
-                            await("Selector callback did not update current profile") { DataStore.currentProfile == id }
-                            checkSameNode(id, activity)
-                            assertEquals("VPN restarted on same-group switch", generation, serviceGeneration(activity))
-                            output.write("$marker\n".toByteArray())
-                            assertEquals("Established stream must remain on A", "A $marker", reader.readLine())
-                            android.util.Log.i("HotSwitchTest", "sameGroupFresh=$marker established=A elapsedMs=$elapsed")
-                        }
-                    }
-                }
-            } finally {
-                DataStore.enableGlobalHotSwitch = previous
-            }
-        } } }
-    }
 
     private fun switchGlobalNode(selector: Boolean) {
         Node("A").use { a -> Node("B", a.path).use { b -> withVpnFixture(a) { group, _ ->

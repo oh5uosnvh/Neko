@@ -42,7 +42,6 @@ class ChainConfigRegressionTest {
         override val trafficSniffing = 1
         override val ipv6Mode = IPv6Mode.ENABLE
         override val enableClashAPI = false
-        override var enableGlobalHotSwitch = false
         override val enableCacheFile = false
         override val dashboardPanel = "metacubexd"
         override val logLevel = 1
@@ -117,26 +116,6 @@ class ChainConfigRegressionTest {
                 result.trafficMap.getValue(TAG_PROXY).map { it.id }.toSet())
             assertEquals(6, result.trafficMap.getValue(TAG_PROXY).size)
         }
-    }
-
-    @Test fun globalHotSwitchOnlyIncludesNodesFromSelectedGroup() {
-        val first = socks(41, group = 1)
-        val sameGroup = socks(42, group = 1)
-        val otherGroup = socks(43, group = 2)
-        val env = Environment(listOf(first, sameGroup, otherGroup), listOf(ProxyGroup(id = 1), ProxyGroup(id = 2))).apply {
-            enableGlobalHotSwitch = true
-        }
-        val result = buildConfig(first, environment = env)
-        val selector = result.root().outbounds().getValue(TAG_PROXY)
-        val firstTag = result.profileTagMap.getValue(first.id)
-        val sameGroupTag = result.profileTagMap.getValue(sameGroup.id)
-        assertEquals("selector", selector.text("type"))
-        assertEquals(1L, result.selectorGroupId)
-        assertTrue(result.preserveConnectionsOnSelectorSwitch)
-        assertEquals(firstTag, selector.text("default"))
-        assertEquals(setOf(firstTag, sameGroupTag), selector.strings("outbounds").toSet())
-        assertFalse(result.profileTagMap.containsKey(otherGroup.id))
-        assertFalse(selector["interrupt_exist_connections"]?.asBoolean ?: true)
     }
 
     @Test fun selectorAndExplicitRuleEntriesStaySeparateFromSharedFrontsAndTheirMux() {

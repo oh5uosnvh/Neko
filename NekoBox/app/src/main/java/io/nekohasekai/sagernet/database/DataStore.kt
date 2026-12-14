@@ -175,7 +175,6 @@ object DataStore : OnPreferenceDataStoreChangeListener {
 
     var appTLSVersion by configurationStore.string(Key.APP_TLS_VERSION)
     var enableClashAPI by configurationStore.boolean(Key.ENABLE_CLASH_API) { false }
-    var enableGlobalHotSwitch by configurationStore.boolean("enableGlobalHotSwitch") { false }
     var enableCacheFile by configurationStore.boolean(Key.ENABLE_CACHE_FILE) { true }
     var routeMode by configurationStore.int("routeMode") { 0 } // 0 = 智能分流 (Rule), 1 = 全局代理 (Global)
     var profileLayoutMode by configurationStore.int("profileLayoutMode") { 0 } // 0 = 单列, 1 = 双列

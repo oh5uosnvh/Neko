@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="built_in_templates_title">Custom</string>
-    <string name="global_hot_switch_title">Global no-reload node switching</string>
-    <string name="global_hot_switch_summary">Switching nodes within a group requires no reload. Switching to a node in another group restarts the proxy service. Enabling this for the first time while connected triggers one reload.</string>
     <string name="built_in_templates_back">Back</string>
     <string name="built_in_templates_config">Configuration Template</string>
     <string name="built_in_templates_region">Region Mapping</string>

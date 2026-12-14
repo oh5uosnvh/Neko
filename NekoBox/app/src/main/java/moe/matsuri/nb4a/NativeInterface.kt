@@ -98,7 +98,7 @@ class NativeInterface : BoxPlatformInterface, NB4AInterface {
         data.serviceScope.launch {
             val ent = withContext(Dispatchers.IO) {
                 if (!data.controlRoute.isLatest(ticket)) return@withContext null
-                if (!proxy.config.preserveConnectionsOnSelectorSwitch) proxy.box.resetConnections()
+                proxy.box.resetConnections()
                 SagerDatabase.proxyDao.getById(id)
             } ?: return@launch
             // A later selection (including A -> B -> A), stop or replacement core owns the route now.

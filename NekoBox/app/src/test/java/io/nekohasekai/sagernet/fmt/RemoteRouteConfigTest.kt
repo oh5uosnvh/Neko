@@ -32,7 +32,6 @@ class RemoteRouteConfigTest {
         override var trafficSniffing = 0
         override val ipv6Mode = IPv6Mode.ENABLE
         override val enableClashAPI = false
-        override val enableGlobalHotSwitch: Boolean get() = false
         override val enableCacheFile = true
         override val dashboardPanel = "metacubexd"
         override val logLevel = 1

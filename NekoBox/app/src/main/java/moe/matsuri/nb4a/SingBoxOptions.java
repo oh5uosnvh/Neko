@@ -4417,9 +4417,6 @@ public class SingBoxOptions {
         @SerializedName("default")
         public String default_;
 
-        @SerializedName("interrupt_exist_connections")
-        public Boolean interrupt_exist_connections;
-
     }
 
     public static class Outbound_URLTestOptions extends Outbound {

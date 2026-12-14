@@ -26,7 +26,6 @@ import org.junit.Test
 /** No Android/Room mocks, no alternate builder: inject platform inputs into buildConfig itself. */
 class PrivateProtocolsConfigRegressionTest {
     private class Environment(override val globalAllowInsecure: Boolean = false) : ConfigBuildEnvironment {
-        var id = -1L
         override fun group(id: Long): ProxyGroup? = null
         override fun profiles(ids: List<Long>): List<ProxyEntity> = emptyList()
         override fun profile(id: Long): ProxyEntity? = null
@@ -43,7 +42,6 @@ class PrivateProtocolsConfigRegressionTest {
         override val trafficSniffing = 0
         override val ipv6Mode = IPv6Mode.ENABLE
         override val enableClashAPI = false
-        override val enableGlobalHotSwitch: Boolean get() = false
         override val enableCacheFile = true
         override val dashboardPanel = "metacubexd"
         override val logLevel = 1

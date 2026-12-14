@@ -43,8 +43,7 @@ interface ConfigBuildEnvironment {
     val enableFakeDns get() = DataStore.enableFakeDns
     val trafficSniffing get() = DataStore.trafficSniffing
     val ipv6Mode get() = DataStore.ipv6Mode
-    val enableClashAPI: Boolean get() = DataStore.enableClashAPI
-    val enableGlobalHotSwitch: Boolean get() = DataStore.enableGlobalHotSwitch
+    val enableClashAPI get() = DataStore.enableClashAPI
     val enableCacheFile get() = DataStore.enableCacheFile
     val dashboardPanel get() = DataStore.dashboardPanel
     val logLevel get() = DataStore.logLevel

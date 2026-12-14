@@ -21,7 +21,6 @@ wait_for_editor_default() {
 wait_for_templates_screen() {
   printf 'Waiting for Custom after %s.\n' "$1"
   wait_for_view text 'Custom' >/dev/null
-  wait_for_view content-desc 'Global no-reload node switching' enabled >/dev/null
 }
 
 assert_editor_draft '192.0.2.53' present
