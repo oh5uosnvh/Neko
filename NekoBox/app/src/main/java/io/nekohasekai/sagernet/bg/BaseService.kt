@@ -38,8 +38,6 @@ class BaseService {
         private var coreOwner: Interface? = null
         private var coreCleanupFailed = false
         private const val EXTRA_RESTART_TICKET = "restart_ticket"
-        // Keep a real stopped window between teardown and a requested restart.
-        private const val RESTART_STOPPED_GAP_MS = 700L
         private const val EXTRA_REASON = "reload_reason"
         private const val EXTRA_PROFILE_ID = "reload_profile_id"
 
@@ -425,16 +423,14 @@ class BaseService {
 
             val resetJob = data.detachNetwork()
             val stopping = data.serviceScope.launch(start = CoroutineStart.LAZY) {
-                // Let Box.Close release the TUN after looper/reset cleanup. Closing it
-                // ahead of a full service restart can invalidate the replacement VPN.
                 val cleanup = stopCoreInOrder(
                     connectingJob = data.connectingJob,
                     resetJob = resetJob,
-                    closeTunnel = { true },
                     closeCore = {
                         val pool = data.pluginPool // startup may publish this while cancellation settles
+                        val pluginsStopped = pool?.requestStop()
                         withContext(Dispatchers.IO) {
-                            try { killProcesses() } finally { pool?.closeAndJoin() }
+                            try { killProcesses() } finally { pluginsStopped?.join() }
                         }
                     },
                 )
@@ -449,14 +445,11 @@ class BaseService {
                     data.pendingRestart = false
                 }
 
-                // Keep the receiver registered while Stopped is visible. This is the explicit
-                // stop escape hatch for a queued restart and also makes the gap observable.
+                // Publish Stopped only after native teardown. Keep CLOSE registered until
+                // the restart ticket is consumed, without a fixed delay.
                 data.changeState(State.Stopped, msg ?: cleanup.exceptionOrNull()?.let {
                     "${getString(R.string.service_failed)}: ${Protocols.sanitizeErrorMessage(it.readableMessage)}"
                 })
-                if (data.pendingRestart && !data.destroyed && cleanup.isSuccess) {
-                    delay(RESTART_STOPPED_GAP_MS)
-                }
                 val shouldRestart = data.pendingRestart && !data.destroyed && cleanup.isSuccess &&
                     DataStore.serviceMode == serviceMode
                 if (shouldRestart) {

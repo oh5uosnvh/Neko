@@ -35,7 +35,7 @@ func TestURLTestMeasuresSecondRequestThroughFinalHeaders(t *testing.T) {
 			defer srv.Close()
 			tr := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				if dials.Add(1) == 2 {
-					time.Sleep(50 * time.Millisecond)
+					time.Sleep(180 * time.Millisecond)
 				}
 				var d net.Dialer
 				return d.DialContext(ctx, network, addr)
@@ -43,7 +43,7 @@ func TestURLTestMeasuresSecondRequestThroughFinalHeaders(t *testing.T) {
 			var reuse []bool
 			ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reuse = append(reuse, info.Reused) }})
 			got, err := UrlTestContext(ctx, &http.Client{Transport: tr}, srv.URL, UrlTestStandard_RTT)
-			if err != nil || hits.Load() != 2 || len(reuse) != 2 || reuse[0] || reuse[1] == closeConn || got < 40 || (closeConn && got < 90) {
+			if err != nil || hits.Load() != 2 || len(reuse) != 2 || reuse[0] || reuse[1] == closeConn || got < 35 || got >= 150 {
 				t.Fatalf("ms=%d err=%v hits=%d reuse=%v", got, err, hits.Load(), reuse)
 			}
 		})

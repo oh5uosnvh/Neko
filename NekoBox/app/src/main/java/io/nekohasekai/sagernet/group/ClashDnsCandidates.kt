@@ -234,8 +234,14 @@ internal object ClashDnsCandidates {
         parseClashDns(dns, nodeAddresses, fullProfile = true)
 
     /** Explicit inspection of the entire local DNS section; it never changes import or runtime policy. */
-    fun inspectLocalDns(dns: Map<*, *>, nodeAddresses: Collection<String>): Profile {
-        if (dns["enable"] == false) return absent
+    fun inspectLocalDns(dns: Map<*, *>, nodeAddresses: Collection<String>): Profile =
+        inspectClashRows(dns, nodeAddresses, allProxyPolicyRows = true)
+
+    private fun inspectClashRows(
+        dns: Map<*, *>, nodeAddresses: Collection<String>, allProxyPolicyRows: Boolean,
+    ): Profile {
+        val disabled = dns["enable"] == false
+        if (disabled && !allProxyPolicyRows) return absent
         val listener = dns["listen"] as? String
         val preferH3 = dns["prefer-h3"] == true
         val domains = nodeAddresses.asSequence().mapNotNull { runCatching { GroupHosts.domain(it) }.getOrNull() }
@@ -260,18 +266,21 @@ internal object ClashDnsCandidates {
         }
         val rows = mutableListOf<Row>()
         var truncated = false
+        var boundedRows = 0
         for (category in listOf(Category.POLICY, Category.PROXY_POLICY, Category.PROXY, Category.NAMESERVER,
             Category.BOOTSTRAP, Category.FALLBACK, Category.DIRECT, Category.DIRECT_POLICY)) {
-            if (category.key !in dns) continue
+            val complete = allProxyPolicyRows && category == Category.PROXY_POLICY
+            if (category.key !in dns || disabled && !complete) continue
             fun append(value: Any?, label: String?, patterns: List<String>, supported: Boolean) {
                 val entries = value as? List<*> ?: listOf(value)
                 val matched = patterns.any(::matchesNode)
                 for (raw in entries) {
-                    if (rows.size == MAX_ROWS) { truncated = true; break }
+                    if (!complete && boundedRows == MAX_ROWS) { truncated = true; break }
+                    if (!complete) boundedRows++
                     val endpoint = inspect(raw, listener, preferH3)
                     val status = when {
                         endpoint.status != Status.SELECTABLE -> endpoint.status
-                        !supported -> Status.DISPLAY_ONLY
+                        !supported || disabled -> Status.DISPLAY_ONLY
                         endpoint.lossy || entries.size > GroupDnsPolicy.MAX_SERVERS -> Status.UNSUPPORTED
                         else -> Status.SELECTABLE
                     }
@@ -283,7 +292,7 @@ internal object ClashDnsCandidates {
                 val policy = value as? Map<*, *>
                 if (policy == null) { append(value, null, emptyList(), false); continue }
                 for ((rule, endpoints) in policy) {
-                    if (rows.size == MAX_ROWS) { truncated = true; break }
+                    if (!complete && boundedRows == MAX_ROWS) { truncated = true; break }
                     val label = (rule as? String)?.takeIf(::safeText)
                     val patterns = label?.split(',')?.mapNotNull { raw ->
                         val key = raw.trim()
@@ -308,7 +317,7 @@ internal object ClashDnsCandidates {
         // Preview only complete, winning node rules with a non-public resolver. Keep the
         // full row list for explicit detection, including portable public/default DNS.
         fun matchedRules(key: String): Map<String, List<String>> {
-            if (truncated || domains.isEmpty()) return emptyMap()
+            if (disabled || truncated || rows.size > MAX_ROWS || domains.isEmpty()) return emptyMap()
             val (policy, privatePatterns) = privatePolicy(dns[key], listener, preferH3, scopedEditor = true)
             if (privatePatterns.isEmpty()) return emptyMap()
             val matches = domains.mapNotNull { GroupHosts.bestMatch(policy.rules, it) }.toSet()
@@ -332,10 +341,10 @@ internal object ClashDnsCandidates {
         } else emptyList()
         // Use the same normalized selectors and endpoint validation as the local
         // row picker, but do not expose ordinary/default DNS as automatic policy.
-        val inspectedPolicies = inspectLocalDns(dns.filterKeys {
+        val inspectedPolicies = inspectClashRows(dns.filterKeys {
             it == GroupDnsPolicy.POLICY || it == GroupDnsPolicy.SERVER_POLICY ||
                 it == "listen" || it == "prefer-h3"
-        }, nodeAddresses)
+        }, nodeAddresses, allProxyPolicyRows = false)
         val rows = inspectedPolicies.rows
         val truncated = inspectedPolicies.truncated
         val rawPolicy = dns[GroupDnsPolicy.POLICY]

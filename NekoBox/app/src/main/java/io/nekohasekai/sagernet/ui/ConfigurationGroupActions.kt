@@ -51,7 +51,10 @@ internal class GroupExportSelection(
 /** Stable-ID commands for the tab being held, never DataStore.currentGroup(). */
 internal class ConfigurationGroupActions(private val host: ConfigurationFragment) {
     private enum class ExportFormat(val extension: String) { LINKS("TXT"), YAML("yaml") }
-    private data class PendingExport(val selection: GroupExportSelection, val format: ExportFormat)
+    private data class PendingExport(
+        val groupId: Long, val format: ExportFormat,
+        val selection: GroupExportSelection? = null, val yamlRevision: Long = 0L,
+    )
 
     private var pendingExport: PendingExport? = null
     private var preparedYaml: String? = null
@@ -73,14 +76,16 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
         launchExport {
             if (format == ExportFormat.LINKS) {
                 writeDocument(uri) { writer ->
-                    nodeLinks(profiles(pending.selection)).forEachIndexed { index, link ->
+                    nodeLinks(profiles(checkNotNull(pending.selection))).forEachIndexed { index, link ->
                         if (index > 0) writer.append('\n')
                         writer.write(link)
                     }
                 }
             } else {
-                val yaml = prepared ?: buildYaml(pending.selection)
-                check(yaml != null) { "No retained original YAML source" }
+                // On recreation only restore metadata, never YAML or credentials in Bundle.
+                val yaml = prepared ?: buildYaml(pending.groupId)?.takeIf {
+                    it.first == pending.yamlRevision
+                }?.second ?: error("Original YAML source is no longer available")
                 writeYaml(uri, yaml)
             }
         }
@@ -90,20 +95,25 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
         state ?: return
         val id = state.getLong("native.group.export").takeIf { it > 0L } ?: return
         val format = if (state.getBoolean("native.group.export.yaml")) ExportFormat.YAML else ExportFormat.LINKS
+        if (format == ExportFormat.YAML) {
+            pendingExport = PendingExport(id, format, yamlRevision = state.getLong("native.group.export.yamlRevision"))
+            return
+        }
         val keywords = state.getStringArrayList("native.group.export.blocked") ?: return
         val selection = GroupExportSelection(
             id, state.getLongArray("native.group.export.matches"),
             state.getLongArray("native.group.export.pendingDeletion")?.toSet().orEmpty(),
             state.getBoolean("native.group.export.hideFailed"), keywords,
         )
-        pendingExport = PendingExport(selection, format)
+        pendingExport = PendingExport(selection.groupId, format, selection)
     }
 
     fun saveState(state: Bundle) {
         pendingExport?.let {
-            val selection = it.selection
-            state.putLong("native.group.export", selection.groupId)
+            state.putLong("native.group.export", it.groupId)
             state.putBoolean("native.group.export.yaml", it.format == ExportFormat.YAML)
+            state.putLong("native.group.export.yamlRevision", it.yamlRevision)
+            val selection = it.selection ?: return@let
             state.putLongArray("native.group.export.matches", selection.searchMatches)
             state.putLongArray("native.group.export.pendingDeletion", selection.pendingDeletionIds.toLongArray())
             state.putBoolean("native.group.export.hideFailed", selection.hideFailed)
@@ -145,8 +155,9 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
         SubscriptionConfigStore.read(groupId)?.rawYamlForExport() != null
 
     /** Returns only the exact YAML source retained at import time. */
-    private suspend fun buildYaml(selection: GroupExportSelection): String? = withContext(Dispatchers.IO) {
-        SubscriptionConfigStore.read(selection.groupId)?.rawYamlForExport()
+    private suspend fun buildYaml(groupId: Long): Pair<Long, String>? = withContext(Dispatchers.IO) {
+        val source = SubscriptionConfigStore.read(groupId) ?: return@withContext null
+        source.rawYamlForExport()?.let { source.updatedAtMs to it }
     }
 
     fun toClipboard(name: String, selection: GroupExportSelection) { launchExport {
@@ -163,7 +174,7 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
             host.snackbar(R.string.group_export_yaml_empty).show()
             return@launchExport
         }
-        GroupClipboardExport.deliver(text, openFile = { openDocument(name, ExportFormat.LINKS, selection) }) { payload ->
+        GroupClipboardExport.deliver(text, openFile = { openDocument(name, PendingExport(selection.groupId, ExportFormat.LINKS, selection)) }) { payload ->
             if (host.isAdded && host.view != null) {
                 check(SagerNet.trySetPrimaryClip(payload))
                 host.snackbar(R.string.action_export_msg).show()
@@ -180,20 +191,21 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
             host.snackbar(R.string.group_export_yaml_empty).show()
             return@launchExport
         }
-        openDocument(name, ExportFormat.LINKS, selection)
+        openDocument(name, PendingExport(selection.groupId, ExportFormat.LINKS, selection))
     } }
 
-    fun toYaml(name: String, selection: GroupExportSelection) { launchExport {
+    fun toYaml(name: String, groupId: Long) { launchExport {
         if (pendingExport != null) return@launchExport
-        val yaml = buildYaml(selection) ?: return@launchExport
-        openDocument(name, ExportFormat.YAML, selection, yaml)
+        val (revision, yaml) = buildYaml(groupId) ?: return@launchExport
+        openDocument(name, PendingExport(groupId, ExportFormat.YAML, yamlRevision = revision), yaml)
     } }
 
     private fun openDocument(
-        name: String, format: ExportFormat, selection: GroupExportSelection, yaml: String? = null,
+        name: String, request: PendingExport, yaml: String? = null,
     ) {
         if (pendingExport != null || !host.isAdded || host.view == null) return
-        pendingExport = PendingExport(selection, format)
+        pendingExport = request
+        val format = request.format
         preparedYaml = yaml
         val filename = groupExportFileName(name, format.extension)
         try { (if (format == ExportFormat.YAML) yamlFile else file).launch(filename) }

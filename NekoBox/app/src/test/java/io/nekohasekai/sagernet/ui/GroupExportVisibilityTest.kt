@@ -51,7 +51,7 @@ class GroupExportVisibilityTest {
         assertEquals(ids, loaded)
     }
 
-    @Test fun normalMenuRoutesEveryFormatThroughTheSameSelection() {
+    @Test fun linkExportsHonorSelectionButOriginalYamlOnlyNeedsGroupId() {
         val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
             .flatMap { sequenceOf(it, File(it, "app"), File(it, "NekoBox/app")) }
             .map { File(it, "src/main/java/io/nekohasekai/sagernet/ui") }
@@ -60,20 +60,22 @@ class GroupExportVisibilityTest {
         val menu = fragment.substringAfter("private fun showTabGroupMenu(").substringBefore("fun dp(")
         assertTrue(menu.contains("source?.exportMatches(group.id, query, global)"))
         assertTrue(menu.contains("GroupExportSelection(group.id, matches, hiddenIds, hideFailed, blocked)"))
-        for (format in listOf("toClipboard", "toFile", "toYaml")) {
+        for (format in listOf("toClipboard", "toFile")) {
             assertTrue(fragment.contains("export { groupActions.$format(group.displayName(), it) }"))
         }
+        assertTrue(menu.contains("groupActions.toYaml(group.displayName(), group.id)"))
         val actions = File(root, "ConfigurationGroupActions.kt").readText()
         val yaml = actions.substringAfter("private suspend fun buildYaml(").substringBefore("fun toClipboard(")
-        assertTrue(yaml.contains("SubscriptionConfigStore.read(selection.groupId)?.rawYamlForExport()"))
+        assertTrue(yaml.contains("SubscriptionConfigStore.read(groupId)"))
+        assertTrue(yaml.contains("source.rawYamlForExport()"))
         assertFalse(yaml.contains("profiles(selection)"))
         assertFalse(actions.contains("GroupYamlExport"))
         assertFalse(actions.contains("yamlOverrides"))
         assertTrue(menu.contains("groupActions.hasRawYaml(group.id)"))
         assertTrue(menu.contains("popup.setItemVisible(R.id.action_quick_export_yaml, hasYamlSource)"))
         assertTrue(actions.contains("writeDocument(uri) { it.write(yaml) }"))
-        assertTrue(actions.contains("openDocument(name, ExportFormat.LINKS, selection)"))
-        assertTrue(actions.contains("profiles(pending.selection)"))
-        assertTrue(actions.contains("buildYaml(pending.selection)"))
+        assertTrue(actions.contains("PendingExport(selection.groupId, ExportFormat.LINKS, selection)"))
+        assertTrue(actions.contains("profiles(checkNotNull(pending.selection))"))
+        assertTrue(actions.contains("buildYaml(pending.groupId)"))
     }
 }

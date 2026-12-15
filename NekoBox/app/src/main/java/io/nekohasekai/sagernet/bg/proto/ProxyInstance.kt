@@ -73,24 +73,8 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         }
     }
 
-    @Volatile
-    private var tunnelClosed = false
-
-    /** Release VPN routing before waiting for statistics, DNS reset, or plugin teardown. */
-    @Synchronized
-    fun closeTunnel(): Boolean {
-        if (tunnelClosed) return true
-        if (!isBoxInitialized) return false
-        box.closeTun()
-        tunnelClosed = true
-        return true
-    }
-
     override fun close() {
         closeInOrder(
-            // BaseService decides whether a VPN handover is restarting. The local
-            // instance cannot infer that safely and must not detach a live TUN.
-            { if (service == null) closeTunnel() },
             { try { runBlocking { looper?.stop() } } finally { looper = null } },
             { super.close() },
         ).getOrThrow()

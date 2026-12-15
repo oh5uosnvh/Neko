@@ -60,6 +60,8 @@ class AppRouteTrafficInstrumentedTest {
         val port get() = listener.localPort
         val latencyPort = 18082
         @Volatile var gate: ReplyGate? = null
+        @Volatile var stallTestResponse = false
+        val stalledTests = AtomicInteger()
         val testUrl get() = "http://203.0.113.7:$latencyPort$path"
         val replies = AtomicInteger()
         val accepted = AtomicInteger()
@@ -120,6 +122,11 @@ class AppRouteTrafficInstrumentedTest {
                 }
                 "GET $path HTTP/1.1" -> if (target == "203.0.113.7:$latencyPort") {
                     while (!reader.readLine().isNullOrEmpty()) Unit
+                    if (stallTestResponse) {
+                        stalledTests.incrementAndGet()
+                        reader.readLine() // Send no response; wait for cancellation or the fixture socket timeout.
+                        return
+                    }
                     if (gate?.waitForRelease() == false) return
                     // The real RTT test can issue two GETs. Force a fresh tunnel for each.
                     out.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray())
@@ -256,7 +263,7 @@ class AppRouteTrafficInstrumentedTest {
         } }
     }
 
-    @Test fun rebuildPublishesStoppedWindowAndUserCanCancelBeforeReconnect() {
+    @Test fun rebuildClosesPreviousVpnBeforeConnectingAgain() {
         Node("restart").use { node -> withVpnFixture(node) { group, _ ->
             DataStore.selectedProxy = importNodes(group, node).single()
             withRunningVpn { activity ->
@@ -278,14 +285,6 @@ class AppRouteTrafficInstrumentedTest {
                     assertEquals("Unexpected service transition", state, next?.first)
                     return requireNotNull(next).second
                 }
-                fun restartToGap(): Long {
-                    SagerNet.reloadService()
-                    expect(BaseService.State.Stopping)
-                    val at = expect(BaseService.State.Stopped)
-                    assertFalse(service.isVpnEstablished)
-                    assertTrue(service.isRestartPending)
-                    return at
-                }
                 val networks = activity.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
                 fun activeVpn() = networks.activeNetwork?.takeIf { network ->
                     networks.getNetworkCapabilities(network)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
@@ -295,8 +294,10 @@ class AppRouteTrafficInstrumentedTest {
                 service.registerCallback(observer, 0)
                 try {
                     val before = service.serviceGeneration
-                    val off = restartToGap()
-                    assertTrue("Stopped window too short", expect(BaseService.State.Connecting) - off >= 550)
+                    SagerNet.reloadService()
+                    expect(BaseService.State.Stopping)
+                    expect(BaseService.State.Stopped)
+                    expect(BaseService.State.Connecting)
                     expect(BaseService.State.Connected)
                     assertTrue(service.isVpnEstablished)
                     assertNotEquals(before, service.serviceGeneration)
@@ -305,22 +306,6 @@ class AppRouteTrafficInstrumentedTest {
                     }
                     awaitMarker(18080, node.marker)
 
-                    restartToGap()
-                    val stoppedGeneration = service.serviceGeneration
-                    await("No visible off button to cancel the restart") { remaining ->
-                        onUi("cancel pending restart", remaining) {
-                            val toggle = activity.findViewById<View>(R.id.vpn_bar_toggle)
-                            val ready = toggle.isShown && toggle.isEnabled && !toggle.isSelected &&
-                                toggle.contentDescription == activity.getString(R.string.vpn_bar_cancel_restart)
-                            ready && toggle.performClick()
-                        }
-                    }
-                    expect(BaseService.State.Stopped) // cancellation acknowledged to bound clients
-                    assertNull("Canceled restart reconnected", events.poll(1600, TimeUnit.MILLISECONDS))
-                    assertEquals(stoppedGeneration, service.serviceGeneration)
-                    assertFalse(service.isRestartPending)
-                    assertFalse(service.isVpnEstablished)
-                    await("Android still reports a VPN after cancellation") { activeVpn() == null }
                 } finally { service.unregisterCallback(observer) }
             }
         } }
@@ -496,6 +481,38 @@ class AppRouteTrafficInstrumentedTest {
                 awaitControl(activity, true) { a.replies.get() > beforeClick }
                 checkSameNode(id, activity)
             }
+        } }
+    }
+
+    @Test fun controlProbeRecoversOnFirstRetryAfterSilentTimeoutWithoutRestart() {
+        Node("silent").use { node -> withVpnFixture(node) { group, _ ->
+            val id = importNodes(group, node).single()
+            val oldTimeout = DataStore.connectionTestTimeoutMs
+            try {
+                DataStore.connectionTestTimeoutMs = 2250
+                DataStore.selectedProxy = id
+                withRunningVpn { activity ->
+                    awaitMarker(18080, node.marker)
+                    awaitControl(activity, true) { node.replies.get() > 0 }
+                    val service = onUi("obtain live binder") { checkNotNull(activity.connection.service) }
+                    val generation = service.serviceGeneration
+                    node.stallTestResponse = true
+                    clickControl(activity)
+                    await("Silent probe must show a timeout") { remaining ->
+                        node.stalledTests.get() > 0 && onUi("read timeout", remaining) {
+                            activity.findViewById<TextView>(R.id.vpn_bar_delay).text.toString() ==
+                                activity.getString(R.string.connection_test_timeout)
+                        }
+                    }
+                    node.stallTestResponse = false
+                    val previous = node.replies.get()
+                    clickControl(activity)
+                    awaitControl(activity, true) { node.replies.get() > previous }
+                    checkSameNode(id, activity)
+                    assertEquals(generation, service.serviceGeneration)
+                    awaitMarker(18080, node.marker)
+                }
+            } finally { DataStore.connectionTestTimeoutMs = oldTimeout }
         } }
     }
 

@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"os"
 	"strings"
-	"sync"
 	"syscall"
 
 	"github.com/matsuridayo/libneko/neko_log"
@@ -31,55 +30,7 @@ import (
 
 var _ platform.Interface = (*boxPlatformInterfaceWrapper)(nil)
 
-type onceTun struct {
-	tun.Tun
-	once sync.Once
-	err  error
-}
-
-func (t *onceTun) Close() error {
-	t.once.Do(func() { t.err = t.Tun.Close() })
-	return t.err
-}
-
-// Preserve Linux batch/headroom/offload interfaces used by system/mixed stacks.
-// Embedding only tun.Tun would silently disable those capabilities.
-type onceLinuxTun struct {
-	tun.LinuxTUN
-	owner *onceTun
-}
-
-func (t *onceLinuxTun) Close() error { return t.owner.Close() }
-
-func ownTun(device tun.Tun) tun.Tun {
-	owner := &onceTun{Tun: device}
-	if linux, ok := device.(tun.LinuxTUN); ok {
-		return &onceLinuxTun{LinuxTUN: linux, owner: owner}
-	}
-	return owner
-}
-
-type boxPlatformInterfaceWrapper struct {
-	monitor  interfaceMonitor
-	tunMu    sync.Mutex
-	tun      tun.Tun
-	stopping bool
-}
-
-// CloseTun tears down the Android tunnel immediately without waiting for the
-// rest of sing-box cleanup. Box.Close subsequently performs the full lifecycle
-// shutdown; the cached handle makes this safe to call concurrently or twice.
-func (w *boxPlatformInterfaceWrapper) CloseTun() error {
-	w.tunMu.Lock()
-	w.stopping = true
-	tunDevice := w.tun
-	w.tun = nil
-	w.tunMu.Unlock()
-	if tunDevice == nil {
-		return nil
-	}
-	return tunDevice.Close()
-}
+type boxPlatformInterfaceWrapper struct{ monitor interfaceMonitor }
 
 func (w *boxPlatformInterfaceWrapper) Initialize(manager adapter.NetworkManager) error {
 	w.monitor.refresh = manager.UpdateInterfaces
@@ -111,12 +62,6 @@ func isAbsentProtectSocketError(err error) bool {
 }
 
 func (w *boxPlatformInterfaceWrapper) OpenTun(options *tun.Options, platformOptions option.TunPlatformOptions) (tun.Tun, error) {
-	w.tunMu.Lock()
-	stopping := w.stopping
-	w.tunMu.Unlock()
-	if stopping {
-		return nil, errors.New("VPN tunnel is stopping")
-	}
 	if len(options.IncludeUID) > 0 || len(options.ExcludeUID) > 0 {
 		return nil, E.New("android: unsupported uid options")
 	}
@@ -156,16 +101,7 @@ func (w *boxPlatformInterfaceWrapper) OpenTun(options *tun.Options, platformOpti
 	}
 	options.Name = name
 	w.monitor.RegisterMyInterface(name)
-	owned := ownTun(tunDev)
-	w.tunMu.Lock()
-	if w.stopping {
-		w.tunMu.Unlock()
-		_ = owned.Close()
-		return nil, errors.New("VPN tunnel is stopping")
-	}
-	w.tun = owned
-	w.tunMu.Unlock()
-	return owned, nil
+	return tunDev, nil
 }
 
 func (w *boxPlatformInterfaceWrapper) CreateDefaultInterfaceMonitor(l logger.Logger) tun.DefaultInterfaceMonitor {

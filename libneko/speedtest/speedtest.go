@@ -61,25 +61,32 @@ func UrlTestContext(ctx context.Context, client *http.Client, link string, stand
 		start := time.Now()
 		sample := req
 		var mu sync.Mutex
-		var firstByte time.Time
+		var sampleTime time.Time
+		mark := func() {
+			mu.Lock()
+			sampleTime = time.Now()
+			mu.Unlock()
+		}
 		if standard != UrlTestStandard_RTT {
 			// Handshake modes retain their original first-byte endpoint.
-			trace := &httptrace.ClientTrace{GotFirstResponseByte: func() {
-				mu.Lock()
-				firstByte = time.Now()
-				mu.Unlock()
-			}}
-			sample = req.WithContext(httptrace.WithClientTrace(ctx, trace))
+			sample = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: mark}))
+		} else if i == 1 {
+			// Timestamp the measured request, not GetConn (before dialing/TLS)
+			// or GotFirstResponseByte (which can refer to an interim response).
+			sample = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: mark}))
 		}
 		resp, err := client.Do(sample)
 		if err != nil {
 			return 0, err
 		}
 		end := time.Now() // Do has parsed a complete final response header.
-		// A non-empty warm-up body must reach EOF before Close: otherwise
-		// net/http discards the connection and the measured request pays TCP,
-		// proxy and TLS setup all over again. Bound the drain for custom URLs;
-		// large/streaming responses deliberately redial rather than hang here.
+		if standard == UrlTestStandard_RTT && (resp.StatusCode < 200 || resp.StatusCode >= 400) {
+			resp.Body.Close()
+			return 0, fmt.Errorf("URL test sample %d: HTTP %d", i+1, resp.StatusCode)
+		}
+		// A small warm-up body must reach EOF before Close to preserve the
+		// connection. Bound the drain by bytes and the shared probe deadline;
+		// large bodies may deliberately cause a fresh dial for the sample.
 		if standard == UrlTestStandard_RTT && i == 0 {
 			_, _ = io.CopyN(io.Discard, resp.Body, 64*1024+1)
 		}
@@ -87,17 +94,18 @@ func UrlTestContext(ctx context.Context, client *http.Client, link string, stand
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		if standard == UrlTestStandard_RTT {
-			if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-				return 0, fmt.Errorf("URL test sample %d: HTTP %d", i+1, resp.StatusCode)
-			}
-			// The first request warms this private transport. Measure the
-			// second request through its final headers, including any redial
-			// if the endpoint could not keep the first connection alive.
-		} else {
+		if standard != UrlTestStandard_RTT {
 			mu.Lock()
-			if !firstByte.IsZero() {
-				end = firstByte
+			if !sampleTime.IsZero() {
+				end = sampleTime
+			}
+			mu.Unlock()
+		} else if i == 1 {
+			mu.Lock()
+			// A custom RoundTripper need not implement httptrace. For it,
+			// keep the elapsed request time instead of inventing a zero RTT.
+			if !sampleTime.IsZero() && !sampleTime.After(end) {
+				start = sampleTime
 			}
 			mu.Unlock()
 		}

@@ -423,7 +423,8 @@ object PrivateDnsDialogHelper {
 
         var previousCategory: ClashDnsCandidates.Category? = null
         for ((index, row) in profile.rows.withIndex()) {
-            if (row.status == ClashDnsCandidates.Status.DISPLAY_ONLY) continue
+            if (row.status == ClashDnsCandidates.Status.DISPLAY_ONLY &&
+                row.category != ClashDnsCandidates.Category.PROXY_POLICY) continue
             if (row.category != previousCategory) {
                 addParagraph(row.category.key, isBold = true)
                 previousCategory = row.category
@@ -448,6 +449,7 @@ object PrivateDnsDialogHelper {
                 val reasonRes = when (row.status) {
                     ClashDnsCandidates.Status.SELF_REFERENCE -> R.string.group_dns_candidates_self
                     ClashDnsCandidates.Status.LOCAL -> R.string.group_dns_candidates_local
+                    ClashDnsCandidates.Status.DISPLAY_ONLY -> R.string.group_dns_candidates_display_only
                     ClashDnsCandidates.Status.UNSUPPORTED -> R.string.group_dns_candidates_unsupported
                     ClashDnsCandidates.Status.UNSAFE -> R.string.group_dns_candidates_unsafe
                     else -> R.string.group_dns_candidates_invalid
@@ -785,7 +787,7 @@ object PrivateDnsDialogHelper {
                 }
             } else {
                 val profile = editorTarget.dns?.takeIf { source ->
-                    source.rows.any { it.selectable != null }
+                    source.rows.any { it.selectable != null || it.category == ClashDnsCandidates.Category.PROXY_POLICY }
                 } ?: run {
                     dialog.showNotice(R.string.group_dns_manager_empty_candidates)
                     return

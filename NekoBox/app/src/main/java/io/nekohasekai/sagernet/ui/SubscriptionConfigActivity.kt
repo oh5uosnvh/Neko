@@ -112,6 +112,7 @@ class SubscriptionConfigActivity : ThemedActivity() {
     private var editorFormat = Format.LINKS
     private var editorYamlContext: String? = null
     private var initialDnsText = ""
+    private var dnsCandidateBaseline: LocalGroupDnsSource.EditorDnsBaseline? = null
     private var needsNormalization = false
     private val previousDocuments = ArrayDeque<EditorDocument>()
     private val nextDocuments = ArrayDeque<EditorDocument>()
@@ -741,7 +742,7 @@ class SubscriptionConfigActivity : ThemedActivity() {
                 } else if (!local.canSave && local.stored != null && local.draft.text.isEmpty()) {
                     binding.subscriptionConfigMeta.setText(R.string.subscription_config_unsupported_format)
                 }
-                val (draft, document) = withContext(Dispatchers.Default) {
+                val (draft, document, candidateBaseline) = withContext(Dispatchers.Default) {
                     val effective = try {
                         val overlays = withContext(Dispatchers.IO) {
                             GroupDnsManagement.editorYamlOverrides(local.group, local.stored, local.draft)
@@ -752,9 +753,18 @@ class SubscriptionConfigActivity : ThemedActivity() {
                     } catch (_: Exception) {
                         local.draft // A broken legacy overlay must not hide otherwise usable configuration.
                     }
-                    effective to Content(effective.text, true)
+                    fun source(draft: SubscriptionEditorFormat.Draft) =
+                        LocalGroupDnsSource.forEditor(draft.format, draft.yamlContext) { draft.text }
+                    Triple(effective, Content(effective.text, true), LocalGroupDnsSource.EditorDnsBaseline(
+                        // A saved editor draft may already contain the manager's override.
+                        if ((local.group.dohOverride ?: local.group.manualNodeDns()) != null)
+                            LocalGroupDnsSource.parse(local.stored?.originalYaml) ?: source(local.draft)
+                        else source(local.draft),
+                        source(effective),
+                    ))
                 }
                 if (isFinishing || isDestroyed) return@launch
+                dnsCandidateBaseline = candidateBaseline
                 editorFormat = draft.format
                 editorYamlContext = draft.yamlContext
                 initialDnsText = withContext(Dispatchers.Default) { SubscriptionEditorDns.text(draft) }
@@ -800,9 +810,11 @@ class SubscriptionConfigActivity : ThemedActivity() {
         val document = currentEditorDocument()
         val format = currentDocumentFormat()
         val version = documentVersion
+        val candidateBaseline = dnsCandidateBaseline
         lifecycleScope.launch {
             val source = withContext(Dispatchers.Default) {
-                LocalGroupDnsSource.forEditor(format, document.yamlContext) { document.content.toString() }
+                val visible = LocalGroupDnsSource.forEditor(format, document.yamlContext) { document.content.toString() }
+                if (candidateBaseline != null) candidateBaseline.candidates(visible) else visible
             }
             if (version == documentVersion && !isFinishing && !isDestroyed) {
                 PrivateDnsDialogHelper.showManagerForEditor(this@SubscriptionConfigActivity, groupId, source,
@@ -819,8 +831,9 @@ class SubscriptionConfigActivity : ThemedActivity() {
         if (!ready || isBusy || isFinishing || isDestroyed) return
         val document = currentEditorDocument()
         val version = documentVersion
+        val candidateBaseline = dnsCandidateBaseline
         lifecycleScope.launch {
-            val updated = try {
+            val (updated, newCandidateBaseline) = try {
                 val overrides = withContext(Dispatchers.IO) {
                     val group = checkNotNull(SagerDatabase.groupDao.getById(groupId))
                     GroupDnsManagement.yamlOverrides(group, SubscriptionConfigStore.read(groupId)).filterKeys {
@@ -829,7 +842,15 @@ class SubscriptionConfigActivity : ThemedActivity() {
                 }
                 withContext(Dispatchers.Default) {
                     val draft = SubscriptionEditorFormat.edited(document.content.toString(), document.format, document.yamlContext)
-                    SubscriptionEditorFormat.overlay(draft, overrides).takeIf { it != draft }
+                    val rendered = SubscriptionEditorFormat.overlay(draft, overrides)
+                    if (rendered == draft) return@withContext null
+                    fun source(draft: SubscriptionEditorFormat.Draft) =
+                        LocalGroupDnsSource.forEditor(draft.format, draft.yamlContext) { draft.text }
+                    val visible = source(draft)
+                    rendered to LocalGroupDnsSource.EditorDnsBaseline(
+                        if (candidateBaseline != null) candidateBaseline.candidates(visible) else visible,
+                        source(rendered),
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -840,6 +861,7 @@ class SubscriptionConfigActivity : ThemedActivity() {
             val dnsBaseline = if (dnsChanged) withContext(Dispatchers.Default) { SubscriptionEditorDns.text(updated) } else null
             if (version != documentVersion || isBusy || isFinishing || isDestroyed) return@launch
             dnsBaseline?.let { initialDnsText = it }
+            dnsCandidateBaseline = newCandidateBaseline
             val wasDirty = hasUnsavedEdits
             editorFormat = updated.format
             editorYamlContext = updated.yamlContext

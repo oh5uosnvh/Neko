@@ -8,20 +8,23 @@ import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.ProxyGroup
 import io.nekohasekai.sagernet.database.RuleEntity
 import io.nekohasekai.sagernet.fmt.internal.ChainBean
+import io.nekohasekai.sagernet.fmt.naive.NaiveBean
 import io.nekohasekai.sagernet.fmt.trojan.TrojanBean
 import org.junit.Assert.*
 import org.junit.Test
 
 /** These fixtures execute the production builder and final custom-JSON serialization. */
 class ChainConfigTest {
-    private class Environment(val groups: List<ProxyGroup>, val nodes: List<ProxyEntity>) : ConfigBuildEnvironment {
+    private class Environment(
+        val groups: List<ProxyGroup>, val nodes: List<ProxyEntity>, val routeRules: List<RuleEntity>,
+    ) : ConfigBuildEnvironment {
         override fun group(id: Long) = groups.firstOrNull { it.id == id }
         override fun profile(id: Long) = nodes.firstOrNull { it.id == id }
         override fun profiles(ids: List<Long>) = nodes.filter { it.id in ids }
         override fun groupProfiles(id: Long) = nodes.filter { it.groupId == id }
-        override fun rules(): List<RuleEntity> = emptyList()
+        override fun rules(): List<RuleEntity> = routeRules
         override fun domainStrategy(tag: String) = ""
-        override val routeMode = 1
+        override val routeMode = if (routeRules.isEmpty()) 1 else 0
         override val serviceMode = Key.MODE_PROXY
         override val allowAccess = false
         override val remoteDns = "https://resolver.example/dns-query"
@@ -54,11 +57,11 @@ class ChainConfigTest {
     })
 
     private fun build(selected: ProxyEntity, nodes: List<ProxyEntity>, groups: List<ProxyGroup> = listOf(ProxyGroup(id = 1)),
-                      test: Boolean = false): Pair<ConfigBuildResult, JsonObject> {
+                      test: Boolean = false, routeRules: List<RuleEntity> = emptyList()): Pair<ConfigBuildResult, JsonObject> {
         val result = buildConfig(
             selected,
             forTest = test,
-            environment = Environment(groups, nodes),
+            environment = Environment(groups, nodes, routeRules),
             serviceMode = if (test) Key.MODE_PROXY else Key.MODE_VPN,
         )
         val directory = System.getProperty("NEKOPRO_FIXTURE_DIR") ?: System.getenv("NEKOPRO_FIXTURE_DIR")
@@ -176,6 +179,38 @@ class ChainConfigTest {
         val selected = chain(10, a.id, b.id, c.id)
         val root = build(selected, listOf(a, b, c, selected)).second
         assertEquals(listOf("192.0.2.3", "192.0.2.2", "192.0.2.1"), path(root, "proxy"))
+    }
+
+    @Test fun externalLandingMappingToPort53PrecedesDnsHijack() {
+        val entry = node(1)
+        val landing = ProxyEntity(id = 2, groupId = 1).putBean(NaiveBean().apply {
+            name = "plugin-landing"; serverAddress = "192.0.2.2"; serverPort = 53
+            customOutboundJson = """{"tag":"bad","server":"bad.example","server_port":9,"detour":"bad"}"""
+            initializeDefaultValues()
+        })
+        val selected = chain(503, 1, 2)
+        for (test in listOf(false, true)) {
+            val (result, root) = build(selected, listOf(entry, landing, selected), test = test)
+            val (socksPort, external) = result.externalIndex.flatMap { it.chain.entries }.single()
+            val bean = external.requireBean()
+            val socks = outs(root).getValue(TAG_PROXY)
+            assertEquals("socks", socks["type"].asString)
+            assertEquals(LOCALHOST, socks["server"].asString)
+            assertEquals(socksPort, socks["server_port"].asInt)
+            assertFalse(socks.has("detour"))
+            val mapping = root.getAsJsonArray("inbounds").map { it.asJsonObject }.single {
+                it["listen_port"]?.asInt == bean.finalPort
+            }
+            assertEquals(53, mapping["override_port"].asInt)
+            val rules = root.getAsJsonObject("route").getAsJsonArray("rules").map { it.asJsonObject }
+            val mappingIndex = rules.indexOfFirst { rule ->
+                rule["inbound"]?.toString()?.contains(mapping["tag"].toString()) == true && rule.has("outbound")
+            }
+            assertTrue("Missing external mapping route", mappingIndex >= 0)
+            val target = rules[mappingIndex]["outbound"].asString
+            assertEquals("192.0.2.1", outs(root).getValue(target)["server"].asString)
+            if (!test) assertTrue(mappingIndex < rules.indexOfFirst { it["action"]?.asString == "hijack-dns" })
+        }
     }
 
     @Test fun missingOrCyclicHopNeverSilentlyBuildsAPartialRoute() {

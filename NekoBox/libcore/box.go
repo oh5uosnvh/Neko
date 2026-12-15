@@ -111,7 +111,6 @@ type BoxInstance struct {
 	access sync.Mutex
 
 	*box.Box
-	platform   *boxPlatformInterfaceWrapper
 	lifetime   context.Context // cancelled by Close, including in-flight service probes
 	cancel     context.CancelFunc
 	state      int
@@ -159,7 +158,6 @@ func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *Box
 		Box:                 instance,
 		lifetime:            ctx,
 		cancel:              cancel,
-		platform:            service.FromContext[platform.Interface](ctx).(*boxPlatformInterfaceWrapper),
 		pauseManager:        service.FromContext[pause.Manager](ctx),
 		dnsRouter:           service.FromContext[adapter.DNSRouter](ctx),
 		dnsTransportManager: service.FromContext[adapter.DNSTransportManager](ctx),
@@ -218,7 +216,6 @@ func NewTestSingBoxInstanceCancellable(config string, localTransport LocalDNSTra
 		Box:                 instance,
 		lifetime:            ctx,
 		cancel:              cancel,
-		platform:            service.FromContext[platform.Interface](ctx).(*boxPlatformInterfaceWrapper),
 		pauseManager:        service.FromContext[pause.Manager](ctx),
 		dnsRouter:           service.FromContext[adapter.DNSRouter](ctx),
 		dnsTransportManager: service.FromContext[adapter.DNSTransportManager](ctx),
@@ -248,15 +245,6 @@ func (b *BoxInstance) Start() (err error) {
 	return errors.New("already started")
 }
 
-// CloseTun releases the Android VPN interface without waiting for the rest of
-// sing-box cleanup, so the OS stops routing traffic to a core being stopped.
-func (b *BoxInstance) CloseTun() error {
-	if b.platform == nil {
-		return nil
-	}
-	return b.platform.CloseTun()
-}
-
 func (b *BoxInstance) Close() (err error) {
 	b.access.Lock()
 	defer b.access.Unlock()
@@ -271,12 +259,6 @@ func (b *BoxInstance) Close() (err error) {
 	b.probeReady.Store(false)
 	if b.cancel != nil {
 		b.cancel()
-	}
-
-	// Drop the Android VPN interface before waiting for the remaining core
-	// cleanup (plugins, stats, listeners). Box.Close calls it again safely.
-	if b.platform != nil {
-		_ = b.platform.CloseTun()
 	}
 
 	// clear main instance

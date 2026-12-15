@@ -80,6 +80,20 @@ class DnsPolicyCandidateRegressionTest {
         assertTrue(profile.rows.all { it.matchesNode && it.category == Category.PROXY_POLICY })
     }
 
+    @Test fun pickerShowsEveryProxyPolicyEvenWhenOtherTablesFillTheBudget() {
+        val ordinary = (1..ClashDnsCandidates.MAX_ROWS + 1).associate { "ordinary-$it.example" to a }
+        val all = linkedMapOf("no-match.example" to listOf(a, b), "node.example" to listOf(b, a), "geosite:cn" to a)
+        val profile = ClashDnsCandidates.inspectLocalDns(mapOf(
+            GroupDnsPolicy.POLICY to ordinary, GroupDnsPolicy.SERVER_POLICY to all,
+        ), listOf("node.example"))
+        val rows = profile.rows.filter { it.category == Category.PROXY_POLICY }
+        assertEquals(listOf("no-match.example", "no-match.example", "node.example", "node.example", "geosite:cn"),
+            rows.map { it.policy })
+        assertEquals(listOf(a, b, b, a), rows.mapNotNull { it.selectable })
+        assertEquals(listOf(false, false, true, true, false), rows.map { it.matchesNode })
+        assertEquals(ClashDnsCandidates.Status.DISPLAY_ONLY, rows.last().status)
+    }
+
     @Test fun unsafeAndUnsupportedPolicyRowsCannotBeSavedAsResolvers() {
         val profile = parse("""
             enable: true

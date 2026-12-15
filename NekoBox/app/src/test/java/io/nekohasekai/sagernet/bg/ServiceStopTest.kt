@@ -1,8 +1,10 @@
 package io.nekohasekai.sagernet.bg
 
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,44 +28,31 @@ class ServiceStopTest {
         assertEquals(1, first.suppressed.size)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun stopRetriesTunnelAfterConnectingPublishesBox() = runTest {
+    fun stopCancelsStartupAndWaitsForResetBeforeClosing() = runTest {
         val events = mutableListOf<String>()
-        val connecting = launch { awaitCancellation() }
-        val reset = launch {
-            connecting.join()
-            events += "reset"
+        val finishReset = CompletableDeferred<Unit>()
+        val connecting = launch {
+            try { awaitCancellation() } finally { events += "startup canceled" }
         }
-        var closeAttempts = 0
-
-        val result = stopCoreInOrder(
-            connecting,
-            reset,
-            closeTunnel = {
-                closeAttempts++
-                events += "tun$closeAttempts"
-                closeAttempts > 1
-            },
-            closeCore = { events += "core" },
-        )
-
-        assertTrue(result.isSuccess)
-        assertEquals(listOf("reset", "tun1", "tun2", "core"), events)
+        val reset = launch { finishReset.await(); events += "reset complete" }
+        runCurrent()
+        val stopping = launch {
+            assertTrue(stopCoreInOrder(connecting, reset) { events += "core closed" }.isSuccess)
+        }
+        runCurrent()
+        assertEquals(listOf("startup canceled"), events)
+        assertFalse(stopping.isCompleted)
+        finishReset.complete(Unit)
+        stopping.join()
+        assertEquals(listOf("startup canceled", "reset complete", "core closed"), events)
     }
 
     @Test
-    fun tunnelFailureDoesNotSkipCoreCleanup() = runTest {
-        val events = mutableListOf<String>()
-        val failure = IllegalStateException("closeTun")
-        val result = stopCoreInOrder(
-            connectingJob = null,
-            resetJob = null,
-            closeTunnel = { events += "tun"; throw failure },
-            closeCore = { events += "core" },
-        )
-
-        assertFalse(result.isSuccess)
-        assertEquals(listOf("tun", "tun", "core"), events)
+    fun coreFailurePreventsRestart() = runTest {
+        val failure = IllegalStateException("closeCore")
+        val result = stopCoreInOrder(null, null) { throw failure }
         assertTrue(result.exceptionOrNull() === failure)
     }
 }

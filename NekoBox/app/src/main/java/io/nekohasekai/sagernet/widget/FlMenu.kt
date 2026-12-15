@@ -366,12 +366,7 @@ internal class FlMenuPopup(
             }
             previousGroup = item.groupId
             any = true
-            rows.addView(row(item), LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(2)
-                bottomMargin = dp(2)
-            })
+            rows.addView(row(item), rowLayoutParams())
         }
         if (!any) rows.addView(rowPlaceholder())
         val scroll = ScrollView(context).apply {
@@ -384,6 +379,10 @@ internal class FlMenuPopup(
         }
         return Page(scroll, title, level)
     }
+
+    private fun rowLayoutParams() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+    ).apply { topMargin = dp(2); bottomMargin = dp(2) }
 
     private fun dispatchPageKey(event: KeyEvent): Boolean {
         val closeDirection = if (surface.layoutDirection == View.LAYOUT_DIRECTION_RTL)
@@ -433,12 +432,20 @@ internal class FlMenuPopup(
     /** Reflect an asynchronous eligibility check without delaying the rest of the menu. */
     fun setItemVisible(id: Int, visible: Boolean) {
         val item = menu.findItem(id) ?: return
+        if (item.isVisible == visible) return
         item.isVisible = visible
-        val old = current?.view?.findViewById<View>(id) ?: return
-        val rows = old.parent as LinearLayout
-        val index = rows.indexOfChild(old)
-        rows.removeViewAt(index)
-        if (visible) rows.addView(row(item), index.coerceAtMost(rows.childCount), old.layoutParams)
+        val page = current ?: return
+        val itemIndex = (0 until page.menu.size()).firstOrNull { page.menu.getItem(it) === item } ?: return
+        val rows = page.view.getChildAt(0) as LinearLayout
+        if (!visible) {
+            rows.findViewById<View>(id)?.let(rows::removeView)
+            return
+        }
+        // Eligibility can arrive after the export submenu has already been built.
+        val next = (itemIndex + 1 until page.menu.size()).firstNotNullOfOrNull { index ->
+            rows.findViewById<View>(page.menu.getItem(index).itemId)
+        }
+        rows.addView(row(item), next?.let(rows::indexOfChild) ?: rows.childCount, rowLayoutParams())
     }
 
     /** Reflect an asynchronous eligibility check without delaying the rest of the menu. */

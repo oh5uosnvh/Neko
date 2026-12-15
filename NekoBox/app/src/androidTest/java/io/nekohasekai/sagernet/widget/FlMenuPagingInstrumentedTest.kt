@@ -123,7 +123,6 @@ class FlMenuPagingInstrumentedTest {
                     scenario.onActivity { host ->
                         val menu = PopupMenu(host, anchor).apply { inflate(R.menu.configuration_group_quick_menu) }.menu
                         assertFalse(menu.findItem(R.id.action_quick_export_yaml).isVisible)
-                        menu.findItem(R.id.action_quick_export_yaml).isVisible = format == R.id.action_quick_export_yaml
                         popup = FlMenu.showReserved(anchor, menu, { item -> selected = item.itemId; true }, null, null) as FlMenuPopup
                     }
                     val window = checkNotNull(popup)
@@ -139,6 +138,13 @@ class FlMenuPagingInstrumentedTest {
                         assertTrue(window.visibleMenu.findViewById<View>(id).isEnabled)
                         assertNull(window.visibleMenu.findViewById<View>(format))
                         window.visibleMenu.findViewById<View>(R.id.action_quick_export_config).performClick()
+                    }
+                    if (format == R.id.action_quick_export_yaml) {
+                        await(scenario) { !window.isTransitioning && window.visibleMenu.findViewById<View>(R.id.action_quick_export_file)?.isLaidOut == true }
+                        scenario.onActivity {
+                            assertNull(window.visibleMenu.findViewById<View>(format))
+                            window.setItemVisible(format, true)
+                        }
                     }
                     await(scenario) { !window.isTransitioning && window.visibleMenu.findViewById<View>(format)?.isLaidOut == true }
                     scenario.onActivity { window.visibleMenu.findViewById<View>(format).performClick() }

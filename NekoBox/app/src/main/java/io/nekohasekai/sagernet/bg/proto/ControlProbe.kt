@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.SocketTimeoutException
 
 /** Only a confirmed local handover invalidates a sample. Peer failures on a stable path are final. */
 internal suspend fun measureControlProbe(
@@ -23,8 +24,17 @@ internal suspend fun measureControlProbe(
             val changed = async(start = CoroutineStart.UNDISPATCHED) { network.first { it != generation } }
             val sample = async {
                 // Also bound IO admission/cleanup; do not start a fresh timeout window in a queued worker.
-                withTimeoutOrNull(budget.remainingOrZero().toLong()) { measure(budget) }
-                    ?: ControlProbeFailure.TIMEOUT.code
+                val outcome = withTimeoutOrNull(budget.remainingOrZero().toLong()) {
+                    try {
+                        measure(budget)
+                    } catch (_: SocketTimeoutException) {
+                        // The ephemeral instance may spend the last of the budget in
+                        // config/startup or expire its own deadline before this timer.
+                        ControlProbeFailure.TIMEOUT.code
+                    }
+                }
+                if (budget.remainingOrZero() == 0) ControlProbeFailure.TIMEOUT.code
+                else outcome ?: ControlProbeFailure.TIMEOUT.code
             }
             try {
                 select<Int?> {

@@ -49,6 +49,17 @@ internal class LocalGroupDnsSource private constructor(val text: String, val inl
         return dnsCandidates(nodeAddresses())
     }
 
+    /** Keep the candidate source separate from the manager's effective YAML overlay. */
+    class EditorDnsBaseline(raw: LocalGroupDnsSource?, rendered: LocalGroupDnsSource?) {
+        private val sourceDns = raw?.dns
+        private val renderedDns = rendered?.dns
+
+        fun candidates(visible: LocalGroupDnsSource?): LocalGroupDnsSource? {
+            if (visible == null || visible.dns != renderedDns) return visible
+            return LocalGroupDnsSource(visible.text, visible.inlineNodes, sourceDns, visible.sidebands)
+        }
+    }
+
     companion object {
         /** Prefer the real retained YAML view, not a DNS/Hosts sideband extracted from it. */
         fun fromSnapshot(snapshot: StoredSubscriptionConfig?): LocalGroupDnsSource? =
