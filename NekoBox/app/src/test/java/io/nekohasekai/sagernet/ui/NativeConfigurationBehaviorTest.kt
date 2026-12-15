@@ -201,9 +201,10 @@ class NativeConfigurationBehaviorTest {
         val section = source.substringAfter("private fun showTabGroupMenu").substringBefore("private var pendingLatencyRequest")
         val dispatch = section.substringAfter("onItem = action@").substringBefore("onDismissed =")
         assertTrue(dispatch.indexOf("if (!valid()) return@action false") in 0 until dispatch.indexOf("when (item.itemId)"))
-        for ((id, method) in listOf("clipboard" to "toClipboard", "file" to "toFile", "yaml" to "toYaml")) {
+        for ((id, method) in listOf("clipboard" to "toClipboard", "file" to "toFile")) {
             assertTrue(dispatch.contains("R.id.action_quick_export_$id -> export { groupActions.$method(group.displayName(), it) }"))
         }
+        assertTrue(dispatch.contains("R.id.action_quick_export_yaml -> groupActions.toYaml(group.displayName(), group.id)"))
         assertTrue(dispatch.contains("R.id.action_quick_replace_credentials -> showGroupCredentialSheet("))
         assertTrue(section.contains("if (tabGroupPopup === popup && valid())"))
         assertTrue(section.contains("if (GroupCredentialStore.available(group.id))"))
