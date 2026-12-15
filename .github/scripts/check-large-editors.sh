@@ -11,7 +11,7 @@ assert (sys.argv[1] in field.get("text", "")) == (sys.argv[2] == "present"), "Un
 }
 wait_for_editor_default() {
   local first_line
-  IFS= read -r first_line < NekoBox/app/src/main/assets/built-in-templates/conversion.txt
+  IFS= read -r first_line < NekoBox/app/src/main/assets/built-in-templates/filter.txt
   for ((attempt=0; attempt<12; attempt++)); do
     if assert_editor_draft "$first_line" present 2>/dev/null; then return; fi
   done
@@ -67,19 +67,24 @@ printf 'Returned from Config through the original Hosts editor to the imported p
 tap_view content-desc 'Navigation menu'
 tap_view text 'Built-in templates'
 wait_for_templates_screen 'selecting the navigation menu item'
+ui_dump | python3 -c '
+import sys, xml.etree.ElementTree as ET
+labels = {n.get("text") for n in ET.parse(sys.stdin).iter("node")}
+assert not labels.intersection({"Configuration Template", "Conversion Script"}), "Removed conversion entries are still visible"
+'
 tap_view content-desc 'Navigation menu'
 wait_for_view text 'Smart routing' >/dev/null
 "${adb_cmd[@]}" shell input keyevent 4
-tap_view text 'Conversion Script'
+tap_view text 'Custom filter'
 wait_for_view content-desc 'Template actions' enabled >/dev/null
 tap_view content-desc 'Clear draft'
 tap_view resource-id "$pkg:id/large_editor_input"
 "${adb_cmd[@]}" shell input text 'TemplateSmokeFixture'
 wait_for_view text 'TemplateSmokeFixture' >/dev/null
 tap_view content-desc 'Save'
-wait_for_templates_screen 'saving the edited conversion script'
+wait_for_templates_screen 'saving the edited custom filter'
 
-tap_view text 'Conversion Script'
+tap_view text 'Custom filter'
 wait_for_view text 'TemplateSmokeFixture' >/dev/null
 tap_view content-desc 'Template actions'
 wait_for_view content-desc 'Upload' enabled >/dev/null
@@ -87,14 +92,14 @@ tap_view content-desc 'Reset'
 wait_for_view content-desc 'Template actions' enabled >/dev/null
 wait_for_editor_default
 tap_view content-desc 'Close editor'
-tap_view text 'Conversion Script'
+tap_view text 'Custom filter'
 wait_for_view text 'TemplateSmokeFixture' >/dev/null
 tap_view content-desc 'Template actions'
 tap_view content-desc 'Reset'
 wait_for_editor_default
 tap_view content-desc 'Save'
 wait_for_templates_screen 'saving the restored default'
-tap_view text 'Conversion Script'
+tap_view text 'Custom filter'
 wait_for_editor_default
 tap_view content-desc 'Close editor'
 tap_view content-desc 'Navigation menu'
