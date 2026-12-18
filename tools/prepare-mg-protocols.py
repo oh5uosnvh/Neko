@@ -22,7 +22,7 @@ FILES = [
      "36e5015cde5955a8c2e51ef6752d6045fab7ace435a71c97e712761e6d035196"),
     ("Neko-oppa/oppa/outbound.go",
      "e717764fdc3344eb4aeea15f6a596a6eaf3917a78ef6f885b680ed7d9254dae0",
-     "01d42952e0f8c94099d74107fbcec6e6d9d6175d971eec433c428350685ee40d"),
+     "5c7e38b838e725167ad8d0d2d44c57ace0deb4198d5582a59e184ce9ae5c752f"),
     ("Neko-oppa/oppa/outbound_test.go",
      "00ab697400cd17722ff935e6d33aeff334add80892df119e1dd7e7ed1f0205f8",
      "00ab697400cd17722ff935e6d33aeff334add80892df119e1dd7e7ed1f0205f8"),
@@ -34,7 +34,7 @@ FILES = [
      "d7e3ef62bba7572c78f3f3ced11968b17fae720bb6bb107bfbb619266758bc6f"),
     ("protocols/x365/outbound.go",
      "f41b4757aefc35b31d9b1c78b7f6a225724141a742d0473eb095604df5c03dbb",
-     "cd4cfd5aeecba735a0e8ac0d5204d1b1d4b4f39bc8a96b94e4fe4b3edfe935e2"),
+     "b14f8ec9c708c56c5af9fb774821e68e49a840c9be8a7dc1b287fa86b411e5c6"),
     ("protocols/x365/outbound_test.go",
      "69e14854f69089cfa5cf86918ea1873edf134976a42009001d18649d7d078d13",
      "69e14854f69089cfa5cf86918ea1873edf134976a42009001d18649d7d078d13"),
@@ -74,12 +74,6 @@ EDITS = {
         (6, 7, ""),
         (59, 59,
          '\tpool       *warmPool\n'),
-        (73, 74,
-         '\ttlsConfig, err := tls.NewSTDClient(ctx, options.Server, *options.TLS)\n'),
-        (82, 83,
-         '\t\tstdConfig, _ := tlsConfig.Config()\n'),
-        (97, 98,
-         '\t\tif stdConfig, _ := tlsConfig.Config(); stdConfig != nil {\n'),
         (120, 121,
          '\tif options.PreConnect < 0 || options.PreConnect > 64 {\n'
          '\t\treturn nil, E.New("Oppa pre_connect must be in 0..64")\n'
@@ -105,6 +99,8 @@ EDITS = {
          '\tif options.UUID == "" {\n'
          '\t\treturn nil, E.New("x365: empty credential")\n'
          '\t}\n'),
+        (95, 96,
+         '\t\tob.tlsConfig, err = tls.NewClient(ctx, logger, options.Server, common.PtrValueOrDefault(options.TLS))\n'),
         (122, 123,
          '\t\traw := conn\n'
          '\t\tconn, err = tls.ClientHandshake(ctx, raw, h.tlsConfig)\n'),

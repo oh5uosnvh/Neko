@@ -15,6 +15,7 @@ type VLESSUser struct {
 }
 
 type VLESSOutboundOptions struct {
+	Encryption string `json:"encryption,omitempty"`
 	DialerOptions
 	ServerOptions
 	UUID    string      `json:"uuid"`

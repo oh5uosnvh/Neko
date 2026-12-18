@@ -16,6 +16,7 @@ type TrojanUser struct {
 }
 
 type TrojanOutboundOptions struct {
+	Mpw string `json:"mpw,omitempty"`
 	DialerOptions
 	ServerOptions
 	Password string      `json:"password"`
