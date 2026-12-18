@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,8 +27,8 @@ type reuseHandler struct {
 	opens       atomic.Uint32
 }
 
-func (*reuseHandler) PrepareConnection(string, M.Socksaddr, M.Socksaddr) error {
-	return nil
+func (*reuseHandler) JudgeFlow(uint8, netip.AddrPort, netip.AddrPort, []byte) tun.FlowVerdict {
+	return tun.FlowVerdict{Action: tun.ActionAccept}
 }
 
 func (h *reuseHandler) NewConnectionEx(_ context.Context, c net.Conn, _, _ M.Socksaddr, _ N.CloseHandlerFunc) {
