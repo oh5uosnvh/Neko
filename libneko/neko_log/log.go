@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	"github.com/matsuridayo/libneko/neko_common"
 	"github.com/matsuridayo/libneko/syscallw"
@@ -18,8 +19,39 @@ var TruncateOnStart = true
 var NB4AGuiLogWriter io.Writer
 var MaxLogFiles = 3
 
+var (
+	setupMu           sync.Mutex
+	logWriterPtr      atomic.Pointer[logWriter]
+	logWriterDisabled atomic.Bool
+)
+
+// GetLogWriter returns the initialized log writer safely across goroutines.
+func GetLogWriter() *logWriter {
+	if w := logWriterPtr.Load(); w != nil {
+		return w
+	}
+	setupMu.Lock()
+	defer setupMu.Unlock()
+	return LogWriter
+}
+
+// SetLogWriterDisable updates the log disable flag safely across goroutines.
+func SetLogWriterDisable(disabled bool) {
+	setupMu.Lock()
+	LogWriterDisable = disabled
+	logWriterDisabled.Store(disabled)
+	setupMu.Unlock()
+}
+
+func isLogWriterDisabled() bool {
+	return logWriterDisabled.Load()
+}
+
 func SetupLog(maxSize int, path string) (err error) {
+	setupMu.Lock()
+	defer setupMu.Unlock()
 	if LogWriter != nil {
+		logWriterPtr.Store(LogWriter)
 		return
 	}
 	if maxSize <= 0 {
@@ -27,38 +59,58 @@ func SetupLog(maxSize int, path string) (err error) {
 	}
 
 	redirectStderr := false
-	var f *os.File
-	f, err = os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0644)
+	var (
+		f        *os.File
+		lockFile *os.File
+	)
+	if path != "" {
+		if lf, lockErr := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0600); lockErr == nil {
+			lockFile = lf
+		}
+	}
+	unlockStartup := func() {}
+	if TruncateOnStart && lockFile != nil {
+		lockFd := int(lockFile.Fd())
+		_ = syscallw.Flock(lockFd, syscallw.LOCK_EX)
+		unlockStartup = func() {
+			_ = syscallw.Flock(lockFd, syscallw.LOCK_UN)
+		}
+	}
+	f, err = os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0600)
 	if err == nil {
-		fd := int(f.Fd())
 		if TruncateOnStart {
-			_ = syscallw.Flock(fd, syscallw.LOCK_EX)
-			if size, seekErr := f.Seek(0, io.SeekEnd); seekErr == nil && size > int64(maxSize) {
-				_, _ = f.Seek(-int64(maxSize), io.SeekEnd)
-				oldBytes, readErr := io.ReadAll(f)
-				if readErr == nil {
-					if runtime.GOOS == "windows" {
-						_ = f.Close()
-						_ = os.Remove(path)
-						f, err = os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0644)
-						if err == nil {
-							fd = int(f.Fd())
-						}
-					} else {
-						err = f.Truncate(0)
-						if err == nil {
-							_, _ = f.Seek(0, io.SeekStart)
-						}
-					}
-					if err == nil {
-						_, err = f.Write(oldBytes)
+			if lockFile == nil {
+				fd := int(f.Fd())
+				_ = syscallw.Flock(fd, syscallw.LOCK_EX)
+				unlockStartup = func() {
+					if f != nil {
+						_ = syscallw.Flock(int(f.Fd()), syscallw.LOCK_UN)
 					}
 				}
 			}
-			if f != nil {
-				_ = syscallw.Flock(fd, syscallw.LOCK_UN)
+			if size, seekErr := f.Seek(0, io.SeekEnd); seekErr == nil && size > int64(maxSize) {
+				if _, seekBackErr := f.Seek(-int64(maxSize), io.SeekEnd); seekBackErr == nil {
+					oldBytes, readErr := io.ReadAll(io.LimitReader(f, int64(maxSize)))
+					if readErr == nil {
+						if runtime.GOOS == "windows" {
+							_ = f.Close()
+							_ = os.Remove(path)
+							f, err = os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0600)
+						} else {
+							err = f.Truncate(0)
+							if err == nil {
+								_, err = f.Seek(0, io.SeekStart)
+							}
+						}
+						if err == nil {
+							_, err = f.Write(oldBytes)
+						}
+					}
+				}
 			}
 		}
+		unlockStartup()
+		unlockStartup = func() {}
 		if err == nil && neko_common.RunMode == neko_common.RunMode_NekoBoxForAndroid {
 			// redirect stderr
 			if int(f.Fd()) != int(os.Stderr.Fd()) {
@@ -67,31 +119,38 @@ func SetupLog(maxSize int, path string) (err error) {
 			redirectStderr = true
 		}
 	}
+	unlockStartup()
 
 	if err != nil {
 		if f != nil {
 			_ = f.Close()
+		}
+		if lockFile != nil {
+			_ = lockFile.Close()
 		}
 		err = fmt.Errorf("error open log: %v", err)
 		log.Println(err)
 		return err
 	}
 
-	LogWriter = &logWriter{
+	lw := &logWriter{
 		path:           path,
 		maxSize:        int64(maxSize),
 		maxFiles:       MaxLogFiles,
 		file:           f,
+		lockFile:       lockFile,
 		redirectStderr: redirectStderr,
 	}
 	if neko_common.RunMode == neko_common.RunMode_NekoBoxForAndroid {
-		LogWriter.writers = []io.Writer{NB4AGuiLogWriter, f}
+		lw.writers = []io.Writer{NB4AGuiLogWriter, f}
 	} else {
-		LogWriter.writers = []io.Writer{os.Stdout, f}
+		lw.writers = []io.Writer{os.Stdout, f}
 	}
+	LogWriter = lw
+	logWriterPtr.Store(lw)
 	// setup std log
 	log.SetFlags(log.LstdFlags | log.LUTC)
-	log.SetOutput(LogWriter)
+	log.SetOutput(lw)
 
 	return
 }
@@ -141,7 +200,7 @@ func (w *logWriter) ensureActiveFileLocked() error {
 		}
 		// Another process rotated or replaced w.path: reopen the current path.
 		oldFile := w.file
-		file, err := os.OpenFile(w.path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0644)
+		file, err := os.OpenFile(w.path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0600)
 		if err != nil {
 			return err
 		}
@@ -151,7 +210,7 @@ func (w *logWriter) ensureActiveFileLocked() error {
 		_ = oldFile.Close()
 		return nil
 	}
-	file, err := os.OpenFile(w.path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0644)
+	file, err := os.OpenFile(w.path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0600)
 	if err != nil {
 		return err
 	}
@@ -169,7 +228,7 @@ func (w *logWriter) Write(p []byte) (int, error) {
 	if w.closed {
 		return 0, os.ErrClosed
 	}
-	if LogWriterDisable {
+	if isLogWriterDisabled() {
 		return len(p), nil
 	}
 
@@ -298,7 +357,7 @@ func (w *logWriter) rotateLocked() error {
 			return err
 		}
 	}
-	file, err := os.OpenFile(w.path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0644)
+	file, err := os.OpenFile(w.path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0600)
 	if err != nil {
 		return err
 	}
@@ -326,6 +385,15 @@ func (w *logWriter) Truncate() {
 	}
 	_ = w.file.Truncate(0)
 	_, _ = w.file.Seek(0, io.SeekStart)
+	if w.path != "" {
+		limit := w.maxFiles
+		if MaxLogFiles > limit {
+			limit = MaxLogFiles
+		}
+		for i := 1; i <= limit; i++ {
+			_ = os.Remove(fmt.Sprintf("%s.%d", w.path, i))
+		}
+	}
 }
 
 func (w *logWriter) Close() error {

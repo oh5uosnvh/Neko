@@ -49,9 +49,9 @@ func TestPlatformTunConsumesDetachedFDAndRetainsOptions(t *testing.T) {
 	intfBox = platform
 	prefix := netip.MustParsePrefix("198.18.0.1/30")
 	opts := tun.Options{MTU: 1400, Inet4Address: []netip.Prefix{prefix}}
-	w := new(boxPlatformInterfaceWrapper)
+	w := newBoxPlatformInterfaceWrapper(true)
 	// A socket is deliberately not a TUN: querying its kernel interface name must fail and close both descriptors.
-	if dev, err := w.OpenTun(&opts, option.TunPlatformOptions{}); dev != nil || err == nil {
+	if dev, err := w.OpenInterface(&opts, option.TunPlatformOptions{}); dev != nil || err == nil {
 		t.Fatalf("invalid fd accepted: %v, %v", dev, err)
 	}
 	if platform.wire.MTU != 1400 || len(platform.wire.Inet4Address) != 1 || platform.wire.Inet4Address[0] != prefix {
@@ -73,7 +73,7 @@ func TestPlatformProcessInfoForPackageRouting(t *testing.T) {
 	p := &testPlatform{uid: 1234}
 	intfBox, useProcfs = p, false
 	src, dst := netip.MustParseAddrPort("[2001:db8::1]:42"), netip.MustParseAddrPort("[2001:db8::2]:53")
-	w := new(boxPlatformInterfaceWrapper)
+	w := newBoxPlatformInterfaceWrapper(true)
 	info, err := w.FindProcessInfo(context.Background(), "udp6", src, dst)
 	if err != nil || info.UserId != 1234 || info.PackageName != "fixture.app" || p.ownerProtocol != syscall.IPPROTO_UDP {
 		t.Fatalf("owner: %+v %v protocol=%d", info, err, p.ownerProtocol)

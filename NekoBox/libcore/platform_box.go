@@ -23,6 +23,7 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	"golang.org/x/sys/unix"
+	"github.com/sagernet/sing-box/common/process"
 )
 
 var boxPlatformInterfaceInstance adapter.PlatformInterface = newBoxPlatformInterfaceWrapper(false)
@@ -200,6 +201,33 @@ func (w *boxPlatformInterfaceWrapper) UsePlatformConnectionOwnerFinder() bool {
 	return true
 }
 
+func (w *boxPlatformInterfaceWrapper) FindProcessInfo(ctx context.Context, network string, source, destination netip.AddrPort) (*process.Info, error) {
+	uid, err := w.ownerUID(ctx, network, source, destination)
+	if err != nil { return nil, err }
+	names, err := intfBox.PackageNameByUid(uid)
+	if err != nil { names = "" }
+	return &process.Info{UserId: uid, PackageName: names}, nil
+}
+
+func (w *boxPlatformInterfaceWrapper) ownerUID(ctx context.Context, network string, source, destination netip.AddrPort) (int32, error) {
+	if useProcfs {
+		uid := procfs.ResolveSocketByProcSearch(network, source, destination)
+		if uid < 0 { return -1, E.New("procfs: not found") }
+		return uid, nil
+	}
+	if intfBox == nil { return -1, errors.New("platform interface is nil") }
+	protocol := int32(syscall.IPPROTO_TCP)
+	switch network {
+	case "udp", "udp4", "udp6": protocol = syscall.IPPROTO_UDP
+	case "tcp", "tcp4", "tcp6":
+	default: return -1, E.New("unknown network: ", network)
+	}
+	uid, err := intfBox.FindConnectionOwner(protocol, source.Addr().String(), int32(source.Port()), destination.Addr().String(), int32(destination.Port()))
+	if err != nil { return -1, err }
+	if uid < 0 { return -1, E.New("android: connection owner not found") }
+	return uid, nil
+}
+
 func (w *boxPlatformInterfaceWrapper) FindConnectionOwner(request *adapter.FindConnectionOwnerRequest) (*adapter.ConnectionOwner, error) {
 	source, err := netip.ParseAddrPort(net.JoinHostPort(request.SourceAddress, strconv.Itoa(int(request.SourcePort))))
 	if err != nil {
@@ -220,6 +248,7 @@ func (w *boxPlatformInterfaceWrapper) FindConnectionOwner(request *adapter.FindC
 			return nil, errors.New("platform interface is nil")
 		}
 		var err error
+		if intfBox == nil { return nil, errors.New("platform interface is nil") }
 		uid, err = intfBox.FindConnectionOwner(request.IpProtocol, request.SourceAddress, request.SourcePort, request.DestinationAddress, request.DestinationPort)
 		if err != nil {
 			return nil, err
@@ -344,7 +373,7 @@ func (w *boxPlatformLogWriterWrapper) WriteMessage(level sblog.Level, message st
 	if !strings.HasSuffix(cleaned, "\n") {
 		cleaned += "\n"
 	}
-	if lw := neko_log.GetLogWriter(); lw != nil {
+	if lw := neko_log.LogWriter; lw != nil {
 		_, _ = lw.Write([]byte(cleaned))
 	}
 }

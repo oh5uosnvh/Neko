@@ -23,11 +23,11 @@ func TestLegacyDNSBindsDefaultOutboundAndPreservesIndependentStrategies(t *testi
 		t.Fatal(err)
 	}
 	remote := parsed.DNS.Servers[0].Options.(*option.RemoteHTTPSDNSServerOptions)
-	if !remote.Legacy || remote.Detour != "proxy" || remote.DomainResolver.Server != "bootstrap" || remote.DomainResolver.Strategy != option.DomainStrategy(constant.DomainStrategyIPv4Only) || remote.LegacyStrategy != option.DomainStrategy(constant.DomainStrategyPreferIPv6) || remote.LegacyClientSubnet != netip.MustParsePrefix("192.0.2.0/24") {
+	if !remote.LegacyDNSDialer || remote.Detour != "proxy" || remote.DomainResolver.Server != "bootstrap" || remote.DomainResolver.Strategy != option.DomainStrategy(constant.DomainStrategyIPv4Only) || remote.LegacyDNSDialerStrategy != option.DomainStrategy(constant.DomainStrategyPreferIPv6) || remote.LegacyDNSDialerClientSubnet != netip.MustParsePrefix("192.0.2.0/24") {
 		t.Fatalf("legacy settings: %+v", remote)
 	}
 	typed := parsed.DNS.Servers[1].Options.(*option.RemoteDNSServerOptions)
-	if typed.Legacy || typed.Detour != "" {
+	if typed.LegacyDNSDialer || typed.Detour != "" {
 		t.Fatal("typed sibling inherited legacy detour", typed)
 	}
 }
