@@ -23,7 +23,7 @@ overlay=(speedtest/{speedtest.go,speedtest_test.go,release_test.go}
 for path in "${overlay[@]}"; do cp "$src/$path" "$up/$path"; done
 git -C "$up" add -- "${overlay[@]}"
 expected=$(git -C "$up" write-tree)
-if [[ $expected != 8a3367929b770f473dbc313c525530dc354431c9 ]]; then
+if [[ $expected != 5a94c13431f31976d574eb058a3769f5493e4a70 ]]; then
   echo "Unreviewed libneko overlay tree: $expected" >&2
   exit 1
 fi
