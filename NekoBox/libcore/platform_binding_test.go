@@ -75,7 +75,7 @@ func TestPlatformProcessInfoForPackageRouting(t *testing.T) {
 	src, dst := netip.MustParseAddrPort("[2001:db8::1]:42"), netip.MustParseAddrPort("[2001:db8::2]:53")
 	w := newBoxPlatformInterfaceWrapper(true)
 	info, err := w.FindProcessInfo(context.Background(), "udp6", src, dst)
-	if err != nil || info.UserId != 1234 || info.PackageName != "fixture.app" || p.ownerProtocol != syscall.IPPROTO_UDP {
+	if err != nil || info.UserId != 1234 || len(info.AndroidPackageNames) != 1 || info.AndroidPackageNames[0] != "fixture.app" || p.ownerProtocol != syscall.IPPROTO_UDP {
 		t.Fatalf("owner: %+v %v protocol=%d", info, err, p.ownerProtocol)
 	}
 	p.uid = -1
