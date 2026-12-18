@@ -2,11 +2,14 @@ package group
 
 import (
 	"context"
+	"io"
 	"net"
+	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/interrupt"
+	"github.com/sagernet/sing-box/common/urltest"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/nekoutils"
@@ -24,21 +27,21 @@ func RegisterSelector(registry *outbound.Registry) {
 }
 
 var (
-	_ adapter.OutboundGroup             = (*Selector)(nil)
-	_ adapter.ConnectionHandlerEx       = (*Selector)(nil)
-	_ adapter.PacketConnectionHandlerEx = (*Selector)(nil)
+	_ adapter.OutboundGroup = (*Selector)(nil)
+	_ adapter.Referrer      = (*Selector)(nil)
 )
 
 type Selector struct {
 	outbound.Adapter
 	ctx                          context.Context
 	outbound                     adapter.OutboundManager
-	connection                   adapter.ConnectionManager
 	logger                       logger.ContextLogger
 	tags                         []string
 	defaultTag                   string
 	outbounds                    map[string]adapter.Outbound
 	selected                     common.TypedValue[adapter.Outbound]
+	history                      *urltest.HistoryStorage
+	selectionMu                  sync.Mutex
 	interruptGroup               *interrupt.Group
 	interruptExternalConnections bool
 }
@@ -48,16 +51,24 @@ func NewSelector(ctx context.Context, router adapter.Router, logger log.ContextL
 		Adapter:                      outbound.NewAdapter(C.TypeSelector, tag, nil, options.Outbounds),
 		ctx:                          ctx,
 		outbound:                     service.FromContext[adapter.OutboundManager](ctx),
-		connection:                   service.FromContext[adapter.ConnectionManager](ctx),
 		logger:                       logger,
 		tags:                         options.Outbounds,
 		defaultTag:                   options.Default,
 		outbounds:                    make(map[string]adapter.Outbound),
+		history:                      service.PtrFromContext[urltest.HistoryStorage](ctx),
 		interruptGroup:               interrupt.NewGroup(),
 		interruptExternalConnections: options.InterruptExistConnections,
 	}
 	if len(outbound.tags) == 0 {
 		return nil, E.New("missing tags")
+	}
+	tagSet := make(map[string]struct{}, len(outbound.tags))
+	for _, tag := range outbound.tags {
+		_, loaded := tagSet[tag]
+		if loaded {
+			return nil, E.New("duplicate tag: ", tag)
+		}
+		tagSet[tag] = struct{}{}
 	}
 	return outbound, nil
 }
@@ -70,7 +81,10 @@ func (s *Selector) Network() []string {
 	return selected.Network()
 }
 
-func (s *Selector) Start() error {
+func (s *Selector) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if stage != adapter.StartStateStart {
+		return nil
+	}
 	for i, tag := range s.tags {
 		detour, loaded := s.outbound.Outbound(tag)
 		if !loaded {
@@ -106,16 +120,38 @@ func (s *Selector) Start() error {
 	return nil
 }
 
-func (s *Selector) Now() string {
-	selected := s.selected.Load()
-	if selected == nil {
-		return s.tags[0]
-	}
-	return selected.Tag()
-}
-
 func (s *Selector) All() []string {
 	return s.tags
+}
+
+func (s *Selector) Selected(network string) adapter.Outbound {
+	return s.selected.Load()
+}
+
+func (s *Selector) AttachConnection(closer io.Closer) func() {
+	s.selectionMu.Lock()
+	defer s.selectionMu.Unlock()
+	return s.interruptGroup.Add(closer, true)
+}
+
+// AttachSelectedConnection checks the hop resolved by the router under the
+// same lock used to publish a new selection. A late registration must not
+// leave an old outbound attached to the new connection group.
+func (s *Selector) AttachSelectedConnection(next adapter.Outbound, closer io.Closer) (func(), bool) {
+	s.selectionMu.Lock()
+	defer s.selectionMu.Unlock()
+	if s.interruptExternalConnections && s.selected.Load() != next {
+		return nil, false
+	}
+	return s.interruptGroup.Add(closer, true), true
+}
+
+func (s *Selector) References() ([]string, []string) {
+	selected := s.selected.Load()
+	if selected == nil {
+		return s.tags[:1], nil
+	}
+	return []string{selected.Tag()}, nil
 }
 
 func (s *Selector) SelectOutbound(tag string) bool {
@@ -123,9 +159,17 @@ func (s *Selector) SelectOutbound(tag string) bool {
 	if !loaded {
 		return false
 	}
+	s.selectionMu.Lock()
 	if s.selected.Swap(detour) == detour {
+		s.selectionMu.Unlock()
 		return true
 	}
+	// Publish the new connection group with the selected outbound. Cache I/O
+	// and closing the previous group must never interrupt newly attached flows.
+	old := s.interruptGroup
+	s.interruptGroup = interrupt.NewGroup()
+	s.selectionMu.Unlock()
+	old.Interrupt(s.interruptExternalConnections)
 	if s.Tag() != "" {
 		cacheFile := service.FromContext[adapter.CacheFile](s.ctx)
 		if cacheFile != nil {
@@ -135,52 +179,74 @@ func (s *Selector) SelectOutbound(tag string) bool {
 			}
 		}
 	}
-	s.interruptGroup.Interrupt(s.interruptExternalConnections)
-	if nekoutils.Selector_OnProxySelected != nil {
-		nekoutils.Selector_OnProxySelected(s.Tag(), tag)
+	if s.history != nil {
+		s.history.NotifyUpdated()
+	}
+	if onSelected := nekoutils.Selector_OnProxySelected; onSelected != nil {
+		onSelected(s.Tag(), tag)
 	}
 	return true
 }
 
+type cancelDial func()
+
+func (c cancelDial) Close() error { c(); return nil }
+
+// Attach the pending handshake before releasing the selection lock.
+func (s *Selector) beginDial(ctx context.Context) (adapter.Outbound, *interrupt.Group, context.Context, func()) {
+	s.selectionMu.Lock()
+	defer s.selectionMu.Unlock()
+	group := s.interruptGroup
+	dialCtx, cancel := context.WithCancel(ctx)
+	remove := group.Add(cancelDial(cancel), interrupt.IsExternalConnectionFromContext(ctx))
+	return s.selected.Load(), group, dialCtx, func() { remove(); cancel() }
+}
+
 func (s *Selector) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
-	conn, err := s.selected.Load().DialContext(ctx, network, destination)
+	selected, group, dialCtx, finish := s.beginDial(ctx)
+	defer finish()
+	conn, err := selected.DialContext(dialCtx, network, destination)
 	if err != nil {
 		return nil, err
 	}
-	return s.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
+	external := interrupt.IsExternalConnectionFromContext(ctx)
+	s.selectionMu.Lock()
+	if group != s.interruptGroup && (!external || s.interruptExternalConnections) {
+		s.selectionMu.Unlock()
+		_ = conn.Close()
+		return nil, net.ErrClosed
+	}
+	defer s.selectionMu.Unlock()
+	return group.NewConn(conn, external), nil
 }
 
 func (s *Selector) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	conn, err := s.selected.Load().ListenPacket(ctx, destination)
+	selected, group, dialCtx, finish := s.beginDial(ctx)
+	defer finish()
+	conn, err := selected.ListenPacket(dialCtx, destination)
 	if err != nil {
 		return nil, err
 	}
-	return s.interruptGroup.NewPacketConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
+	external := interrupt.IsExternalConnectionFromContext(ctx)
+	s.selectionMu.Lock()
+	if group != s.interruptGroup && (!external || s.interruptExternalConnections) {
+		s.selectionMu.Unlock()
+		_ = conn.Close()
+		return nil, net.ErrClosed
+	}
+	defer s.selectionMu.Unlock()
+	return group.NewPacketConn(conn, external), nil
 }
 
-func (s *Selector) NewConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
-	ctx = interrupt.ContextWithIsExternalConnection(ctx)
-	selected := s.selected.Load()
-	if outboundHandler, isHandler := selected.(adapter.ConnectionHandlerEx); isHandler {
-		outboundHandler.NewConnectionEx(ctx, conn, metadata, onClose)
-	} else {
-		s.connection.NewConnection(ctx, selected, conn, metadata, onClose)
+func RealTag(detour adapter.Outbound, network string) string {
+	for {
+		group, isGroup := detour.(adapter.OutboundGroup)
+		if !isGroup {
+			return detour.Tag()
+		}
+		detour = group.Selected(network)
+		if detour == nil {
+			return ""
+		}
 	}
-}
-
-func (s *Selector) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
-	ctx = interrupt.ContextWithIsExternalConnection(ctx)
-	selected := s.selected.Load()
-	if outboundHandler, isHandler := selected.(adapter.PacketConnectionHandlerEx); isHandler {
-		outboundHandler.NewPacketConnectionEx(ctx, conn, metadata, onClose)
-	} else {
-		s.connection.NewPacketConnection(ctx, selected, conn, metadata, onClose)
-	}
-}
-
-func RealTag(detour adapter.Outbound) string {
-	if group, isGroup := detour.(adapter.OutboundGroup); isGroup {
-		return group.Now()
-	}
-	return detour.Tag()
 }

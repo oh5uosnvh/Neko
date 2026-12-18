@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -84,6 +85,8 @@ type VlessOption struct {
 	SkipCertVerify    bool              `proxy:"skip-cert-verify,omitempty"`
 	NameCertVerify    string            `proxy:"name-cert-verify,omitempty"`
 	Fingerprint       string            `proxy:"fingerprint,omitempty"`
+	CustomCA          string            `proxy:"custom-ca,omitempty"`
+	CustomCAOnly      bool              `proxy:"-"`
 	Certificate       string            `proxy:"certificate,omitempty"`
 	PrivateKey        string            `proxy:"private-key,omitempty"`
 	ServerName        string            `proxy:"servername,omitempty"`
@@ -148,6 +151,7 @@ type XHTTPDownloadSettings struct {
 	SkipCertVerify    *bool             `proxy:"skip-cert-verify,omitempty"`
 	NameCertVerify    *string           `proxy:"name-cert-verify,omitempty"`
 	Fingerprint       *string           `proxy:"fingerprint,omitempty"`
+	CustomCA          *string           `proxy:"custom-ca,omitempty"`
 	Certificate       *string           `proxy:"certificate,omitempty"`
 	PrivateKey        *string           `proxy:"private-key,omitempty"`
 	ServerName        *string           `proxy:"servername,omitempty"`
@@ -190,6 +194,8 @@ func (v *Vless) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
 					SkipCertVerify:    v.option.SkipCertVerify,
 					NameCertVerify:    v.option.NameCertVerify,
 					FingerPrint:       v.option.Fingerprint,
+					CustomCA:          v.option.CustomCA,
+					CustomCAOnly:      v.option.CustomCAOnly,
 					Certificate:       v.option.Certificate,
 					PrivateKey:        v.option.PrivateKey,
 					ClientFingerprint: v.option.ClientFingerprint,
@@ -211,6 +217,8 @@ func (v *Vless) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
 					},
 					Fingerprint:    v.option.Fingerprint,
 					NameCertVerify: v.option.NameCertVerify,
+					CustomCA:       v.option.CustomCA,
+					CustomCAOnly:   v.option.CustomCAOnly,
 					Certificate:    v.option.Certificate,
 					PrivateKey:     v.option.PrivateKey,
 				})
@@ -314,6 +322,8 @@ func (v *Vless) streamTLSConn(ctx context.Context, conn net.Conn, isH2 bool) (ne
 			SkipCertVerify:    v.option.SkipCertVerify,
 			NameCertVerify:    v.option.NameCertVerify,
 			FingerPrint:       v.option.Fingerprint,
+			CustomCA:          v.option.CustomCA,
+			CustomCAOnly:      v.option.CustomCAOnly,
 			Certificate:       v.option.Certificate,
 			PrivateKey:        v.option.PrivateKey,
 			ClientFingerprint: v.option.ClientFingerprint,
@@ -462,6 +472,11 @@ func parseVlessAddr(metadata *C.Metadata, xudp bool) *vless.DstAddr {
 }
 
 func NewVless(option VlessOption) (*Vless, error) {
+	if customCA := strings.TrimSpace(option.CustomCA); customCA != "" {
+		if !x509.NewCertPool().AppendCertsFromPEM([]byte(customCA)) {
+			return nil, errors.New("failed to parse custom CA certificate PEM")
+		}
+	}
 	var addons *vless.Addons
 	if len(option.Flow) >= 16 {
 		option.Flow = option.Flow[:16]
@@ -473,10 +488,16 @@ func NewVless(option VlessOption) (*Vless, error) {
 		}
 	}
 
-	switch option.PacketEncoding {
+	switch strings.ToLower(strings.TrimSpace(option.PacketEncoding)) {
+	case "none":
+		option.PacketAddr = false
+		option.XUDP = false
 	case "packetaddr", "packet":
 		option.PacketAddr = true
 		option.XUDP = false
+	case "xudp":
+		option.XUDP = true
+		option.PacketAddr = false
 	default: // https://github.com/XTLS/Xray-core/pull/1567#issuecomment-1407305458
 		if !option.PacketAddr {
 			option.XUDP = true
@@ -591,6 +612,8 @@ func NewVless(option VlessOption) (*Vless, error) {
 				SkipCertVerify:    option.SkipCertVerify,
 				NameCertVerify:    option.NameCertVerify,
 				FingerPrint:       option.Fingerprint,
+				CustomCA:          option.CustomCA,
+				CustomCAOnly:      option.CustomCAOnly,
 				Certificate:       option.Certificate,
 				PrivateKey:        option.PrivateKey,
 				ClientFingerprint: option.ClientFingerprint,
@@ -688,6 +711,8 @@ func NewVless(option VlessOption) (*Vless, error) {
 						SkipCertVerify:    v.option.SkipCertVerify,
 						NameCertVerify:    v.option.NameCertVerify,
 						FingerPrint:       v.option.Fingerprint,
+						CustomCA:          v.option.CustomCA,
+						CustomCAOnly:      v.option.CustomCAOnly,
 						Certificate:       v.option.Certificate,
 						PrivateKey:        v.option.PrivateKey,
 						ClientFingerprint: v.option.ClientFingerprint,
@@ -738,6 +763,12 @@ func NewVless(option VlessOption) (*Vless, error) {
 			downloadSkipCertVerify := lo.FromPtrOr(ds.SkipCertVerify, v.option.SkipCertVerify)
 			downloadNameCertVerify := lo.FromPtrOr(ds.NameCertVerify, v.option.NameCertVerify)
 			downloadFingerprint := lo.FromPtrOr(ds.Fingerprint, v.option.Fingerprint)
+			downloadCustomCA := lo.FromPtrOr(ds.CustomCA, v.option.CustomCA)
+			if trimmedCA := strings.TrimSpace(downloadCustomCA); trimmedCA != "" {
+				if !x509.NewCertPool().AppendCertsFromPEM([]byte(trimmedCA)) {
+					return nil, errors.New("failed to parse custom CA certificate PEM")
+				}
+			}
 			downloadCertificate := lo.FromPtrOr(ds.Certificate, v.option.Certificate)
 			downloadPrivateKey := lo.FromPtrOr(ds.PrivateKey, v.option.PrivateKey)
 			downloadServerName := lo.FromPtrOr(ds.ServerName, v.option.ServerName)
@@ -853,6 +884,8 @@ func NewVless(option VlessOption) (*Vless, error) {
 								SkipCertVerify:    downloadSkipCertVerify,
 								NameCertVerify:    downloadNameCertVerify,
 								FingerPrint:       downloadFingerprint,
+								CustomCA:          downloadCustomCA,
+								CustomCAOnly:      v.option.CustomCAOnly,
 								Certificate:       downloadCertificate,
 								PrivateKey:        downloadPrivateKey,
 								ClientFingerprint: downloadClientFingerprint,
@@ -884,6 +917,8 @@ func NewVless(option VlessOption) (*Vless, error) {
 							SkipCertVerify:    downloadSkipCertVerify,
 							NameCertVerify:    downloadNameCertVerify,
 							FingerPrint:       downloadFingerprint,
+							CustomCA:          downloadCustomCA,
+							CustomCAOnly:      v.option.CustomCAOnly,
 							Certificate:       downloadCertificate,
 							PrivateKey:        downloadPrivateKey,
 							ClientFingerprint: downloadClientFingerprint,

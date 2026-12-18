@@ -7,9 +7,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
@@ -24,52 +28,226 @@ func (s *Server) checkAndDownloadExternalUI() {
 	if s.externalUI == "" {
 		return
 	}
-	entries, err := os.ReadDir(s.externalUI)
+	// Fallback check for Android relative paths: if s.externalUI doesn't exist, check common fallback paths
+	if _, err := os.Stat(s.externalUI); err != nil {
+		fallbacks := []string{
+			"metacubexd",
+			"../files/metacubexd",
+			"yacd",
+			"../files/yacd",
+		}
+		for _, fb := range fallbacks {
+			if fi, err := os.Stat(fb); err == nil && fi.IsDir() {
+				s.externalUI = fb
+				break
+			}
+		}
+	}
+	entries, err := filemanager.ReadDir(s.ctx, s.externalUI)
 	if err != nil {
-		os.MkdirAll(s.externalUI, 0o755)
+		filemanager.MkdirAll(s.ctx, s.externalUI, 0o755)
 	}
 	if len(entries) == 0 {
-		err = s.downloadExternalUI()
-		if err != nil {
-			s.logger.Error("download external ui error: ", err)
-		}
+		s.logger.Warn("external ui folder empty at: ", s.externalUI)
 	}
 }
 
-func (s *Server) downloadExternalUI() error {
-	var downloadURL string
-	if s.externalUIDownloadURL != "" {
-		downloadURL = s.externalUIDownloadURL
-	} else {
-		downloadURL = "https://github.com/MetaCubeX/Yacd-meta/archive/gh-pages.zip"
+// resolveBuiltInPanelDir locates an extracted built-in dashboard directory (`metacubexd` or `yacd`)
+// adjacent to `externalUI` (e.g. `<filesDir>/metacubexd` and `<filesDir>/yacd`) so both panels can
+// be served simultaneously on isolated routes without restarting the core or colliding on `/ui/` SW scope.
+func resolveBuiltInPanelDir(externalUI string, panelName string) string {
+	if panelName == "" || strings.ContainsAny(panelName, `/\`) || panelName == "." || panelName == ".." {
+		return ""
 	}
+	var candidates []string
+	if trimmed := strings.TrimSpace(externalUI); trimmed != "" {
+		cleaned := filepath.Clean(trimmed)
+		if filepath.Base(cleaned) == panelName {
+			candidates = append(candidates, cleaned)
+		}
+		if parent := filepath.Dir(cleaned); parent != "" {
+			candidates = append(candidates, filepath.Join(parent, panelName))
+		}
+	}
+	candidates = append(candidates, panelName, filepath.Join("../files", panelName))
+	for _, candidate := range candidates {
+		if fi, err := os.Stat(candidate); err == nil && fi.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
+const maxExternalUIRedirects = 5
+
+var externalUIDownloadTimeout = 2 * time.Minute
+
+func isDisallowedExternalUIIP(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if !addr.IsValid() ||
+		!addr.IsGlobalUnicast() ||
+		addr.IsPrivate() ||
+		addr.IsLoopback() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() {
+		return true
+	}
+	if addr.Is4() {
+		b := addr.As4()
+		// Block RFC 6598 CGNAT (100.64.0.0/10) and RFC 2544 / FakeIP (198.18.0.0/15).
+		if b[0] == 100 && (b[1]&0xC0) == 64 {
+			return true
+		}
+		if b[0] == 198 && (b[1] == 18 || b[1] == 19) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateExternalUIDownloadURL(rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" || trimmed != rawURL {
+		return E.New("invalid external_ui_download_url")
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] <= 0x20 || trimmed[i] == 0x7f {
+			return E.New("invalid control characters in external_ui_download_url")
+		}
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed == nil {
+		return E.New("invalid external_ui_download_url: ", err)
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") {
+		return E.New("external_ui_download_url must use https")
+	}
+	if parsed.User != nil {
+		return E.New("external_ui_download_url must not contain userinfo credentials")
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if host == "" {
+		return E.New("external_ui_download_url missing host")
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return E.New("external_ui_download_url host is not allowed: ", host)
+	}
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		if isDisallowedExternalUIIP(ip) {
+			return E.New("external_ui_download_url IP is not publicly routable: ", host)
+		}
+	}
+	return nil
+}
+
+func (s *Server) downloadExternalUI() error {
+	s.externalUIMu.Lock()
+	defer s.externalUIMu.Unlock()
+
+	targetDir := filepath.Clean(strings.TrimSpace(s.externalUI))
+	if targetDir == "" || targetDir == "." || targetDir == string(os.PathSeparator) {
+		return E.New("invalid external UI destination directory: ", s.externalUI)
+	}
+
+	// WHY: Never silently pull a hardcoded third-party Yacd archive when external_ui_download_url
+	// is unset — doing so overwrites NekoPro's bundled offline metacubexd directory in place.
+	downloadURL := strings.TrimSpace(s.externalUIDownloadURL)
+	if downloadURL == "" {
+		return E.New("external_ui_download_url is not configured; bundled offline dashboard is managed by the app")
+	}
+	if s.externalUITestHTTPClient == nil {
+		if err := validateExternalUIDownloadURL(downloadURL); err != nil {
+			return err
+		}
+	}
+
 	var detour adapter.Outbound
 	if s.externalUIDownloadDetour != "" {
+		if s.outbound == nil {
+			return E.New("outbound manager unavailable for detour: ", s.externalUIDownloadDetour)
+		}
 		outbound, loaded := s.outbound.Outbound(s.externalUIDownloadDetour)
 		if !loaded {
 			return E.New("detour outbound not found: ", s.externalUIDownloadDetour)
 		}
 		detour = outbound
-	} else {
-		outbound := s.outbound.Default()
-		detour = outbound
+	} else if s.outbound != nil {
+		detour = s.outbound.Default()
 	}
-	s.logger.Info("downloading external ui using outbound/", detour.Type(), "[", detour.Tag(), "]")
-	httpClient := &http.Client{
-		Transport: &http.Transport{
-			ForceAttemptHTTP2:   true,
-			TLSHandshakeTimeout: C.TCPTimeout,
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				return detour.DialContext(ctx, network, M.ParseSocksaddr(addr))
-			},
-			TLSClientConfig: &tls.Config{
-				Time:    ntp.TimeFuncFromContext(s.ctx),
-				RootCAs: adapter.RootPoolFromContext(s.ctx),
-			},
-		},
+	if detour != nil && s.logger != nil {
+		s.logger.Info("downloading external ui using outbound/", detour.Type(), "[", detour.Tag(), "]")
 	}
-	defer httpClient.CloseIdleConnections()
-	response, err := httpClient.Get(downloadURL)
+
+	baseCtx := s.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	downloadCtx, cancel := context.WithTimeout(baseCtx, externalUIDownloadTimeout)
+	defer cancel()
+
+	rawDialer := &net.Dialer{Timeout: C.TCPTimeout}
+	dialFn := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, splitErr := net.SplitHostPort(addr)
+		if splitErr != nil {
+			return nil, splitErr
+		}
+		if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+			if isDisallowedExternalUIIP(ip) {
+				return nil, E.New("refusing external UI connection to non-public IP: ", ip.String())
+			}
+			return rawDialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		}
+		resolved, lookupErr := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		for _, ip := range resolved {
+			if !isDisallowedExternalUIIP(ip) {
+				return rawDialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			}
+		}
+		return nil, E.New("external UI host resolved only to non-public IPs: ", host)
+	}
+	if detour != nil {
+		dialFn = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dest := M.ParseSocksaddr(addr)
+			if dest.IsIP() && isDisallowedExternalUIIP(dest.Addr) {
+				return nil, E.New("refusing external UI detour connection to non-public IP: ", dest.Addr.String())
+			}
+			return detour.DialContext(ctx, network, dest)
+		}
+	}
+	httpClient := s.externalUITestHTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{
+			Timeout: externalUIDownloadTimeout,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= maxExternalUIRedirects {
+					return E.New("external UI download exceeded maximum redirects")
+				}
+				return validateExternalUIDownloadURL(req.URL.String())
+			},
+			Transport: &http.Transport{
+				ForceAttemptHTTP2:     true,
+				TLSHandshakeTimeout:   C.TCPTimeout,
+				ResponseHeaderTimeout: C.TCPTimeout,
+				DialContext:           dialFn,
+				TLSClientConfig: &tls.Config{
+					Time:    ntp.TimeFuncFromContext(baseCtx),
+					RootCAs: adapter.RootPoolFromContext(baseCtx),
+				},
+			},
+		}
+		defer httpClient.CloseIdleConnections()
+	}
+
+	request, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return err
+	}
+	response, err := httpClient.Do(request)
 	if err != nil {
 		return err
 	}
@@ -77,76 +255,199 @@ func (s *Server) downloadExternalUI() error {
 	if response.StatusCode != http.StatusOK {
 		return E.New("download external ui failed: ", response.Status)
 	}
-	err = s.downloadZIP(response.Body, s.externalUI)
-	if err != nil {
-		removeAllInDirectory(s.externalUI)
+	if response.ContentLength > maxExternalUICompressedBytes {
+		return E.New("external UI archive exceeds compressed size limit")
 	}
-	return err
+
+	resolvedTargetDir := filemanager.BasePath(baseCtx, targetDir)
+	parentDir := filepath.Dir(resolvedTargetDir)
+	if err := filemanager.MkdirAll(baseCtx, parentDir, 0o755); err != nil {
+		return err
+	}
+	stageDir, err := os.MkdirTemp(parentDir, "."+filepath.Base(resolvedTargetDir)+".stage-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = filemanager.RemoveAll(baseCtx, stageDir)
+	}()
+
+	if err := s.downloadZIP(io.LimitReader(response.Body, maxExternalUICompressedBytes+1), stageDir); err != nil {
+		return err
+	}
+	entries, err := filemanager.ReadDir(baseCtx, stageDir)
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return E.New("external UI archive contained no files")
+	}
+	return swapExternalUIDirectory(baseCtx, stageDir, resolvedTargetDir)
 }
 
+func swapExternalUIDirectory(ctx context.Context, stageDir string, targetDir string) error {
+	if _, statErr := filemanager.Stat(ctx, targetDir); os.IsNotExist(statErr) {
+		return filemanager.Rename(ctx, stageDir, targetDir)
+	}
+	backupDir := targetDir + ".bak." + strconv.Itoa(os.Getpid())
+	_ = filemanager.RemoveAll(ctx, backupDir)
+	if err := filemanager.Rename(ctx, targetDir, backupDir); err != nil {
+		return err
+	}
+	if err := filemanager.Rename(ctx, stageDir, targetDir); err != nil {
+		_ = filemanager.Rename(ctx, backupDir, targetDir)
+		return err
+	}
+	_ = filemanager.RemoveAll(ctx, backupDir)
+	return nil
+}
+
+const (
+	maxExternalUICompressedBytes int64 = 128 << 20
+	maxExternalUIFileBytes       int64 = 64 << 20
+	maxExternalUITotalBytes      int64 = 128 << 20
+	maxExternalUIZipEntries            = 4096
+)
+
 func (s *Server) downloadZIP(body io.Reader, output string) error {
-	tempFile, err := filemanager.CreateTemp(s.ctx, "external-ui.zip")
+	baseCtx := s.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	targetRoot := output
+	if strings.TrimSpace(targetRoot) == "" {
+		targetRoot = s.externalUI
+	}
+	baseDir := filepath.Clean(targetRoot)
+	if baseDir == "" || baseDir == "." || baseDir == string(os.PathSeparator) {
+		return E.New("invalid external UI destination directory: ", targetRoot)
+	}
+	baseDirPrefix := baseDir + string(os.PathSeparator)
+
+	tempFile, err := filemanager.CreateTemp(baseCtx, "external-ui.zip")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tempFile.Name())
-	_, err = io.Copy(tempFile, body)
-	tempFile.Close()
+	defer filemanager.Remove(baseCtx, tempFile.Name())
+	copiedCompressed, err := io.Copy(tempFile, io.LimitReader(body, maxExternalUICompressedBytes+1))
+	closeErr := tempFile.Close()
 	if err != nil {
 		return err
 	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if copiedCompressed > maxExternalUICompressedBytes {
+		return E.New("external UI archive exceeds compressed size limit")
+	}
+
 	reader, err := zip.OpenReader(tempFile.Name())
 	if err != nil {
 		return err
 	}
 	defer reader.Close()
+	if len(reader.File) > maxExternalUIZipEntries {
+		return E.New("external UI archive contains too many entries: ", len(reader.File))
+	}
+
 	trimDir := zipIsInSingleDirectory(reader.File)
+	var totalExtracted int64
 	for _, file := range reader.File {
+		// WHY: Reject symlinks before directory checks so a crafted archive cannot
+		// plant a directory symlink inside externalUI and write subsequent files outside baseDir.
+		if file.Mode()&os.ModeSymlink != 0 {
+			return E.New("symlink entry is not allowed in external UI archive: ", file.Name)
+		}
+		normalizedName := strings.ReplaceAll(file.Name, "\\", "/")
+		rawSegments := strings.Split(normalizedName, "/")
+		for _, seg := range rawSegments {
+			if seg == ".." {
+				return E.New("path traversal entry in external UI archive: ", file.Name)
+			}
+		}
 		if file.FileInfo().IsDir() {
 			continue
 		}
-		pathElements := strings.Split(file.Name, "/")
-		if trimDir {
+		pathElements := rawSegments
+		if trimDir && len(pathElements) > 0 {
 			pathElements = pathElements[1:]
 		}
-		saveDirectory := output
-		if len(pathElements) > 1 {
-			saveDirectory = filepath.Join(saveDirectory, filepath.Join(pathElements[:len(pathElements)-1]...))
+		cleanElements := make([]string, 0, len(pathElements))
+		for _, elem := range pathElements {
+			if elem != "" && elem != "." {
+				cleanElements = append(cleanElements, elem)
+			}
 		}
-		err = os.MkdirAll(saveDirectory, 0o755)
+		if len(cleanElements) == 0 {
+			continue
+		}
+
+		targetPath := filepath.Clean(filepath.Join(append([]string{baseDir}, cleanElements...)...))
+		if !strings.HasPrefix(targetPath, baseDirPrefix) {
+			return E.New("illegal file path in external UI archive: ", file.Name)
+		}
+		if file.UncompressedSize64 > uint64(maxExternalUIFileBytes) {
+			return E.New("external UI entry exceeds file size limit: ", file.Name)
+		}
+
+		remainingTotal := maxExternalUITotalBytes - totalExtracted
+		if remainingTotal <= 0 {
+			return E.New("external UI archive exceeds cumulative extraction limit")
+		}
+		entryLimit := min(maxExternalUIFileBytes, remainingTotal)
+
+		saveDirectory := filepath.Dir(targetPath)
+		if !strings.HasPrefix(saveDirectory+string(os.PathSeparator), baseDirPrefix) {
+			return E.New("illegal directory path in external UI archive: ", file.Name)
+		}
+		err = filemanager.MkdirAll(baseCtx, saveDirectory, 0o755)
 		if err != nil {
 			return err
 		}
-		savePath := filepath.Join(saveDirectory, pathElements[len(pathElements)-1])
-		err = downloadZIPEntry(s.ctx, file, savePath)
+		written, err := downloadZIPEntryBounded(baseCtx, file, targetPath, entryLimit)
 		if err != nil {
 			return err
 		}
+		totalExtracted += written
 	}
 	return nil
 }
 
-func downloadZIPEntry(ctx context.Context, zipFile *zip.File, savePath string) error {
+func downloadZIPEntryBounded(ctx context.Context, zipFile *zip.File, savePath string, maxBytes int64) (int64, error) {
 	saveFile, err := filemanager.Create(ctx, savePath)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	defer saveFile.Close()
 	reader, err := zipFile.Open()
 	if err != nil {
-		return err
+		_ = saveFile.Close()
+		_ = filemanager.Remove(ctx, savePath)
+		return 0, err
 	}
-	defer reader.Close()
-	return common.Error(io.Copy(saveFile, reader))
+	written, copyErr := io.Copy(saveFile, io.LimitReader(reader, maxBytes+1))
+	closeErr := common.Close(reader, saveFile)
+	if copyErr != nil {
+		_ = filemanager.Remove(ctx, savePath)
+		return 0, copyErr
+	}
+	if closeErr != nil {
+		_ = filemanager.Remove(ctx, savePath)
+		return 0, closeErr
+	}
+	if written > maxBytes {
+		_ = filemanager.Remove(ctx, savePath)
+		return 0, E.New("external UI entry exceeds extraction byte limit: ", zipFile.Name)
+	}
+	return written, nil
 }
 
-func removeAllInDirectory(directory string) {
-	dirEntries, err := os.ReadDir(directory)
+func removeAllInDirectory(ctx context.Context, directory string) {
+	dirEntries, err := filemanager.ReadDir(ctx, directory)
 	if err != nil {
 		return
 	}
 	for _, dirEntry := range dirEntries {
-		os.RemoveAll(filepath.Join(directory, dirEntry.Name()))
+		filemanager.RemoveAll(ctx, filepath.Join(directory, dirEntry.Name()))
 	}
 }
 
@@ -156,8 +457,9 @@ func zipIsInSingleDirectory(files []*zip.File) bool {
 		if file.FileInfo().IsDir() {
 			continue
 		}
-		pathElements := strings.Split(file.Name, "/")
-		if len(pathElements) == 0 {
+		normalizedName := strings.ReplaceAll(file.Name, "\\", "/")
+		pathElements := strings.Split(normalizedName, "/")
+		if len(pathElements) < 2 || pathElements[0] == "" || pathElements[0] == "." {
 			return false
 		}
 		if singleDirectory == "" {
@@ -166,5 +468,5 @@ func zipIsInSingleDirectory(files []*zip.File) bool {
 			return false
 		}
 	}
-	return true
+	return singleDirectory != ""
 }

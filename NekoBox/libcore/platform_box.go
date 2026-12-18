@@ -10,31 +10,48 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/matsuridayo/libneko/neko_log"
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/process"
-	C "github.com/sagernet/sing-box/constant"
-	"github.com/sagernet/sing-box/experimental/libbox/platform"
 	sblog "github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
-	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
-	N "github.com/sagernet/sing/common/network"
 	"golang.org/x/sys/unix"
 )
 
-var _ platform.Interface = (*boxPlatformInterfaceWrapper)(nil)
+var boxPlatformInterfaceInstance adapter.PlatformInterface = newBoxPlatformInterfaceWrapper(false)
 
-type boxPlatformInterfaceWrapper struct{ monitor interfaceMonitor }
+type boxPlatformInterfaceWrapper struct {
+	mu             sync.RWMutex
+	forTest        bool
+	networkManager adapter.NetworkManager
+	monitor        interfaceMonitorStub
+}
 
-func (w *boxPlatformInterfaceWrapper) Initialize(manager adapter.NetworkManager) error {
-	w.monitor.refresh = manager.UpdateInterfaces
+func newBoxPlatformInterfaceWrapper(forTest bool) *boxPlatformInterfaceWrapper {
+	return &boxPlatformInterfaceWrapper{forTest: forTest}
+}
+
+func (w *boxPlatformInterfaceWrapper) Initialize(networkManager adapter.NetworkManager) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.forTest && w.networkManager != nil {
+		return nil
+	}
+	w.networkManager = networkManager
 	return nil
+}
+
+func (w *boxPlatformInterfaceWrapper) NetworkManager() adapter.NetworkManager {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.networkManager
 }
 
 func (w *boxPlatformInterfaceWrapper) UsePlatformAutoDetectInterfaceControl() bool {
@@ -54,6 +71,9 @@ func (w *boxPlatformInterfaceWrapper) AutoDetectInterfaceControl(fd int) error {
 		return nil
 	}
 	// bg process call VPNService
+	if intfBox == nil {
+		return errors.New("platform interface is nil")
+	}
 	return intfBox.AutoDetectInterfaceControl(int32(fd))
 }
 
@@ -61,101 +81,94 @@ func isAbsentProtectSocketError(err error) bool {
 	return errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED)
 }
 
-func (w *boxPlatformInterfaceWrapper) OpenTun(options *tun.Options, platformOptions option.TunPlatformOptions) (tun.Tun, error) {
+func dupFDCloexec(fd int) (int, error) {
+	for {
+		dupFd, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+		if err == unix.EINTR {
+			continue
+		}
+		return dupFd, err
+	}
+}
+
+func (w *boxPlatformInterfaceWrapper) UsePlatformInterface() bool {
+	return true
+}
+
+func (w *boxPlatformInterfaceWrapper) OpenInterface(options *tun.Options, platformOptions option.TunPlatformOptions) (tun.Tun, error) {
 	if len(options.IncludeUID) > 0 || len(options.ExcludeUID) > 0 {
 		return nil, E.New("android: unsupported uid options")
 	}
 	if len(options.IncludeAndroidUser) > 0 {
 		return nil, E.New("android: unsupported android_user option")
 	}
-	// InterfaceFinder, InterfaceMonitor and Logger are runtime handles, not Android options.
-	wire := *options
-	wire.InterfaceMonitor, wire.InterfaceFinder, wire.Logger = nil, nil, nil
-	a, err := json.Marshal(wire)
-	if err != nil {
-		return nil, fmt.Errorf("encode tun options: %w", err)
+	if intfBox == nil {
+		return nil, errors.New("platform interface is nil")
 	}
-	b, err := json.Marshal(platformOptions)
-	if err != nil {
-		return nil, fmt.Errorf("encode tun platform options: %w", err)
-	}
-	tunFd, err := intfBox.OpenTun(string(a), string(b))
+	a, _ := json.Marshal(options)
+	b, _ := json.Marshal(platformOptions)
+	clients := new(TunClientAddresses)
+	tunFd, err := intfBox.OpenTun(string(a), string(b), clients)
 	if err != nil {
 		return nil, fmt.Errorf("intfBox.OpenTun: %v", err)
 	}
-	dupFd, err := unix.FcntlInt(uintptr(tunFd), unix.F_DUPFD_CLOEXEC, 3)
-	syscall.Close(int(tunFd))
+	dupFd, err := dupFDCloexec(int(tunFd))
+	_ = syscall.Close(int(tunFd))
 	if err != nil {
-		return nil, fmt.Errorf("syscall.Dup: %v", err)
+		return nil, fmt.Errorf("dup tun fd: %v", err)
 	}
-	options.FileDescriptor = int(dupFd)
+	options.FileDescriptor = dupFd
 	tunDev, err := tun.New(*options)
 	if err != nil {
-		syscall.Close(dupFd)
+		_ = syscall.Close(dupFd)
 		return nil, err
 	}
-	name, err := tunDev.Name()
-	if err != nil {
-		_ = tunDev.Close()
-		return nil, fmt.Errorf("query tun interface name: %w", err)
+	if !w.forTest {
+		w.monitor.setClientAddresses(clients.hosts)
 	}
-	options.Name = name
-	w.monitor.RegisterMyInterface(name)
 	return tunDev, nil
 }
 
+func (w *boxPlatformInterfaceWrapper) ProcessPlatformOptions(options option.TunPlatformOptions) error {
+	return nil
+}
+
+func (w *boxPlatformInterfaceWrapper) UsePlatformDefaultInterfaceMonitor() bool {
+	return true
+}
+
 func (w *boxPlatformInterfaceWrapper) CreateDefaultInterfaceMonitor(l logger.Logger) tun.DefaultInterfaceMonitor {
-	w.monitor.logger = l
 	return &w.monitor
 }
 
-func (w *boxPlatformInterfaceWrapper) Interfaces() ([]adapter.NetworkInterface, error) {
-	// Android's connectivity callback supplies the underlying interface even on
-	// systems that restrict NETLINK_ROUTE and thus net.Interfaces().
-	known := w.monitor.DefaultInterface()
-	interfaces, err := net.Interfaces()
-	if err != nil && known == nil {
-		return nil, err
-	}
-	var result []adapter.NetworkInterface
-	for _, iif := range interfaces {
-		entry, err := control.InterfaceFromNet(iif)
-		if err != nil {
-			if known != nil && known.Index == iif.Index {
-				continue
-			}
-			return nil, err
-		}
-		if known != nil && known.Index == entry.Index {
-			known = nil
-		}
-		result = append(result, adapter.NetworkInterface{Interface: entry, Type: C.InterfaceTypeOther})
-	}
-	if known != nil {
-		result = append(result, adapter.NetworkInterface{Interface: *known, Type: C.InterfaceTypeOther})
-	}
-	return result, nil
+func (w *boxPlatformInterfaceWrapper) UsePlatformNetworkInterfaces() bool {
+	return false
+}
+
+func (w *boxPlatformInterfaceWrapper) NetworkInterfaces() ([]adapter.NetworkInterface, error) {
+	return nil, errors.New("not implemented")
 }
 
 func (w *boxPlatformInterfaceWrapper) UnderNetworkExtension() bool {
 	return false
 }
 
-func (w *boxPlatformInterfaceWrapper) IncludeAllNetworks() bool {
+func (w *boxPlatformInterfaceWrapper) NetworkExtensionIncludeAllNetworks() bool {
 	return false
 }
 
 func (w *boxPlatformInterfaceWrapper) ClearDNSCache() {
 }
 
-// No platform-supplied replacement for the system CA pool; starifly falls back to x509.SystemCertPool.
-func (w *boxPlatformInterfaceWrapper) SystemCertificates() []string { return nil }
+func (w *boxPlatformInterfaceWrapper) RequestPermissionForWIFIState() error {
+	return nil
+}
 
-func (w *boxPlatformInterfaceWrapper) ReadWIFIState() adapter.WIFIState {
+func (w *boxPlatformInterfaceWrapper) ReadWIFIState(ctx context.Context) adapter.WIFIState {
 	if intfBox == nil {
 		return adapter.WIFIState{}
 	}
-	state := strings.SplitN(intfBox.WIFIState(), ",", 2)
+	state := strings.Split(intfBox.WIFIState(), ",")
 	if len(state) < 2 {
 		return adapter.WIFIState{}
 	}
@@ -165,36 +178,128 @@ func (w *boxPlatformInterfaceWrapper) ReadWIFIState() adapter.WIFIState {
 	}
 }
 
-func (w *boxPlatformInterfaceWrapper) FindProcessInfo(_ context.Context, network string, source, destination netip.AddrPort) (*process.Info, error) {
-	network = N.NetworkName(network)
+func (w *boxPlatformInterfaceWrapper) UsePlatformConnectionOwnerFinder() bool {
+	return true
+}
+
+func (w *boxPlatformInterfaceWrapper) FindConnectionOwner(request *adapter.FindConnectionOwnerRequest) (*adapter.ConnectionOwner, error) {
+	source, err := netip.ParseAddrPort(net.JoinHostPort(request.SourceAddress, strconv.Itoa(int(request.SourcePort))))
+	if err != nil {
+		return nil, err
+	}
+	destination, err := netip.ParseAddrPort(net.JoinHostPort(request.DestinationAddress, strconv.Itoa(int(request.DestinationPort))))
+	if err != nil {
+		return nil, err
+	}
 	var uid int32
 	if useProcfs {
-		uid = procfs.ResolveSocketByProcSearch(network, source, destination)
-		if uid < 0 {
+		uid = procfs.ResolveSocketByProcSearch(networkFromProtocol(request.IpProtocol), source, destination)
+		if uid == -1 {
 			return nil, E.New("procfs: not found")
 		}
 	} else {
-		protocol := int32(syscall.IPPROTO_TCP)
-		if network == "udp" {
-			protocol = int32(syscall.IPPROTO_UDP)
-		} else if network != "tcp" {
-			return nil, E.New("unknown network: ", network)
+		if intfBox == nil {
+			return nil, errors.New("platform interface is nil")
 		}
 		var err error
-		uid, err = intfBox.FindConnectionOwner(protocol, source.Addr().String(), int32(source.Port()), destination.Addr().String(), int32(destination.Port()))
+		uid, err = intfBox.FindConnectionOwner(request.IpProtocol, request.SourceAddress, request.SourcePort, request.DestinationAddress, request.DestinationPort)
 		if err != nil {
 			return nil, err
 		}
+		// ConnectivityManager returns INVALID_UID when there is no owner.
+		if uid < 0 {
+			return nil, E.New("android: connection owner not found")
+		}
 	}
-	if uid < 0 {
-		return nil, E.New("Android connection owner not found")
+	var packageNames []string
+	if intfBox != nil {
+		if names, err := intfBox.PackageNameByUid(uid); err == nil {
+			packageNames = strings.Fields(names)
+		}
 	}
-	packageName, _ := intfBox.PackageNameByUid(uid)
-	return &process.Info{UserId: uid, PackageName: packageName}, nil
+	return &adapter.ConnectionOwner{
+		UserId:              uid,
+		AndroidPackageNames: packageNames,
+	}, nil
 }
 
-func (w *boxPlatformInterfaceWrapper) SendNotification(*platform.Notification) error {
+func networkFromProtocol(protocol int32) string {
+	switch protocol {
+	case syscall.IPPROTO_TCP:
+		return "tcp"
+	case syscall.IPPROTO_UDP:
+		return "udp"
+	default:
+		return "tcp"
+	}
+}
+
+func (w *boxPlatformInterfaceWrapper) UsePlatformWIFIMonitor() bool {
+	return true
+}
+
+func (w *boxPlatformInterfaceWrapper) UsePlatformNotification() bool {
+	return false
+}
+
+func (w *boxPlatformInterfaceWrapper) SendNotification(notification *adapter.Notification) error {
+	return nil
+}
+
+func (w *boxPlatformInterfaceWrapper) CancelNotification(identifier string, typeID int32) error {
+	return nil
+}
+
+func (w *boxPlatformInterfaceWrapper) MyInterfaceAddress() []netip.Addr {
+	return w.monitor.clientAddresses()
+}
+
+func (w *boxPlatformInterfaceWrapper) UsePlatformNeighborResolver() bool {
+	return false
+}
+
+func (w *boxPlatformInterfaceWrapper) StartNeighborMonitor(listener adapter.NeighborUpdateListener) error {
 	return os.ErrInvalid
+}
+
+func (w *boxPlatformInterfaceWrapper) CloseNeighborMonitor(listener adapter.NeighborUpdateListener) error {
+	return os.ErrInvalid
+}
+
+func (w *boxPlatformInterfaceWrapper) UsePlatformShell() bool {
+	return false
+}
+
+func (w *boxPlatformInterfaceWrapper) CheckPlatformShell() error {
+	return os.ErrInvalid
+}
+
+func (w *boxPlatformInterfaceWrapper) OpenShellSession(user *adapter.PlatformUser, command string, env []string, term string, rows int32, cols int32) (adapter.ShellSession, error) {
+	return nil, os.ErrInvalid
+}
+
+func (w *boxPlatformInterfaceWrapper) LookupUser(username string) (*adapter.PlatformUser, error) {
+	return nil, os.ErrInvalid
+}
+
+func (w *boxPlatformInterfaceWrapper) LookupSFTPServer() (string, error) {
+	return "", os.ErrInvalid
+}
+
+func (w *boxPlatformInterfaceWrapper) ReadSystemSSHHostKey() ([]byte, error) {
+	return nil, os.ErrInvalid
+}
+
+func (w *boxPlatformInterfaceWrapper) TailscaleHostname() string {
+	return ""
+}
+
+func (w *boxPlatformInterfaceWrapper) UsePlatformBridge() bool {
+	return false
+}
+
+func (w *boxPlatformInterfaceWrapper) CreateBridge(options adapter.BridgeOptions) (adapter.BridgeSession, error) {
+	return nil, os.ErrInvalid
 }
 
 // io.Writer
@@ -216,14 +321,14 @@ type boxPlatformLogWriterWrapper struct {
 
 var boxPlatformLogWriter sblog.PlatformWriter = &boxPlatformLogWriterWrapper{}
 
-func (w *boxPlatformLogWriterWrapper) DisableColors() bool { return true }
-
 func (w *boxPlatformLogWriterWrapper) WriteMessage(level sblog.Level, message string) {
 	cleaned := stripAnsiEscapeCodes(message)
 	if !strings.HasSuffix(cleaned, "\n") {
 		cleaned += "\n"
 	}
-	_, _ = neko_log.LogWriter.Write([]byte(cleaned))
+	if lw := neko_log.GetLogWriter(); lw != nil {
+		_, _ = lw.Write([]byte(cleaned))
+	}
 }
 
 // stripAnsiEscapeCodes removes VT100/ANSI CSI escape sequences (e.g. "\x1b[38;5;193m", "\x1b[0m")
@@ -251,3 +356,5 @@ func stripAnsiEscapeCodes(input string) string {
 	}
 	return out.String()
 }
+
+func (w *boxPlatformInterfaceWrapper) UnderAppStore() bool { return false }

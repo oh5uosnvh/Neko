@@ -17,7 +17,6 @@ import (
 	"github.com/matsuridayo/libneko/protect_server"
 	"github.com/matsuridayo/libneko/speedtest"
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/experimental/libbox/platform"
 	"github.com/sagernet/sing-box/experimental/v2rayapi"
 	"github.com/sagernet/sing-box/protocol/group"
 
@@ -133,7 +132,7 @@ func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *Box
 		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(),
 	)
 	ctx = service.ContextWithDefaultRegistry(ctx)
-	service.MustRegister[platform.Interface](ctx, &boxPlatformInterfaceWrapper{})
+	service.MustRegister[adapter.PlatformInterface](ctx, newBoxPlatformInterfaceWrapper(false))
 
 	// parse options
 	options, err := decodeLegacyDNSConfig(ctx, config)
@@ -195,7 +194,7 @@ func NewTestSingBoxInstanceCancellable(config string, localTransport LocalDNSTra
 		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(),
 	)
 	ctx = service.ContextWithDefaultRegistry(ctx)
-	service.MustRegister[platform.Interface](ctx, &boxPlatformInterfaceWrapper{})
+	service.MustRegister[adapter.PlatformInterface](ctx, newBoxPlatformInterfaceWrapper(true))
 	options, err := decodeLegacyDNSConfig(ctx, config)
 	if err != nil {
 		cancel()

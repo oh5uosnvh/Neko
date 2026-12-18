@@ -7,12 +7,16 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/tls"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -21,22 +25,38 @@ import (
 	"golang.org/x/net/http2"
 )
 
-var _ adapter.V2RayClientTransport = (*Client)(nil)
+const defaultV2RayHTTPUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+var _ adapter.V2RayMultiplexClientTransport = (*Client)(nil)
 
 type Client struct {
-	ctx        context.Context
-	dialer     N.Dialer
-	serverAddr M.Socksaddr
-	transport  http.RoundTripper
-	http2      bool
-	requestURL url.URL
-	host       []string
-	method     string
-	headers    http.Header
+	ctx           context.Context
+	dialer        N.Dialer
+	serverAddr    M.Socksaddr
+	tlsServerName string
+	transport     common.TypedValue[http.RoundTripper]
+	http2         bool
+	requestURL    url.URL
+	host          []string
+	method        string
+	headers       http.Header
+	closeIdle     atomic.Bool
+}
+
+func formatH2AuthorityHost(rawHost string) string {
+	clean := strings.Trim(strings.TrimSpace(rawHost), "[]")
+	if clean == "" {
+		return ""
+	}
+	if strings.Contains(clean, ":") {
+		return "[" + clean + "]"
+	}
+	return clean
 }
 
 func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, options option.V2RayHTTPOptions, tlsConfig tls.Config) (adapter.V2RayClientTransport, error) {
 	var transport http.RoundTripper
+	var tlsServerName string
 	if tlsConfig == nil {
 		transport = &http.Transport{
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -44,18 +64,16 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 			},
 		}
 	} else {
+		tlsServerName = strings.TrimSpace(tlsConfig.ServerName())
 		if len(tlsConfig.NextProtos()) == 0 {
 			tlsConfig.SetNextProtos([]string{http2.NextProtoTLS})
 		}
+		tlsDialer := tls.NewDialer(dialer, tlsConfig)
 		transport = &http2.Transport{
 			ReadIdleTimeout: time.Duration(options.IdleTimeout),
 			PingTimeout:     time.Duration(options.PingTimeout),
 			DialTLSContext: func(ctx context.Context, network, addr string, cfg *tls.STDConfig) (net.Conn, error) {
-				conn, err := dialer.DialContext(ctx, network, M.ParseSocksaddr(addr))
-				if err != nil {
-					return nil, err
-				}
-				return tls.ClientHandshake(ctx, conn, tlsConfig)
+				return tlsDialer.DialTLSContext(adapter.ContextForMultiplexSession(ctx), M.ParseSocksaddr(addr))
 			},
 		}
 	}
@@ -69,25 +87,38 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		requestURL.Scheme = "https"
 	}
 	requestURL.Host = serverAddr.String()
-	requestURL.Path = options.Path
-	err := sHTTP.URLSetPath(&requestURL, options.Path)
+	pathPart, rawQuery, _ := strings.Cut(options.Path, "?")
+	err := sHTTP.URLSetPath(&requestURL, pathPart)
 	if err != nil {
 		return nil, E.Cause(err, "parse path")
 	}
+	requestURL.RawQuery = rawQuery
 	if !strings.HasPrefix(requestURL.Path, "/") {
 		requestURL.Path = "/" + requestURL.Path
+		if requestURL.RawPath != "" && !strings.HasPrefix(requestURL.RawPath, "/") {
+			requestURL.RawPath = "/" + requestURL.RawPath
+		}
 	}
-	return &Client{
-		ctx:        ctx,
-		dialer:     dialer,
-		serverAddr: serverAddr,
-		requestURL: requestURL,
-		host:       options.Host,
-		method:     options.Method,
-		headers:    options.Headers.Build(),
-		transport:  transport,
-		http2:      tlsConfig != nil,
-	}, nil
+	headers := options.Headers.Build()
+	if headers == nil {
+		headers = make(http.Header)
+	}
+	if headers.Get("User-Agent") == "" {
+		headers.Set("User-Agent", defaultV2RayHTTPUserAgent)
+	}
+	client := &Client{
+		ctx:           ctx,
+		dialer:        dialer,
+		serverAddr:    serverAddr,
+		tlsServerName: tlsServerName,
+		requestURL:    requestURL,
+		host:          options.Host,
+		method:        options.Method,
+		headers:       headers,
+		http2:         tlsConfig != nil,
+	}
+	client.transport.Store(transport)
+	return client, nil
 }
 
 func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
@@ -111,7 +142,11 @@ func (c *Client) dialHTTP(ctx context.Context) (net.Conn, error) {
 	}
 	switch hostLen := len(c.host); hostLen {
 	case 0:
-		request.Host = c.serverAddr.AddrString()
+		if c.serverAddr.IsIPv6() {
+			request.Host = "[" + c.serverAddr.AddrString() + "]"
+		} else {
+			request.Host = c.serverAddr.AddrString()
+		}
 	case 1:
 		request.Host = c.host[0]
 	default:
@@ -121,32 +156,64 @@ func (c *Client) dialHTTP(ctx context.Context) (net.Conn, error) {
 	return NewHTTP1Conn(conn, request), nil
 }
 
+func (c *Client) defaultHTTP2Authority() string {
+	if sniHost := formatH2AuthorityHost(c.tlsServerName); sniHost != "" {
+		return sniHost
+	}
+	if addrHost := formatH2AuthorityHost(c.serverAddr.AddrString()); addrHost != "" {
+		return addrHost
+	}
+	return "www.example.com"
+}
+
 func (c *Client) dialHTTP2(ctx context.Context) (net.Conn, error) {
 	pipeInReader, pipeInWriter := io.Pipe()
+	requestCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	request := &http.Request{
 		Method: c.method,
 		Body:   pipeInReader,
 		URL:    &c.requestURL,
 		Header: c.headers.Clone(),
 	}
-	request = request.WithContext(ctx)
+	request = request.WithContext(requestCtx)
 	switch hostLen := len(c.host); hostLen {
 	case 0:
-		// https://github.com/v2fly/v2ray-core/blob/master/transport/internet/http/config.go#L13
-		request.Host = "www.example.com"
+		request.Host = c.defaultHTTP2Authority()
 	case 1:
 		request.Host = c.host[0]
 	default:
 		request.Host = c.host[rand.Intn(hostLen)]
 	}
-	conn := NewLateHTTPConn(pipeInWriter)
+	conn := NewLateHTTPConn(pipeInWriter, cancel)
+	keepSession := adapter.KeepSessionFromContext(ctx)
+	conn.onClose = func() {
+		if c.closeIdle.Load() && !keepSession {
+			CloseIdleConnections(c.transport.Load())
+		}
+	}
+	handshakeTimeout := C.TCPTimeout
+	if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
+		handshakeTimeout = time.Until(deadline)
+	}
+	var handshakeTimedOut atomic.Bool
+	handshakeTimer := time.AfterFunc(handshakeTimeout, func() {
+		handshakeTimedOut.Store(true)
+		cancel()
+	})
 	go func() {
-		response, err := c.transport.RoundTrip(request)
+		response, err := c.transport.Load().RoundTrip(request)
+		handshakeTimer.Stop()
 		if err != nil {
+			if handshakeTimedOut.Load() {
+				err = os.ErrDeadlineExceeded
+			}
+			pipeInReader.CloseWithError(err)
 			conn.Setup(nil, err)
 		} else if response.StatusCode != 200 {
 			response.Body.Close()
-			conn.Setup(nil, E.New("v2ray-http: unexpected status: ", response.Status))
+			err = E.New("v2ray-http: unexpected status: ", response.Status)
+			pipeInReader.CloseWithError(err)
+			conn.Setup(nil, err)
 		} else {
 			conn.Setup(response.Body, nil)
 		}
@@ -154,7 +221,22 @@ func (c *Client) dialHTTP2(ctx context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
+func (c *Client) MultiplexEnabled() bool {
+	return c.http2
+}
+
+func (c *Client) SetKeepIdleConnections(keep bool) {
+	c.closeIdle.Store(!keep)
+	if !keep {
+		c.CloseIdleConnections()
+	}
+}
+
+func (c *Client) CloseIdleConnections() {
+	CloseIdleConnections(c.transport.Load())
+}
+
 func (c *Client) Close() error {
-	c.transport = ResetTransport(c.transport)
+	c.transport.Store(ResetTransport(c.transport.Load()))
 	return nil
 }

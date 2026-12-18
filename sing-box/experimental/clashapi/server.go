@@ -3,26 +3,32 @@ package clashapi
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/sagernet/cors"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/trafficcontrol"
 	"github.com/sagernet/sing-box/common/urltest"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/experimental"
-	"github.com/sagernet/sing-box/experimental/clashapi/trafficontrol"
+	"github.com/sagernet/sing-box/experimental/clashmode"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
+	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/filemanager"
@@ -37,35 +43,48 @@ func init() {
 	experimental.RegisterClashServerConstructor(NewServer)
 }
 
-var _ adapter.ClashServer = (*Server)(nil)
+var _ adapter.LifecycleService = (*Server)(nil)
 
 type Server struct {
 	ctx            context.Context
+	network        adapter.NetworkManager
 	router         adapter.Router
 	dnsRouter      adapter.DNSRouter
 	outbound       adapter.OutboundManager
 	endpoint       adapter.EndpointManager
 	logger         log.Logger
 	httpServer     *http.Server
-	trafficManager *trafficontrol.Manager
-	urlTestHistory adapter.URLTestHistoryStorage
+	trafficManager *trafficcontrol.Manager
+	urlTestHistory *urltest.HistoryStorage
+	clashMode      *clashmode.Manager
 	logDebug       bool
-
-	mode           string
-	modeList       []string
-	modeUpdateHook chan<- struct{}
 
 	externalController       bool
 	externalUI               string
 	externalUIDownloadURL    string
 	externalUIDownloadDetour string
+	externalUITestHTTPClient *http.Client
+	externalUIMu             sync.Mutex
+	controllerPort           atomic.Pointer[string]
 }
 
-func NewServer(ctx context.Context, logFactory log.ObservableFactory, options option.ClashAPIOptions) (adapter.ClashServer, error) {
-	trafficManager := trafficontrol.NewManager()
+func NewServer(ctx context.Context, logFactory log.ObservableFactory, options option.ClashAPIOptions) (adapter.LifecycleService, error) {
+	trafficManager := service.PtrFromContext[trafficcontrol.Manager](ctx)
+	if trafficManager == nil {
+		return nil, E.New("missing traffic manager")
+	}
+	urlTestHistory := service.PtrFromContext[urltest.HistoryStorage](ctx)
+	if urlTestHistory == nil {
+		return nil, E.New("missing URL test history storage")
+	}
+	clashMode := service.PtrFromContext[clashmode.Manager](ctx)
+	if clashMode == nil {
+		return nil, E.New("missing clash mode manager")
+	}
 	chiRouter := chi.NewRouter()
 	s := &Server{
 		ctx:       ctx,
+		network:   service.FromContext[adapter.NetworkManager](ctx),
 		router:    service.FromContext[adapter.Router](ctx),
 		dnsRouter: service.FromContext[adapter.DNSRouter](ctx),
 		outbound:  service.FromContext[adapter.OutboundManager](ctx),
@@ -76,24 +95,15 @@ func NewServer(ctx context.Context, logFactory log.ObservableFactory, options op
 			Handler: chiRouter,
 		},
 		trafficManager:           trafficManager,
+		urlTestHistory:           urlTestHistory,
+		clashMode:                clashMode,
 		logDebug:                 logFactory.Level() >= log.LevelDebug,
-		modeList:                 options.ModeList,
 		externalController:       options.ExternalController != "",
 		externalUIDownloadURL:    options.ExternalUIDownloadURL,
 		externalUIDownloadDetour: options.ExternalUIDownloadDetour,
 	}
-	s.urlTestHistory = service.FromContext[adapter.URLTestHistoryStorage](ctx)
-	if s.urlTestHistory == nil {
-		s.urlTestHistory = urltest.NewHistoryStorage()
-	}
-	defaultMode := "Rule"
-	if options.DefaultMode != "" {
-		defaultMode = options.DefaultMode
-	}
-	if !common.Contains(s.modeList, defaultMode) {
-		s.modeList = append([]string{defaultMode}, s.modeList...)
-	}
-	s.mode = defaultMode
+	initialPort := extractControllerPort(options.ExternalController)
+	s.controllerPort.Store(&initialPort)
 	//goland:noinspection GoDeprecation
 	//nolint:staticcheck
 	if options.StoreMode || options.StoreSelected || options.StoreFakeIP || options.CacheFile != "" || options.CacheID != "" {
@@ -105,22 +115,27 @@ func NewServer(ctx context.Context, logFactory log.ObservableFactory, options op
 	}
 	cors := cors.New(cors.Options{
 		AllowedOrigins:      allowedOrigins,
-		AllowedMethods:      []string{"GET", "POST", "PUT", "PATCH", "DELETE"},
+		AllowedMethods:      []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"},
 		AllowedHeaders:      []string{"Content-Type", "Authorization"},
 		AllowPrivateNetwork: options.AccessControlAllowPrivateNetwork,
 		MaxAge:              300,
 	})
 	chiRouter.Use(cors.Handler)
 	chiRouter.Group(func(r chi.Router) {
-		r.Use(authentication(options.Secret))
+		r.Use(authenticationWithPortProvider(options.Secret, func() string {
+			if p := s.controllerPort.Load(); p != nil && *p != "" {
+				return *p
+			}
+			return defaultClashControllerPort
+		}))
 		r.Get("/", hello(options.ExternalUI != ""))
-		r.Get("/logs", getLogs(logFactory))
-		r.Get("/traffic", traffic(trafficManager))
+		r.Get("/logs", getLogs(s.ctx, logFactory))
+		r.Get("/traffic", traffic(s.ctx, trafficManager))
 		r.Get("/version", version)
 		r.Mount("/configs", configRouter(s, logFactory))
 		r.Mount("/proxies", proxyRouter(s, s.router))
 		r.Mount("/rules", ruleRouter(s.router))
-		r.Mount("/connections", connectionRouter(s.router, trafficManager))
+		r.Mount("/connections", connectionRouter(s.ctx, s.network, trafficManager))
 		r.Mount("/providers/proxies", proxyProviderRouter())
 		r.Mount("/providers/rules", ruleProviderRouter())
 		r.Mount("/script", scriptRouter())
@@ -132,10 +147,11 @@ func NewServer(ctx context.Context, logFactory log.ObservableFactory, options op
 	})
 	if options.ExternalUI != "" {
 		s.externalUI = filemanager.BasePath(ctx, os.ExpandEnv(options.ExternalUI))
-		chiRouter.Group(func(r chi.Router) {
-			r.Get("/ui", http.RedirectHandler("/ui/", http.StatusMovedPermanently).ServeHTTP)
-			r.Handle("/ui/*", http.StripPrefix("/ui/", http.FileServer(Dir(s.externalUI))))
-		})
+		_, err := filemanager.ReadDir(ctx, s.externalUI)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, E.Cause(err, "read external UI directory")
+		}
+		mountBuiltInPanels(chiRouter, func() string { return s.externalUI })
 	}
 	return s, nil
 }
@@ -144,149 +160,256 @@ func (s *Server) Name() string {
 	return "clash server"
 }
 
-func (s *Server) Start(stage adapter.StartStage) error {
-	switch stage {
-	case adapter.StartStateStart:
-		cacheFile := service.FromContext[adapter.CacheFile](s.ctx)
-		if cacheFile != nil {
-			mode := cacheFile.LoadMode()
-			if common.Any(s.modeList, func(it string) bool {
-				return strings.EqualFold(it, mode)
-			}) {
-				s.mode = mode
-			}
-		}
-	case adapter.StartStateStarted:
-		if s.externalController {
-			s.checkAndDownloadExternalUI()
-			var (
-				listener net.Listener
-				err      error
-			)
-			for i := 0; i < 3; i++ {
-				listener, err = net.Listen("tcp", s.httpServer.Addr)
-				if runtime.GOOS == "android" && errors.Is(err, syscall.EADDRINUSE) {
-					time.Sleep(100 * time.Millisecond)
-					continue
-				}
-				break
-			}
-			if err != nil {
-				return E.Cause(err, "external controller listen error")
-			}
-			s.logger.Info("restful api listening at ", listener.Addr())
-			go func() {
-				err = s.httpServer.Serve(listener)
-				if err != nil && !errors.Is(err, http.ErrServerClosed) {
-					s.logger.Error("external controller serve error: ", err)
-				}
-			}()
-		}
+func (s *Server) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if stage != adapter.StartStateStarted {
+		return nil
 	}
-
+	if s.externalController {
+		s.checkAndDownloadExternalUI()
+		var (
+			listener net.Listener
+			err      error
+		)
+		for range 3 {
+			listener, err = net.Listen(M.NetworkFromNetAddr(N.NetworkTCP, M.ParseSocksaddr(s.httpServer.Addr).Addr), s.httpServer.Addr)
+			if runtime.GOOS == "android" && errors.Is(err, syscall.EADDRINUSE) {
+				time.Sleep(100 * time.Millisecond)
+				continue
+			}
+			break
+		}
+		if err != nil {
+			return E.Cause(err, "external controller listen error")
+		}
+		if _, boundPort, splitErr := net.SplitHostPort(listener.Addr().String()); splitErr == nil && boundPort != "" && boundPort != "0" {
+			s.controllerPort.Store(&boundPort)
+		}
+		scope.Add(s.httpServer.Close)
+		s.logger.Info("restful api listening at ", listener.Addr())
+		go func() {
+			err = s.httpServer.Serve(listener)
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				s.logger.Error("external controller serve error: ", err)
+			}
+		}()
+	}
 	return nil
 }
 
-func (s *Server) Close() error {
-	return common.Close(
-		common.PtrOrNil(s.httpServer),
-		s.trafficManager,
-		s.urlTestHistory,
-	)
+// ClashAuthCookieName is the HttpOnly session cookie injected by Android WebView
+// for same-origin loopback Clash API dashboard authentication without URL secrets.
+const ClashAuthCookieName = "nekopro_clash_auth"
+
+const defaultClashControllerPort = "9090"
+
+func isWebSocketUpgrade(r *http.Request) bool {
+	return r != nil && strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 }
 
-func (s *Server) Mode() string {
-	return s.mode
-}
-
-func (s *Server) ModeList() []string {
-	return s.modeList
-}
-
-func (s *Server) SetModeUpdateHook(hook chan<- struct{}) {
-	s.modeUpdateHook = hook
-}
-
-func (s *Server) SetMode(newMode string) {
-	if !common.Contains(s.modeList, newMode) {
-		newMode = common.Find(s.modeList, func(it string) bool {
-			return strings.EqualFold(it, newMode)
-		})
+func secretsMatch(provided, expected string) bool {
+	if expected == "" || provided == "" {
+		return false
 	}
-	if !common.Contains(s.modeList, newMode) {
-		return
-	}
-	if newMode == s.mode {
-		return
-	}
-	s.mode = newMode
-	if s.modeUpdateHook != nil {
-		select {
-		case s.modeUpdateHook <- struct{}{}:
-		default:
-		}
-	}
-	s.dnsRouter.ClearCache()
-	cacheFile := service.FromContext[adapter.CacheFile](s.ctx)
-	if cacheFile != nil {
-		err := cacheFile.StoreMode(newMode)
-		if err != nil {
-			s.logger.Error(E.Cause(err, "save mode"))
-		}
-	}
-	s.logger.Info("updated mode: ", newMode)
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
-func (s *Server) HistoryStorage() adapter.URLTestHistoryStorage {
-	return s.urlTestHistory
+func extractControllerPort(controllerAddr string) string {
+	trimmed := strings.TrimSpace(controllerAddr)
+	if trimmed == "" {
+		return defaultClashControllerPort
+	}
+	_, port, err := net.SplitHostPort(trimmed)
+	if err != nil || port == "" || port == "0" {
+		return defaultClashControllerPort
+	}
+	return port
 }
 
-func (s *Server) TrafficManager() *trafficontrol.Manager {
-	return s.trafficManager
+func isAllowedLoopbackOrigin(rawURL string, expectedPort string, allowPath bool) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.User != nil {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") {
+		return false
+	}
+	if !allowPath && (parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "") {
+		return false
+	}
+	host := parsed.Hostname()
+	if host != "127.0.0.1" && host != "::1" && !strings.EqualFold(host, "localhost") {
+		return false
+	}
+	port := parsed.Port()
+	if port == "" {
+		port = "80"
+	}
+	return port == expectedPort
 }
 
-func (s *Server) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
-	return trafficontrol.NewTCPTracker(conn, s.trafficManager, metadata, s.outbound, matchedRule, matchOutbound)
-}
+func hasValidSameOriginCookieContext(r *http.Request, controllerPort string) bool {
+	secFetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
+	if secFetchSite != "" && !strings.EqualFold(secFetchSite, "same-origin") {
+		return false
+	}
 
-func (s *Server) RoutedPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) N.PacketConn {
-	return trafficontrol.NewUDPTracker(conn, s.trafficManager, metadata, s.outbound, matchedRule, matchOutbound)
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	referer := strings.TrimSpace(r.Header.Get("Referer"))
+	requireOriginOrReferer := isWebSocketUpgrade(r) || (r.Method != http.MethodGet && r.Method != http.MethodHead)
+
+	if origin != "" {
+		return isAllowedLoopbackOrigin(origin, controllerPort, false)
+	}
+	if referer != "" {
+		return isAllowedLoopbackOrigin(referer, controllerPort, true)
+	}
+	if requireOriginOrReferer {
+		return false
+	}
+	// For GET/HEAD without Origin or Referer, require Sec-Fetch-Site: same-origin so
+	// cross-site top-level navigations or no-referrer requests cannot trigger side-effecting GETs.
+	return strings.EqualFold(secFetchSite, "same-origin")
 }
 
 func authentication(serverSecret string) func(next http.Handler) http.Handler {
+	return authenticationWithPort(serverSecret, defaultClashControllerPort)
+}
+
+func authenticationWithPort(serverSecret string, controllerPort string) func(next http.Handler) http.Handler {
+	if controllerPort == "" {
+		controllerPort = defaultClashControllerPort
+	}
+	return authenticationWithPortProvider(serverSecret, func() string { return controllerPort })
+}
+
+func authenticationWithPortProvider(serverSecret string, portProvider func() string) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
+			controllerPort := defaultClashControllerPort
+			if portProvider != nil {
+				if p := portProvider(); p != "" {
+					controllerPort = p
+				}
+			}
 			if serverSecret == "" {
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			// Browser websocket not support custom header
-			if r.Header.Get("Upgrade") == "websocket" && r.URL.Query().Get("token") != "" {
-				token := r.URL.Query().Get("token")
-				if token != serverSecret {
-					render.Status(r, http.StatusUnauthorized)
-					render.JSON(w, r, ErrUnauthorized)
+			if header := r.Header.Get("Authorization"); header != "" {
+				bearer, token, found := strings.Cut(header, " ")
+				if found && bearer == "Bearer" && secretsMatch(token, serverSecret) {
+					next.ServeHTTP(w, r)
 					return
 				}
-				next.ServeHTTP(w, r)
-				return
 			}
 
-			header := r.Header.Get("Authorization")
-			bearer, token, found := strings.Cut(header, " ")
-
-			hasInvalidHeader := bearer != "Bearer"
-			hasInvalidSecret := !found || token != serverSecret
-			if hasInvalidHeader || hasInvalidSecret {
-				render.Status(r, http.StatusUnauthorized)
-				render.JSON(w, r, ErrUnauthorized)
-				return
+			// Browser WebSocket API does not support custom Authorization headers;
+			// restrict ?token= strictly to GET WebSocket upgrades so REST mutations cannot spoof Upgrade.
+			if r.Method == http.MethodGet && isWebSocketUpgrade(r) {
+				if queryToken := r.URL.Query().Get("token"); queryToken != "" && secretsMatch(queryToken, serverSecret) {
+					next.ServeHTTP(w, r)
+					return
+				}
 			}
-			next.ServeHTTP(w, r)
+
+			if cookie, err := r.Cookie(ClashAuthCookieName); err == nil && secretsMatch(cookie.Value, serverSecret) {
+				if hasValidSameOriginCookieContext(r, controllerPort) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+
+			render.Status(r, http.StatusUnauthorized)
+			render.JSON(w, r, ErrUnauthorized)
 		}
 		return http.HandlerFunc(fn)
 	}
+}
+
+const (
+	maxWebSocketClientFrameBytes int64 = 4096
+	webSocketWriteTimeout              = 10 * time.Second
+)
+
+type wsConnWriter struct {
+	conn net.Conn
+	mu   sync.Mutex
+}
+
+func newWSConnWriter(conn net.Conn) *wsConnWriter {
+	return &wsConnWriter{conn: conn}
+}
+
+func (w *wsConnWriter) WriteServerText(data []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_ = w.conn.SetWriteDeadline(time.Now().Add(webSocketWriteTimeout))
+	return wsutil.WriteServerText(w.conn, data)
+}
+
+func (w *wsConnWriter) writeRaw(data []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_ = w.conn.SetWriteDeadline(time.Now().Add(webSocketWriteTimeout))
+	_, err := w.conn.Write(data)
+	return err
+}
+
+func (w *wsConnWriter) controlFrameHandler() wsutil.FrameHandlerFunc {
+	var frameBuf bytes.Buffer
+	inner := wsutil.ControlFrameHandler(&frameBuf, ws.StateServerSide)
+	return func(hdr ws.Header, r io.Reader) error {
+		frameBuf.Reset()
+		err := inner(hdr, r)
+		if frameBuf.Len() > 0 {
+			if writeErr := w.writeRaw(frameBuf.Bytes()); writeErr != nil && err == nil {
+				return writeErr
+			}
+		}
+		return err
+	}
+}
+
+func writeWebSocketServerText(writer *wsConnWriter, data []byte) error {
+	return writer.WriteServerText(data)
+}
+
+// monitorWebSocketClient reads and discards incoming client WebSocket frames until
+// EOF or error, then closes conn and signals clientDone so write-only/idle server
+// streams exit immediately when a WebView tab reloads or closes.
+func monitorWebSocketClient(writer *wsConnWriter) <-chan struct{} {
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		defer writer.conn.Close()
+		controlHandler := writer.controlFrameHandler()
+		reader := &wsutil.Reader{
+			Source:         writer.conn,
+			State:          ws.StateServerSide,
+			MaxFrameSize:   maxWebSocketClientFrameBytes,
+			OnIntermediate: controlHandler,
+		}
+		for {
+			hdr, err := reader.NextFrame()
+			if err != nil {
+				return
+			}
+			if hdr.OpCode.IsControl() {
+				if err = controlHandler(hdr, reader); err != nil {
+					return
+				}
+				continue
+			}
+			if hdr.Length > maxWebSocketClientFrameBytes {
+				return
+			}
+			if err = reader.Discard(); err != nil {
+				return
+			}
+		}
+	}()
+	return clientDone
 }
 
 func hello(redirect bool) func(w http.ResponseWriter, r *http.Request) {
@@ -305,19 +428,23 @@ type Traffic struct {
 	Down int64 `json:"down"`
 }
 
-func traffic(trafficManager *trafficontrol.Manager) func(w http.ResponseWriter, r *http.Request) {
+func traffic(ctx context.Context, trafficManager *trafficcontrol.Manager) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var conn net.Conn
-		if r.Header.Get("Upgrade") == "websocket" {
-			var err error
-			conn, _, _, err = ws.UpgradeHTTP(r, w)
+		var (
+			wsWriter   *wsConnWriter
+			clientDone <-chan struct{}
+		)
+		if isWebSocketUpgrade(r) {
+			conn, _, _, err := ws.UpgradeHTTP(r, w)
 			if err != nil {
 				return
 			}
 			defer conn.Close()
+			wsWriter = newWSConnWriter(conn)
+			clientDone = monitorWebSocketClient(wsWriter)
 		}
 
-		if conn == nil {
+		if wsWriter == nil {
 			w.Header().Set("Content-Type", "application/json")
 			render.Status(r, http.StatusOK)
 		}
@@ -326,7 +453,16 @@ func traffic(trafficManager *trafficontrol.Manager) func(w http.ResponseWriter, 
 		defer tick.Stop()
 		buf := &bytes.Buffer{}
 		uploadTotal, downloadTotal := trafficManager.Total()
-		for range tick.C {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-r.Context().Done():
+				return
+			case <-clientDone:
+				return
+			case <-tick.C:
+			}
 			buf.Reset()
 			uploadTotalNew, downloadTotalNew := trafficManager.Total()
 			err := json.NewEncoder(buf).Encode(Traffic{
@@ -336,11 +472,13 @@ func traffic(trafficManager *trafficontrol.Manager) func(w http.ResponseWriter, 
 			if err != nil {
 				break
 			}
-			if conn == nil {
+			if wsWriter == nil {
 				_, err = w.Write(buf.Bytes())
-				w.(http.Flusher).Flush()
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
 			} else {
-				err = wsutil.WriteServerText(conn, buf.Bytes())
+				err = writeWebSocketServerText(wsWriter, buf.Bytes())
 			}
 			if err != nil {
 				break
@@ -357,7 +495,7 @@ type Log struct {
 	Payload string `json:"payload"`
 }
 
-func getLogs(logFactory log.ObservableFactory) func(w http.ResponseWriter, r *http.Request) {
+func getLogs(ctx context.Context, logFactory log.ObservableFactory) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		levelText := r.URL.Query().Get("level")
 		if levelText == "" {
@@ -378,16 +516,21 @@ func getLogs(logFactory log.ObservableFactory) func(w http.ResponseWriter, r *ht
 		}
 		defer logFactory.UnSubscribe(subscription)
 
-		var conn net.Conn
-		if r.Header.Get("Upgrade") == "websocket" {
-			conn, _, _, err = ws.UpgradeHTTP(r, w)
-			if err != nil {
+		var (
+			wsWriter   *wsConnWriter
+			clientDone <-chan struct{}
+		)
+		if isWebSocketUpgrade(r) {
+			conn, _, _, upgradeErr := ws.UpgradeHTTP(r, w)
+			if upgradeErr != nil {
 				return
 			}
 			defer conn.Close()
+			wsWriter = newWSConnWriter(conn)
+			clientDone = monitorWebSocketClient(wsWriter)
 		}
 
-		if conn == nil {
+		if wsWriter == nil {
 			w.Header().Set("Content-Type", "application/json")
 			render.Status(r, http.StatusOK)
 		}
@@ -396,6 +539,12 @@ func getLogs(logFactory log.ObservableFactory) func(w http.ResponseWriter, r *ht
 		var logEntry log.Entry
 		for {
 			select {
+			case <-ctx.Done():
+				return
+			case <-r.Context().Done():
+				return
+			case <-clientDone:
+				return
 			case <-done:
 				return
 			case logEntry = <-subscription:
@@ -411,11 +560,13 @@ func getLogs(logFactory log.ObservableFactory) func(w http.ResponseWriter, r *ht
 			if err != nil {
 				break
 			}
-			if conn == nil {
+			if wsWriter == nil {
 				_, err = w.Write(buf.Bytes())
-				w.(http.Flusher).Flush()
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
 			} else {
-				err = wsutil.WriteServerText(conn, buf.Bytes())
+				err = writeWebSocketServerText(wsWriter, buf.Bytes())
 			}
 
 			if err != nil {

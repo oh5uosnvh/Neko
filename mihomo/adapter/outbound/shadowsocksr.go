@@ -94,12 +94,9 @@ func (ssr *ShadowSocksR) ListenPacketContext(ctx context.Context, metadata *C.Me
 		return nil, err
 	}
 
-	return NewPacketConn(&ssrPacketConn{EnhancePacketConn: ssr.WrapPacketConn(pc), rAddr: addr}, ssr), nil
-}
-
-// WrapPacketConn applies the SSR UDP codec to a packet socket supplied by the caller.
-func (ssr *ShadowSocksR) WrapPacketConn(pc net.PacketConn) N.EnhancePacketConn {
-	return ssr.protocol.PacketConn(ssr.cipher.PacketConn(N.NewEnhancePacketConn(pc)))
+	epc := ssr.cipher.PacketConn(N.NewEnhancePacketConn(pc))
+	epc = ssr.protocol.PacketConn(epc)
+	return NewPacketConn(&ssrPacketConn{EnhancePacketConn: epc, rAddr: addr}, ssr), nil
 }
 
 // ProxyInfo implements C.ProxyAdapter

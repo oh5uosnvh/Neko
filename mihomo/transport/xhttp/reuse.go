@@ -11,6 +11,7 @@ import (
 )
 
 type reuseEntry struct {
+	manager   *ReuseManager
 	transport http.RoundTripper
 
 	openUsage     atomic.Int32
@@ -60,6 +61,7 @@ type ReuseManager struct {
 	hMaxReusableSecs Range
 	maker            TransportMaker
 	mu               sync.Mutex
+	closed           bool
 	entries          []*reuseEntry
 }
 
@@ -93,6 +95,7 @@ func (m *ReuseManager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	m.closed = true
 	for _, entry := range m.entries {
 		entry.close()
 	}
@@ -121,6 +124,28 @@ func (m *ReuseManager) cleanupLocked(now time.Time) {
 
 func (entry *reuseEntry) release() {
 	if entry == nil {
+		return
+	}
+	shouldClose := false
+	if m := entry.manager; m != nil {
+		m.mu.Lock()
+		remaining := entry.openUsage.Add(-1)
+		if remaining < 0 {
+			entry.openUsage.Store(0)
+			remaining = 0
+		}
+		if remaining == 0 {
+			now := time.Now()
+			if entry.leftRequests.Load() <= 0 ||
+				(entry.maxReuseTimes > 0 && entry.reuseCount.Load() >= entry.maxReuseTimes) ||
+				(!entry.unreusableAt.IsZero() && now.After(entry.unreusableAt)) {
+				shouldClose = entry.closed.CompareAndSwap(false, true)
+			}
+		}
+		m.mu.Unlock()
+		if shouldClose {
+			httputils.CloseTransport(entry.transport)
+		}
 		return
 	}
 	remaining := entry.openUsage.Add(-1)
@@ -175,7 +200,7 @@ func (m *ReuseManager) shouldCreateLocked() bool {
 }
 
 func (m *ReuseManager) newEntryLocked(transport http.RoundTripper, now time.Time) *reuseEntry {
-	entry := &reuseEntry{transport: transport}
+	entry := &reuseEntry{manager: m, transport: transport}
 
 	if m.hMaxRequestTimes.Max > 0 {
 		entry.leftRequests.Store(int32(m.hMaxRequestTimes.Rand()))
@@ -194,10 +219,17 @@ func (m *ReuseManager) newEntryLocked(transport http.RoundTripper, now time.Time
 }
 
 func (m *ReuseManager) GetTransport() http.RoundTripper {
+	if m == nil {
+		return nil
+	}
 	now := time.Now()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	if m.closed {
+		return nil
+	}
 
 	m.cleanupLocked(now)
 

@@ -29,19 +29,17 @@ type Mieru struct {
 
 type MieruOption struct {
 	BasicOption
-	Name           string                  `proxy:"name"`
-	Server         string                  `proxy:"server"`
-	Port           int                     `proxy:"port,omitempty"`
-	PortRange      string                  `proxy:"port-range,omitempty"`
-	Transport      string                  `proxy:"transport"`
-	MTU            int32                   `proxy:"mtu,omitempty"`
-	UDP            bool                    `proxy:"udp,omitempty"`
-	UserName       string                  `proxy:"username"`
-	Password       string                  `proxy:"password"`
-	Multiplexing   string                  `proxy:"multiplexing,omitempty"`
-	HandshakeMode  string                  `proxy:"handshake-mode,omitempty"`
-	TrafficPattern string                  `proxy:"traffic-pattern,omitempty"`
-	Resolver       mierucommon.DNSResolver `proxy:"-"`
+	Name           string `proxy:"name"`
+	Server         string `proxy:"server"`
+	Port           int    `proxy:"port,omitempty"`
+	PortRange      string `proxy:"port-range,omitempty"`
+	Transport      string `proxy:"transport"`
+	UDP            bool   `proxy:"udp,omitempty"`
+	UserName       string `proxy:"username"`
+	Password       string `proxy:"password"`
+	Multiplexing   string `proxy:"multiplexing,omitempty"`
+	HandshakeMode  string `proxy:"handshake-mode,omitempty"`
+	TrafficPattern string `proxy:"traffic-pattern,omitempty"`
 }
 
 type mieruPacketDialer struct {
@@ -128,11 +126,7 @@ func (m *Mieru) ensureClientIsRunning() error {
 	}
 	config.Dialer = m.dialer
 	config.PacketDialer = mieruPacketDialer{Dialer: m.dialer}
-	if m.option.Resolver != nil {
-		config.Resolver = m.option.Resolver
-	} else {
-		config.Resolver = mieruDNSResolver{prefer: m.prefer}
-	}
+	config.Resolver = mieruDNSResolver{prefer: m.prefer}
 	if err := m.client.Store(config); err != nil {
 		return err
 	}
@@ -163,17 +157,16 @@ func NewMieru(option MieruOption) (*Mieru, error) {
 	}
 	outbound := &Mieru{
 		Base: NewBase(BaseOption{
-			Name:           option.Name,
-			Addr:           addr,
-			Type:           C.Mieru,
-			ProviderName:   option.ProviderName,
-			UDP:            option.UDP,
-			TFO:            option.TFO,
-			MPTCP:          option.MPTCP,
-			Interface:      option.Interface,
-			RoutingMark:    option.RoutingMark,
-			Prefer:         option.IPVersion,
-			TargetResolver: option.TargetResolver,
+			Name:         option.Name,
+			Addr:         addr,
+			Type:         C.Mieru,
+			ProviderName: option.ProviderName,
+			UDP:          option.UDP,
+			TFO:          option.TFO,
+			MPTCP:        option.MPTCP,
+			Interface:    option.Interface,
+			RoutingMark:  option.RoutingMark,
+			Prefer:       option.IPVersion,
 		}),
 		option: &option,
 		client: c,
@@ -290,9 +283,6 @@ func buildMieruClientConfig(option MieruOption) (*mieruclient.ClientConfig, erro
 	}
 	if handshakeMode, ok := mierupb.HandshakeMode_value[option.HandshakeMode]; ok {
 		config.Profile.HandshakeMode = (*mierupb.HandshakeMode)(&handshakeMode)
-	}
-	if option.Transport == "UDP" && option.MTU != 0 {
-		config.Profile.Mtu = proto.Int32(option.MTU)
 	}
 	if option.TrafficPattern != "" {
 		trafficPattern, _ := mierutp.Decode(option.TrafficPattern)

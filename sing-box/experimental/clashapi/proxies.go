@@ -2,10 +2,10 @@ package clashapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -46,7 +46,14 @@ func findProxyByName(server *Server) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			name := r.Context().Value(CtxKeyProxyName).(string)
-			proxy, exist := server.outbound.Outbound(name)
+			var proxy adapter.Outbound
+			var exist bool
+			if name == "GLOBAL" {
+				proxy = server.outbound.Default()
+				exist = proxy != nil
+			} else {
+				proxy, exist = server.outbound.Outbound(name)
+			}
 			if !exist {
 				render.Status(r, http.StatusNotFound)
 				render.JSON(w, r, ErrNotFound)
@@ -70,14 +77,18 @@ func proxyInfo(server *Server, detour adapter.Outbound) *badjson.JSONObject {
 	info.Put("type", clashType)
 	info.Put("name", detour.Tag())
 	info.Put("udp", common.Contains(detour.Network(), N.NetworkUDP))
-	delayHistory := server.urlTestHistory.LoadURLTestHistory(adapter.OutboundTag(detour))
+	delayHistory := server.urlTestHistory.LoadURLTestHistory(group.RealTag(detour, N.NetworkTCP))
 	if delayHistory != nil {
 		info.Put("history", []*adapter.URLTestHistory{delayHistory})
 	} else {
 		info.Put("history", []*adapter.URLTestHistory{})
 	}
 	if group, isGroup := detour.(adapter.OutboundGroup); isGroup {
-		info.Put("now", group.Now())
+		var now string
+		if selected := group.Selected(N.NetworkTCP); selected != nil {
+			now = selected.Tag()
+		}
+		info.Put("now", now)
 		info.Put("all", group.All())
 	}
 	return &info
@@ -89,11 +100,13 @@ func getProxies(server *Server) func(w http.ResponseWriter, r *http.Request) {
 		outbounds := common.Filter(server.outbound.Outbounds(), func(detour adapter.Outbound) bool {
 			return detour.Tag() != ""
 		})
-		outbounds = append(outbounds, common.Map(common.Filter(server.endpoint.Endpoints(), func(detour adapter.Endpoint) bool {
-			return detour.Tag() != ""
-		}), func(it adapter.Endpoint) adapter.Outbound {
-			return it
-		})...)
+		if server.endpoint != nil {
+			outbounds = append(outbounds, common.Map(common.Filter(server.endpoint.Endpoints(), func(detour adapter.Endpoint) bool {
+				return detour.Tag() != ""
+			}), func(it adapter.Endpoint) adapter.Outbound {
+				return it
+			})...)
+		}
 
 		allProxies := make([]string, 0, len(outbounds))
 
@@ -105,7 +118,10 @@ func getProxies(server *Server) func(w http.ResponseWriter, r *http.Request) {
 			allProxies = append(allProxies, detour.Tag())
 		}
 
-		defaultTag := server.outbound.Default().Tag()
+		defaultTag := ""
+		if def := server.outbound.Default(); def != nil {
+			defaultTag = def.Tag()
+		}
 
 		sort.SliceStable(allProxies, func(i, j int) bool {
 			return allProxies[i] == defaultTag
@@ -184,27 +200,81 @@ func updateProxy(w http.ResponseWriter, r *http.Request) {
 	render.NoContent(w, r)
 }
 
+func groupContains(outboundManager adapter.OutboundManager, outboundGroup adapter.OutboundGroup, tag string, visited map[string]bool) bool {
+	for _, memberTag := range outboundGroup.All() {
+		if memberTag == tag {
+			return true
+		}
+		member, loaded := outboundManager.Outbound(memberTag)
+		if !loaded {
+			continue
+		}
+		if group.RealTag(member, N.NetworkTCP) == tag {
+			return true
+		}
+		memberGroup, isGroup := member.(adapter.OutboundGroup)
+		if !isGroup || visited[memberTag] {
+			continue
+		}
+		visited[memberTag] = true
+		if groupContains(outboundManager, memberGroup, tag, visited) {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	defaultDelayTestTimeoutMs = 5000
+	minDelayTestTimeoutMs     = 100
+	maxDelayTestTimeoutMs     = 60000
+)
+
+func parseDelayTestTimeout(raw string) time.Duration {
+	if raw == "" {
+		return defaultDelayTestTimeoutMs * time.Millisecond
+	}
+	timeout, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) && timeout > 0 {
+			return maxDelayTestTimeoutMs * time.Millisecond
+		}
+		return defaultDelayTestTimeoutMs * time.Millisecond
+	}
+	if timeout <= 0 {
+		return defaultDelayTestTimeoutMs * time.Millisecond
+	}
+	if timeout < minDelayTestTimeoutMs {
+		timeout = minDelayTestTimeoutMs
+	} else if timeout > maxDelayTestTimeoutMs {
+		timeout = maxDelayTestTimeoutMs
+	}
+	return time.Duration(timeout) * time.Millisecond
+}
+
 func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		url := query.Get("url")
-		if strings.HasPrefix(url, "http://") {
-			url = ""
-		}
-		timeout, err := strconv.ParseInt(query.Get("timeout"), 10, 16)
-		if err != nil {
-			render.Status(r, http.StatusBadRequest)
-			render.JSON(w, r, ErrBadRequest)
-			return
-		}
+		timeout := parseDelayTestTimeout(query.Get("timeout"))
 
 		proxy := r.Context().Value(CtxKeyProxy).(adapter.Outbound)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(timeout))
+		realTag := group.RealTag(proxy, N.NetworkTCP)
+		targetProxy := proxy
+		if realTag != "" && realTag != proxy.Tag() {
+			if leaf, loaded := server.outbound.Outbound(realTag); loaded {
+				targetProxy = leaf
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 
-		delay, err := urltest.URLTest(ctx, url, proxy)
+		delay, err := urltest.URLTest(ctx, url, targetProxy)
 		defer func() {
-			realTag := group.RealTag(proxy)
+			if realTag == "" {
+				return
+			}
 			if err != nil {
 				server.urlTestHistory.DeleteURLTestHistory(realTag)
 			} else {
@@ -212,6 +282,16 @@ func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 					Time:  time.Now(),
 					Delay: delay,
 				})
+			}
+			for _, detour := range server.outbound.Outbounds() {
+				urlTestGroup, isURLTestGroup := detour.(adapter.URLTestGroup)
+				if !isURLTestGroup {
+					continue
+				}
+				if !groupContains(server.outbound, urlTestGroup, realTag, map[string]bool{detour.Tag(): true}) {
+					continue
+				}
+				urlTestGroup.PerformUpdateCheck()
 			}
 		}()
 
