@@ -278,3 +278,5 @@ replace github.com/metacubex/mihomo => ../mihomo
 replace github.com/anytls/sing-anytls => ../Nekobox-MG/Neko-shanlian
 
 replace github.com/sagernet/sing-shadowsocks2 => ../Nekobox-MG/Neko-viewTurbo
+
+replace github.com/sagernet/gvisor v0.0.0-20260727.0-sing-box-mod.1 => ../.build-deps/gvisor

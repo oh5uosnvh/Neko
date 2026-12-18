@@ -9,8 +9,8 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = 'github.com/sagernet/gvisor@v0.0.0-20250325023245-7a9c0f5725fb'
-ARCHIVE_SHA256 = '5276caeb4224340c872bf88489762a0fd7a000bc1504d29acffb162f86f5b7a0'
+MODULE = 'github.com/sagernet/gvisor@v0.0.0-20260727.0-sing-box-mod.1'
+ARCHIVE_SHA256 = '4948bbbcd3d1f409e3a7c6c6a9a7ff3a872e54a852239bc9d18f25894d072329'
 PATCH = ROOT / 'tools/gvisor-forwarder-timewait.patch'
 
 
