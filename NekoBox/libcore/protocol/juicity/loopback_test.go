@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	protocol "github.com/dyhkwong/sing-juicity"
+	protocol "github.com/exclavenetwork/sing-juicity"
 	"github.com/gofrs/uuid/v5"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -28,7 +28,7 @@ type loopTLS struct {
 	conf *tls.Config
 }
 
-func (s loopTLS) Config() (*tls.Config, error) { return s.conf, nil }
+func (s loopTLS) STDConfig() (*tls.Config, error) { return s.conf, nil }
 
 type echoHandler struct{ N.UDPConnectionHandlerEx }
 

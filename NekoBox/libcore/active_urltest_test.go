@@ -266,7 +266,7 @@ func TestActiveURLTestResetDiscardsHalfOpenAnyTLS(t *testing.T) {
 	if a.accepted.Load() != before {
 		t.Fatal("did not exercise the idle AnyTLS session")
 	}
-	box.Network().ResetNetwork() // only for an explicit physical network change
+	box.Network().ResetNetwork(context.Background()) // only for an explicit physical network change
 	if err := probeTraffic(box, 2500); err != nil {
 		t.Fatalf("first new probe after network reset: %v", err)
 	}

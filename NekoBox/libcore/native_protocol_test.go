@@ -19,7 +19,7 @@ func TestPrivateMarkersUseOnlyStandardRegistryTypes(t *testing.T) {
 			}
 		}
 	}
-	ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(nil), nekoboxAndroidServiceRegistry())
+	ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(nil), nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry())
 	for _, tc := range []struct{ input, want, marker string }{
 		{`{"type":"x365","uuid":"fixture"}`, "vless", "#x365"},
 		{`{"type":"x365","uuid":"fixture#X365"}`, "vless", "#x365"},

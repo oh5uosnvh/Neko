@@ -19,7 +19,7 @@ func TestGroupHostsProductionRegistryStartAndIsolatedQueries(t *testing.T) {
         {"type":"neko-policy","tag":"group-a","fallback":["dns-direct"],"hosts":{"node.example":["alias.example"],"alias.example":["192.0.2.1","192.0.2.2"],"+.wild.example":["2001:db8::1"]}},
         {"type":"neko-policy","tag":"group-b","fallback":["dns-direct"],"hosts":{"node.example":["192.0.2.3"]}}
         ],"final":"group-a"},"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct","default_domain_resolver":"group-a"}}`
-	ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(testNodeLocal{answerIPv4: "192.0.2.99"}), nekoboxAndroidServiceRegistry())
+	ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(testNodeLocal{answerIPv4: "192.0.2.99"}), nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry())
 	options, err := decodeLegacyDNSConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)

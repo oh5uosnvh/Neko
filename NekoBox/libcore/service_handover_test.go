@@ -6,7 +6,8 @@ import (
 	"net"
 	"testing"
 
-	"github.com/sagernet/sing-box/common/conntrack"
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing/service"
 )
 
 // Synthetic configuration: build/start/select/reset/close, never dial the node.
@@ -49,15 +50,16 @@ func TestServiceHandoverVisionQQ(t *testing.T) {
 	}
 	a, b := net.Pipe()
 	defer b.Close()
-	tracked, err := conntrack.NewConn(a)
-	if err != nil {
-		t.Fatal(err)
+	manager := service.FromContext[adapter.ConnectionManager](next.lifetime)
+	if manager == nil {
+		t.Fatal("missing connection manager")
 	}
+	tracked := manager.TrackConn(a)
 	defer tracked.Close()
-	if box.ResetConnections() || conntrack.Count() != 1 {
+	if box.ResetConnections() || manager.Count() != 1 {
 		t.Fatal("stale reset affected replacement")
 	}
-	if !next.ResetConnections() || conntrack.Count() != 0 {
+	if !next.ResetConnections() || manager.Count() != 0 {
 		t.Fatal("replacement reset did not drain")
 	}
 }

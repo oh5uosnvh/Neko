@@ -76,7 +76,7 @@ func TestLegacyDNSDoHQuery(t *testing.T) {
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	port := server.Listener.Addr().(*net.TCPAddr).Port
 	cfg := fmt.Sprintf(`{"log":{"disabled":true},"certificate":{"certificate":%q},"dns":{"final":"remote","servers":[{"address":"rcode://success","tag":"block-dns"},{"address":"https://example.com:%d/custom-dns","tag":"remote","address_resolver":"bootstrap","address_strategy":"ipv4_only","strategy":"ipv4_only"},{"address":"local","tag":"bootstrap","detour":"direct"},{"address":"fakeip","tag":"fake"}],"fakeip":{"enabled":true,"inet4_range":"198.18.0.0/15"},"rules":[{"domain":"blocked.example","server":"block-dns"},{"domain":"fake.example","query_type":"A","server":"fake"}]},"outbounds":[{"type":"block","tag":"block"},{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`, cert, port)
-	ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(testLegacyLocal{}), nekoboxAndroidServiceRegistry())
+	ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(testLegacyLocal{}), nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry())
 	options, err := decodeLegacyDNSConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)

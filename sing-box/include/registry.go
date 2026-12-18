@@ -36,6 +36,11 @@ import (
 	"github.com/sagernet/sing-box/protocol/socks"
 	"github.com/sagernet/sing-box/protocol/ssh"
 	"github.com/sagernet/sing-box/protocol/tor"
+	"github.com/sagernet/sing-box/protocol/fastup"
+	"github.com/sagernet/sing-box/protocol/ninja"
+	"github.com/sagernet/sing-box/protocol/oppa"
+	"github.com/sagernet/sing-box/protocol/x365"
+	"github.com/sagernet/sing-box/protocol/xhttp"
 	"github.com/sagernet/sing-box/protocol/trojan"
 	"github.com/sagernet/sing-box/protocol/tun"
 	"github.com/sagernet/sing-box/protocol/vless"
@@ -96,12 +101,15 @@ func OutboundRegistry() *outbound.Registry {
 	shadowsocks.RegisterOutbound(registry)
 	snell.RegisterOutbound(registry)
 	vmess.RegisterOutbound(registry)
-	trojan.RegisterOutbound(registry)
+	fastup.RegisterTrojanOutbound(registry)
 	registerNaiveOutbound(registry)
 	tor.RegisterOutbound(registry)
 	ssh.RegisterOutbound(registry)
 	shadowtls.RegisterOutbound(registry)
-	vless.RegisterOutbound(registry)
+	x365.RegisterVLESSOutbound(registry)
+	oppa.RegisterOutbound(registry)
+	xhttp.RegisterOutbound(registry)
+	ninja.RegisterOutbound(registry)
 	vless_xhttp.RegisterOutbound(registry)
 	anytls.RegisterOutbound(registry)
 	masque.RegisterOutbound(registry)

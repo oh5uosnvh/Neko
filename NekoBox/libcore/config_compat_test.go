@@ -15,7 +15,7 @@ func TestSingBox114ConfigSchemaDecode(t *testing.T) {
 		nekoboxAndroidOutboundRegistry(),
 		nekoboxAndroidEndpointRegistry(),
 		nekoboxAndroidDNSTransportRegistry(nil),
-		nekoboxAndroidServiceRegistry(),
+		nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry(),
 	)
 
 	const sampleConfig = `{

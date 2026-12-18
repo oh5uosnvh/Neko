@@ -102,7 +102,7 @@ func (b *BoxInstance) ResetConnections() bool {
 	if b.state != boxStateStarted || b.Box == nil || !b.probeReady.Load() {
 		return false
 	}
-	b.Box.Network().ResetNetwork()
+	b.Box.Network().ResetNetwork(b.lifetime)
 	return true
 }
 
@@ -129,7 +129,7 @@ func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *Box
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = box.Context(ctx,
 		nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(),
-		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(),
+		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry(),
 	)
 	ctx = service.ContextWithDefaultRegistry(ctx)
 	service.MustRegister[adapter.PlatformInterface](ctx, newBoxPlatformInterfaceWrapper(false))
@@ -191,7 +191,7 @@ func NewTestSingBoxInstanceCancellable(config string, localTransport LocalDNSTra
 	ctx, cancel := context.WithCancel(parent)
 	ctx = box.Context(ctx,
 		nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(),
-		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(),
+		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry(),
 	)
 	ctx = service.ContextWithDefaultRegistry(ctx)
 	service.MustRegister[adapter.PlatformInterface](ctx, newBoxPlatformInterfaceWrapper(true))
