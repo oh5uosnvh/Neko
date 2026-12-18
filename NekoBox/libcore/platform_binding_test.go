@@ -21,7 +21,7 @@ type testPlatform struct {
 	ownerProtocol, uid int32
 }
 
-func (p *testPlatform) OpenTun(a, b string) (int, error) {
+func (p *testPlatform) OpenTun(a, b string, clients *TunClientAddresses) (int, error) {
 	if err := json.Unmarshal([]byte(a), &p.wire); err != nil {
 		return -1, err
 	}

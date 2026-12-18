@@ -71,11 +71,11 @@ func unwrapStrictProxyLeaf(instance *box.Box, root adapter.Outbound) (adapter.Ou
 		if !isGroup {
 			return current, nil
 		}
-		nextTag := selectedFor(groupOut, instance)
+		nextTag := selectedFor(groupOut, instance.Box)
 		if instance == nil || nextTag == "" {
 			return nil, fmt.Errorf("outbound group %q has no selected outbound", current.Tag())
 		}
-		next, found := instance.Outbound().Outbound(nextTag) // starifly includes endpoints
+		next, found := instance.Outbound().Outbound(nextTag)
 		if !found {
 			return nil, fmt.Errorf("selected outbound %q not found", nextTag)
 		}
@@ -305,7 +305,7 @@ func selectedNetwork(g adapter.OutboundGroup) string {
 	if len(g.Network()) > 0 { return g.Network()[0] }
 	return "tcp"
 }
-func selectedFor(g adapter.OutboundGroup, instance *BoxInstance) string {
+func selectedFor(g adapter.OutboundGroup, instance *box.Box) string {
 	if selected := g.Selected(selectedNetwork(g)); selected != nil { return selected.Tag() }
 	return ""
 }

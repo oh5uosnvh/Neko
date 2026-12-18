@@ -55,16 +55,16 @@ func decodeLegacyDNSConfig(ctx context.Context, config string) (option.Options, 
 		if server == nil {
 			continue
 		}
-		var local *option.LocalDNSServerOptions
+		var local *option.RawLocalDNSServerOptions
 		switch v := options.DNS.Servers[i].Options.(type) {
 		case *option.LocalDNSServerOptions:
 			local = v
 		case *option.RemoteDNSServerOptions:
-			local = &v.LocalDNSServerOptions
+			local = &v.RawLocalDNSServerOptions
 		case *option.RemoteTLSDNSServerOptions:
-			local = &v.LocalDNSServerOptions
+			local = &v.RawLocalDNSServerOptions
 		case *option.RemoteHTTPSDNSServerOptions:
-			local = &v.LocalDNSServerOptions
+			local = &v.RawLocalDNSServerOptions
 		case *option.FakeIPDNSServerOptions:
 			continue
 		default:
@@ -74,7 +74,7 @@ func decodeLegacyDNSConfig(ctx context.Context, config string) (option.Options, 
 		if server.ClientSubnet != nil {
 			subnet = server.ClientSubnet.Build(netip.Prefix{})
 		}
-		local.SetLegacyDNSOptions(server.Strategy, subnet)
+		local.SetLegacyDNSOptions(C.DomainStrategy(server.Strategy), subnet)
 		if local.Detour == "" {
 			// An explicit detour to the configured default allows typed DNS to
 			// defer a forward bootstrap reference until all servers exist.

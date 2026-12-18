@@ -31,7 +31,7 @@ type boxPlatformInterfaceWrapper struct {
 	mu             sync.RWMutex
 	forTest        bool
 	networkManager adapter.NetworkManager
-	monitor        interfaceMonitor
+	monitor        *interfaceMonitor
 }
 
 func newBoxPlatformInterfaceWrapper(forTest bool) *boxPlatformInterfaceWrapper {
@@ -43,7 +43,10 @@ func newBoxPlatformInterfaceWrapper(forTest bool) *boxPlatformInterfaceWrapper {
 }
 
 func (w *boxPlatformInterfaceWrapper) Initialize(networkManager adapter.NetworkManager) error {
-	if w.monitor == nil { return errors.New("missing interface monitor") }
+	if w.monitor == nil {
+		if w.forTest { w.monitor = &interfaceMonitor{}; w.monitor.initDefault(); return nil }
+		return errors.New("missing interface monitor")
+	}
 	w.monitor.setNetworkManager(networkManager)
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -129,6 +132,10 @@ func (w *boxPlatformInterfaceWrapper) OpenInterface(options *tun.Options, platfo
 	if err != nil {
 		_ = syscall.Close(dupFd)
 		return nil, err
+	}
+	if w.monitor == nil {
+		_ = tunDev.Close()
+		return nil, errors.New("missing interface monitor")
 	}
 	if !w.forTest {
 		w.monitor.setClientAddresses(clients.hosts)
