@@ -31,14 +31,20 @@ type boxPlatformInterfaceWrapper struct {
 	mu             sync.RWMutex
 	forTest        bool
 	networkManager adapter.NetworkManager
-	monitor        interfaceMonitorStub
+	monitor        interfaceMonitor
 }
 
 func newBoxPlatformInterfaceWrapper(forTest bool) *boxPlatformInterfaceWrapper {
-	return &boxPlatformInterfaceWrapper{forTest: forTest}
+	w := &boxPlatformInterfaceWrapper{forTest: forTest}
+	if forTest { return w }
+	w.monitor = &interfaceMonitor{}
+	w.monitor.initDefault()
+	return w
 }
 
 func (w *boxPlatformInterfaceWrapper) Initialize(networkManager adapter.NetworkManager) error {
+	if w.monitor == nil { return errors.New("missing interface monitor") }
+	w.monitor.setNetworkManager(networkManager)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.forTest && w.networkManager != nil {
@@ -92,7 +98,8 @@ func dupFDCloexec(fd int) (int, error) {
 }
 
 func (w *boxPlatformInterfaceWrapper) UsePlatformInterface() bool {
-	return true
+	if w.forTest { return false }
+	return intfBox != nil
 }
 
 func (w *boxPlatformInterfaceWrapper) OpenInterface(options *tun.Options, platformOptions option.TunPlatformOptions) (tun.Tun, error) {
@@ -126,6 +133,10 @@ func (w *boxPlatformInterfaceWrapper) OpenInterface(options *tun.Options, platfo
 	if !w.forTest {
 		w.monitor.setClientAddresses(clients.hosts)
 	}
+	devName, nameErr := tunDev.Name()
+	if nameErr != nil { _ = tunDev.Close(); return nil, fmt.Errorf("query tun interface name: %w", nameErr) }
+	options.Name = devName
+	w.monitor.RegisterMyInterface(devName)
 	return tunDev, nil
 }
 
@@ -138,7 +149,7 @@ func (w *boxPlatformInterfaceWrapper) UsePlatformDefaultInterfaceMonitor() bool 
 }
 
 func (w *boxPlatformInterfaceWrapper) CreateDefaultInterfaceMonitor(l logger.Logger) tun.DefaultInterfaceMonitor {
-	return &w.monitor
+	return w.monitor
 }
 
 func (w *boxPlatformInterfaceWrapper) UsePlatformNetworkInterfaces() bool {

@@ -71,7 +71,7 @@ func unwrapStrictProxyLeaf(instance *box.Box, root adapter.Outbound) (adapter.Ou
 		if !isGroup {
 			return current, nil
 		}
-		nextTag := groupOut.Now()
+		nextTag := selectedFor(groupOut, instance)
 		if instance == nil || nextTag == "" {
 			return nil, fmt.Errorf("outbound group %q has no selected outbound", current.Tag())
 		}
@@ -298,4 +298,14 @@ func isUsableResolvedAddr(addr netip.Addr) bool {
 	// Reject IPv6 ULA fc00::/7.
 	octets := unmapped.As16()
 	return (octets[0] & 0xFE) != 0xFC
+}
+
+func selectedNetwork(g adapter.OutboundGroup) string {
+	for _, network := range g.Network() { if g.Selected(network) != nil { return network } }
+	if len(g.Network()) > 0 { return g.Network()[0] }
+	return "tcp"
+}
+func selectedFor(g adapter.OutboundGroup, instance *BoxInstance) string {
+	if selected := g.Selected(selectedNetwork(g)); selected != nil { return selected.Tag() }
+	return ""
 }

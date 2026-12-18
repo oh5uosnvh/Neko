@@ -95,6 +95,7 @@ func TestMonitorAcceptsUnderlayAndForgetsClosedInstance(t *testing.T) {
 	}()
 	UpdateDefaultInterface("fixture-wlan", 9)
 	m := new(interfaceMonitor)
+	m.initDefault()
 	changes := []string{}
 	m.RegisterCallback(func(i *control.Interface, _ int) {
 		if i == nil {

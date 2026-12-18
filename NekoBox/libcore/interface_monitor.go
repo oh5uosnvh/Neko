@@ -2,7 +2,10 @@ package libcore
 
 import (
 	"net"
+	"net/netip"
+	"slices"
 	"sync"
+	"github.com/sagernet/sing-box/adapter"
 
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
@@ -43,6 +46,9 @@ func UpdateDefaultInterface(name string, index int32) {
 }
 
 type interfaceMonitor struct {
+	clientAccess sync.Mutex
+	clients []netip.Addr
+	networkManager adapter.NetworkManager
 	delivery  sync.Mutex
 	mu        sync.Mutex
 	callbacks list.List[tun.DefaultInterfaceUpdateCallback]
@@ -65,6 +71,7 @@ func (m *interfaceMonitor) Start() error {
 }
 
 func (m *interfaceMonitor) Close() error {
+	m.monitorClientLock(); m.clients = nil; m.monitorClientUnlock()
 	underlay.Lock()
 	delete(underlay.monitors, m)
 	underlay.Unlock()
@@ -124,3 +131,11 @@ func (m *interfaceMonitor) RegisterMyInterface(name string) {
 	m.mu.Unlock()
 }
 func (m *interfaceMonitor) MyInterface() string { m.mu.Lock(); defer m.mu.Unlock(); return m.myName }
+func (m *interfaceMonitor) MyInterfaces() []string { m.mu.Lock(); defer m.mu.Unlock(); if m.myName == "" { return nil }; return []string{m.myName} }
+func (m *interfaceMonitor) setNetworkManager(n adapter.NetworkManager) { m.refresh = n.UpdateInterfaces }
+func (m *interfaceMonitor) initDefault() { m.refresh = nil; m.clients = nil }
+func (m *interfaceMonitor) MyInterfaceAddress() []netip.Addr { return m.clientAddresses() }
+func (m *interfaceMonitor) setClientAddresses(v []netip.Addr) { m.monitorClientLock(); defer m.monitorClientUnlock(); m.clients = slices.Clone(v) }
+func (m *interfaceMonitor) clientAddresses() []netip.Addr { m.monitorClientLock(); defer m.monitorClientUnlock(); return slices.Clone(m.clients) }
+func (m *interfaceMonitor) monitorClientLock() { m.delivery.Lock() }
+func (m *interfaceMonitor) monitorClientUnlock() { m.delivery.Unlock() }

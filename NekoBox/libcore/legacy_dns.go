@@ -70,9 +70,11 @@ func decodeLegacyDNSConfig(ctx context.Context, config string) (option.Options, 
 		default:
 			return options, fmt.Errorf("legacy DNS dns.servers[%d]: unsupported option %T", i, v)
 		}
-		local.Legacy = true
-		local.LegacyStrategy = server.Strategy
-		local.LegacyClientSubnet = server.ClientSubnet.Build(netip.Prefix{})
+		var subnet netip.Prefix
+		if server.ClientSubnet != nil {
+			subnet = server.ClientSubnet.Build(netip.Prefix{})
+		}
+		local.SetLegacyDNSOptions(server.Strategy, subnet)
 		if local.Detour == "" {
 			// An explicit detour to the configured default allows typed DNS to
 			// defer a forward bootstrap reference until all servers exist.
