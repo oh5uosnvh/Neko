@@ -31,7 +31,7 @@ func TestServiceHandoverVisionQQ(t *testing.T) {
 	}
 	UpdateDefaultInterface("", 0)
 	UpdateDefaultInterface("fixture-wlan", 1001)
-	if !box.SelectOutbound("b") || box.selector.Selected(selectedNetwork(box.selector)) != "b" {
+	if !box.SelectOutbound("b") || box.selector.Selected(selectedNetwork(box.selector))?.Tag() != "b" {
 		t.Fatal("selector did not switch in place")
 	}
 	if !box.ResetConnections() {

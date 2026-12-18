@@ -58,7 +58,7 @@ func decodeLegacyDNSConfig(ctx context.Context, config string) (option.Options, 
 		var local *option.RawLocalDNSServerOptions
 		switch v := options.DNS.Servers[i].Options.(type) {
 		case *option.LocalDNSServerOptions:
-			local = v
+			local = &v.RawLocalDNSServerOptions
 		case *option.RemoteDNSServerOptions:
 			local = &v.RawLocalDNSServerOptions
 		case *option.RemoteTLSDNSServerOptions:

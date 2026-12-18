@@ -71,7 +71,7 @@ func unwrapStrictProxyLeaf(instance *box.Box, root adapter.Outbound) (adapter.Ou
 		if !isGroup {
 			return current, nil
 		}
-		nextTag := selectedFor(groupOut, instance.Box)
+		nextTag := selectedFor(groupOut, instance)
 		if instance == nil || nextTag == "" {
 			return nil, fmt.Errorf("outbound group %q has no selected outbound", current.Tag())
 		}

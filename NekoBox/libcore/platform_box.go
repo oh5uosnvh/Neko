@@ -23,7 +23,6 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	"golang.org/x/sys/unix"
-	"github.com/sagernet/sing-box/common/process"
 )
 
 var boxPlatformInterfaceInstance adapter.PlatformInterface = newBoxPlatformInterfaceWrapper(false)
@@ -201,12 +200,12 @@ func (w *boxPlatformInterfaceWrapper) UsePlatformConnectionOwnerFinder() bool {
 	return true
 }
 
-func (w *boxPlatformInterfaceWrapper) FindProcessInfo(ctx context.Context, network string, source, destination netip.AddrPort) (*process.Info, error) {
+func (w *boxPlatformInterfaceWrapper) FindProcessInfo(ctx context.Context, network string, source, destination netip.AddrPort) (*adapter.ConnectionOwner, error) {
 	uid, err := w.ownerUID(ctx, network, source, destination)
 	if err != nil { return nil, err }
 	names, err := intfBox.PackageNameByUid(uid)
 	if err != nil { names = "" }
-	return &process.Info{UserId: uid, PackageName: names}, nil
+	return &adapter.ConnectionOwner{UserId: uid, AndroidPackageNames: strings.Fields(names)}, nil
 }
 
 func (w *boxPlatformInterfaceWrapper) ownerUID(ctx context.Context, network string, source, destination netip.AddrPort) (int32, error) {
