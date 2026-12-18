@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
@@ -38,7 +39,17 @@ func testTrojanWire(t *testing.T, password, mpw string, modified bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ob.(io.Closer).Close()
+	scope := adapter.NewScope(context.Background(), log.NewNOPFactory().Logger())
+	defer func() {
+		if err := scope.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, stage := range adapter.ListStartStages {
+		if err := scope.Start("fixture", ob.(adapter.Lifecycle), stage); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got := make(chan []byte, 1)
 	go func() {
 		c, err := ln.Accept()
