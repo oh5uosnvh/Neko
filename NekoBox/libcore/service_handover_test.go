@@ -31,7 +31,7 @@ func TestServiceHandoverVisionQQ(t *testing.T) {
 	}
 	UpdateDefaultInterface("", 0)
 	UpdateDefaultInterface("fixture-wlan", 1001)
-	if !box.SelectOutbound("b") || box.selector.Selected(selectedNetwork(box.selector))?.Tag() != "b" {
+	if !box.SelectOutbound("b") || !selectedTagIs(box.selector, "b") {
 		t.Fatal("selector did not switch in place")
 	}
 	if !box.ResetConnections() {
@@ -62,4 +62,9 @@ func TestServiceHandoverVisionQQ(t *testing.T) {
 	if !next.ResetConnections() || manager.Count() != 0 {
 		t.Fatal("replacement reset did not drain")
 	}
+}
+
+func selectedTagIs(g adapter.OutboundGroup, tag string) bool {
+	selected := g.Selected(selectedNetwork(g))
+	return selected != nil && selected.Tag() == tag
 }
