@@ -12,7 +12,7 @@
 
 ### v1.5.0 正式版改动日志 (2026-11-29)
 
-- **核心网络栈升级：`SagerNet/sing-box` `v1.14.4 → v1.14.6`（全量合入上游 162 项提交并完整保留 NekoPro 本地补丁）**
+- **核心网络栈升级：`SagerNet/sing-box` `v1.14.4 → v1.14.10`（全量合入上游 162 项提交并完整保留 NekoPro 本地补丁）**
   - **Snell 五重连接与握手稳定性修复**：升级 `SagerNet/sing-snell`（`6dfe5904`）修复服务端返回空错误文本时静默半开问题，并同步上游 5 项连接池空闲驱逐、并发读写竞争与握手超时修复。
   - **原生 `uTLS v1.9.0-alpha.1` 与 REALITY 后量子密钥交换**：主内核原生支持 Chrome 155+ 指纹与 REALITY `X25519MLKEM768` 后量子混合密钥交换，避免特征降级。
   - **DNS、FakeIP 与底层传输性能优化**：DNS 传输层初始化不再阻塞 TUN 网卡启动；修复隐藏 Socket 模式下 `quic-go`（Hysteria2 / TUIC / QUIC）无法调优内核 UDP 缓冲区导致的吞吐受限；FakeIP `addressPool` 改为批量预留提升高并发分配吞吐；补齐 DNS 截断回退、RuleSet 热更新校验与 HTTP/3 客户端生命周期收敛。

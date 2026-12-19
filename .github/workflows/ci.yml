@@ -45,7 +45,7 @@ jobs:
         with:
           go-version: '1.26.7'
           cache: false
-      - name: Prepare v1.14.9 gVisor and verify transparent TCP tuple reuse
+      - name: Prepare v1.14.10 gVisor and verify transparent TCP tuple reuse
         run: |
           python3 tools/prepare-gvisor.py
           cd sing-box

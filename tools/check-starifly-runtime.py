@@ -25,7 +25,7 @@ if 'github.com/sagernet/sing-box' not in packages:
     raise SystemExit('Expected native sing-box to be linked')
 fmt = '{{if .Replace}}{{.Replace.Path}}@{{.Replace.Version}}{{else}}{{.Path}}@{{.Version}}{{end}}'
 for mod, want in {'github.com/sagernet/sing-vmess':'github.com/sagernet/sing-vmess@v0.2.9-0.20261130040717-f97239c0f17e',
-                  'github.com/sagernet/sing-tun':'github.com/sagernet/sing-tun@v0.9.7-0.20261210153310-9920e8469dfc'}.items():
+                  'github.com/sagernet/sing-tun':'github.com/sagernet/sing-tun@v0.9.7-0.20261215065133-72d5a0b1f096'}.items():
     actual = output(['list','-mod=readonly','-m','-f',fmt,mod])
     if actual != want:
         raise SystemExit(f'{mod}: expected {want}, resolved {actual}')
@@ -36,4 +36,4 @@ if gvisor + '/pkg/tcpip/transport/tcp' not in packages:
 actual = output(['list', '-mod=readonly', '-m', '-f', '{{.Version}} {{.Dir}}', gvisor])
 if actual != f'{gv_version} {root / ".build-deps/gvisor"}':
     raise SystemExit(f'Android gVisor pin or overlay mismatch: {actual}')
-print('PASS: tagged Android core uses v1.14.9 TUN, VMess and patched gVisor ' + gv_version + '; no legacy Mihomo runtime')
+print('PASS: tagged Android core uses v1.14.10 TUN, VMess and patched gVisor ' + gv_version + '; no legacy Mihomo runtime')

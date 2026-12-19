@@ -1,8 +1,8 @@
-# sing-box v1.14.9 upgrade candidate
+# sing-box v1.14.10 upgrade candidate
 
 - NekoPro release baseline: `1.15.0-mg.20` / `af52a3a222262ac7517ccc3e1422797292874a7f` (Starifly rev24 runtime; not the v1.14.6 tree described in the old README).
-- Target: official SagerNet `v1.14.9` / `45705f2fd5aaece9b64ee55802b5ec04e658c6a0`.
-- The vendored Go core is migrated via the previous v1.14-based Neko tree and the official v1.14.6 → v1.14.9 source delta, then brought forward with release-specific adaptations. The official clients and documentation are not used to build NekoPro. The two private module replacements and generated MG ports still use the pinned private checkout; do not commit the generated sources.
+- Target: official SagerNet `v1.14.10` / `b6687472371b340a3eb800beeba34d899c5df659`.
+- The vendored Go core is migrated via the previous v1.14-based Neko tree and the official v1.14.6 → v1.14.10 source delta, then brought forward with release-specific adaptations. The official clients and documentation are not used to build NekoPro. The two private module replacements and generated MG ports still use the pinned private checkout; do not commit the generated sources.
 - Android registry now accepts OpenConnect and OpenVPN endpoint/DNS options from the official core. This does not add dedicated profile editors or establish device-level interoperability.
 
 ## Validation boundary

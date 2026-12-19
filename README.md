@@ -16,12 +16,12 @@ NekoPro 是一个独立维护、面向 Android 的个人代理客户端开源派
 
 ## 主要特性
 
-- 基于上游 [`SagerNet/sing-box`](https://github.com/SagerNet/sing-box) `v1.14.6` 源码集成构建并维护本地适配补丁的核心网络栈（原生 Snell v4–v6 / 原生 AnyTLS / 原生 `uTLS v1.9.0-alpha.1` 与 REALITY 后量子 `X25519MLKEM768` / Typed DNS Schema / 乐观 DNS 缓存 / `quic-go v0.61`；本地补丁清单见 [`docs/VENDORED_PATCHES.md`](docs/VENDORED_PATCHES.md)）
+- 基于上游 [`SagerNet/sing-box`](https://github.com/SagerNet/sing-box) `v1.14.10` 源码集成构建并维护本地适配补丁的核心网络栈（原生 Snell v4–v6 / 原生 AnyTLS / 原生 `uTLS v1.9.0-alpha.1` 与 REALITY 后量子 `X25519MLKEM768` / Typed DNS Schema / 乐观 DNS 缓存 / `quic-go v0.61`；本地补丁清单见 [`docs/VENDORED_PATCHES.md`](docs/VENDORED_PATCHES.md)）
 - 基于上游 [`MetaCubeX/mihomo`](https://github.com/MetaCubeX/mihomo) `v1.19.34+`（同步至上游 `Alpha@5807ee08`）源码集成的协议桥接层（内置 `mieru v3.40.0`、XHTTP HTTP/2 接收窗口扩展与时钟初始化修复、Hysteria UDP 分片重组修复）
 - **MASQUE (CONNECT-IP over HTTP/3 / Cloudflare WARP)** 协议集成
 - **VLESS-XHTTP + REALITY** 完整支持（兼容 `splithttp`、`mode`、`extra` XMUX、自定义证书与 ECH）
 - **Mieru `v3.40.0` 协议内置原生出站**（无需外部 `mieru-plugin`）
-- **Snell 原生集成**（采用上游 `SagerNet/sing-box v1.14.6` 原生 `protocol/snell` 与最新 `SagerNet/sing-snell`，支持 v4/v5 兼容客户端与 v6）
+- **Snell 原生集成**（采用上游 `SagerNet/sing-box v1.14.10` 原生 `protocol/snell` 与最新 `SagerNet/sing-snell`，支持 v4/v5 兼容客户端与 v6）
 - **Juicity 协议原生集成**（升级 `sing-juicity v0.3.1`，支持拥塞控制算法配置）
 - **真·速度测试与五源 BGP/ASN 拓扑探测**（支持按下载/上传速度排序、一键重测失败节点与出入口 IP/服务商持久化展示）
 - **订阅配置文件管理、多格式私有 DoH 提取与候选 UA 智能回退链**
@@ -42,7 +42,7 @@ NekoPro 是一个独立维护、面向 Android 的个人代理客户端开源派
 
 ### v1.5.0 正式版改动日志 (2026-11-29)
 
-- **核心网络栈升级：`SagerNet/sing-box` `v1.14.4 → v1.14.6`（全量合入上游 162 项提交并完整保留 NekoPro 本地补丁）**
+- **核心网络栈升级：`SagerNet/sing-box` `v1.14.4 → v1.14.10`（全量合入上游 162 项提交并完整保留 NekoPro 本地补丁）**
   - **Snell 五重连接与握手稳定性修复**：升级 `SagerNet/sing-snell`（`6dfe5904`）修复服务端返回空错误文本时静默半开问题，并同步上游 5 项连接池空闲驱逐、并发读写竞争与握手超时修复。
   - **原生 `uTLS v1.9.0-alpha.1` 与 REALITY 后量子密钥交换**：主内核原生支持 Chrome 155+ 指纹与 REALITY `X25519MLKEM768` 后量子混合密钥交换，避免特征降级。
   - **DNS、FakeIP 与底层传输性能优化**：DNS 传输层初始化不再阻塞 TUN 网卡启动；修复隐藏 Socket 模式下 `quic-go`（Hysteria2 / TUIC / QUIC）无法调优内核 UDP 缓冲区导致的吞吐受限；FakeIP `addressPool` 改为批量预留提升高并发分配吞吐；补齐 DNS 截断回退、RuleSet 热更新校验与 HTTP/3 客户端生命周期收敛。

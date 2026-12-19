@@ -2,7 +2,7 @@
 """Prepare the pinned MG ports. For a SHA-verified local archive use --archive.
 
 Edit offsets are zero-based, half-open ranges in the input identified by SHA256.
-Replacements contain only v1.14.9 API adaptations and route/pool integration.
+Replacements contain only v1.14.10 API adaptations and route/pool integration.
 Both sides are hashed so a pin update requires reviewing the compatibility edits.
 """
 import argparse
