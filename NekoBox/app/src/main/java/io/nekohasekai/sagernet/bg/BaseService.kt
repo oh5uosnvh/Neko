@@ -632,9 +632,11 @@ class BaseService {
                     }
                     verifyStartup()
                     data.controlRoute.confirm(startupRoute) // A native selector callback may own a newer ticket.
-                    data.changeState(State.Connected)
+                    // Binder observers can request the first sample immediately.
+                    // Publish initial idle/underlay readiness before exposing the session.
                     if (Build.VERSION.SDK_INT >= 23) data.updateIdleState()
                     data.recovery?.started()
+                    data.changeState(State.Connected)
                 } catch (_: CancellationException) { // if the job was cancelled, it is canceller's responsibility to call stopRunner
                 } catch (_: UnknownHostException) {
                     stopRunner(false, getString(R.string.invalid_server))

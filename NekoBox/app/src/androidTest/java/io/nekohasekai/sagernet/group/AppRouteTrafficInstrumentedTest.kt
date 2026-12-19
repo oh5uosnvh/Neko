@@ -375,6 +375,27 @@ class AppRouteTrafficInstrumentedTest {
         } } }
     }
 
+    @Test fun firstAutomaticUrlTestAfterVpnStartsWithoutManualTap() {
+        Node("cold-start").use { node -> withVpnFixture(node) { group, _ ->
+            val id = importNodes(group, node).single()
+            DataStore.selectedProxy = id
+            val store = DataStore.configurationStore
+            val saved = store.getString(Key.CONNECTION_TEST_TIMEOUT)
+            try {
+                DataStore.connectionTestTimeoutMs = 3500
+                repeat(3) {
+                    val before = node.replies.get()
+                    withRunningVpn { activity ->
+                        awaitControl(activity, true) { node.replies.get() == before + 2 }
+                        checkSameNode(id, activity)
+                    }
+                }
+            } finally {
+                store.putString(Key.CONNECTION_TEST_TIMEOUT, saved)
+            }
+        } }
+    }
+
     @Test fun firstAutomaticUrlTestAfterSelectorSwitch() = switchAutomatic(selector = true)
     @Test fun firstAutomaticUrlTestAfterFullRebuild() = switchAutomatic(selector = false)
 

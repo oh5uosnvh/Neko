@@ -862,7 +862,7 @@ class MainActivity : ThemedActivity(),
         controlLatencyTest = lifecycleScope.launch {
             val result = try {
                 val probe = withContext(Dispatchers.IO) { request.service.createLatencyProbe(request.session) }
-                latencyBlocking({ runCatching { probe.cancel() }; Unit }) { probe.measure() }
+                latencyBlocking({ runCatching { probe.cancel() }; Unit }, interactive = true) { probe.measure() }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

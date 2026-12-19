@@ -48,7 +48,7 @@ class TestInstance(
                     withLatencyBudget(timeout, android.os.SystemClock::elapsedRealtime) { budget ->
                         val cancellation = suppliedCancellation ?: Libcore.newLatencyCancellation()
                         try {
-                            latencyBlocking(cancellation::cancel) {
+                            latencyBlocking(cancellation::cancel, interactive = controlProbe) {
                                 traced("NekoPro.latency.createBox") {
                                     box = Libcore.newTestSingBoxInstanceCancellable(config.config, LocalResolverImpl, cancellation)
                                 }
@@ -56,7 +56,7 @@ class TestInstance(
                                 traced("NekoPro.latency.startBox") { this@TestInstance.launch() }
                             }
                             if (processes.processCount > 0) delay(500) // plugin bind time is budgeted, not RTT
-                            latencyBlocking(cancellation::cancel) {
+                            latencyBlocking(cancellation::cancel, interactive = controlProbe) {
                                 traced("NekoPro.latency.probe") {
                                     if (controlProbe) {
                                         box.measureControlLatency(link, budget.remainingMs(), cancellation)

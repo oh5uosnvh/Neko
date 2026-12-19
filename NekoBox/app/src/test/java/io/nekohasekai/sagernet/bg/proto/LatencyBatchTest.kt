@@ -48,6 +48,11 @@ class LatencyBatchTest {
                 // Check unrelated work can still visit ordinary IO even at the probe limit.
                 withTimeout(2_000) { withContext(kotlinx.coroutines.Dispatchers.IO) { assertEquals(limit, active.get()) } }
                 assertEquals(limit, seen.size)
+                if (limit == LatencySettings.MAX_CONCURRENCY) {
+                    withTimeout(2_000) {
+                        latencyBlocking({}, interactive = true) { assertEquals(limit, active.get()) }
+                    }
+                }
             } finally {
                 release.countDown()
             }
