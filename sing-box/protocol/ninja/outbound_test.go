@@ -92,7 +92,7 @@ func TestOptionsValidationAndDetour(t *testing.T) {
 	}
 	o := fixtureOptions()
 	o.Detour = "parent"
-	ctx := service.ContextWith[adapter.OutboundManager](context.Background(), outbound.NewManager(log.NewNOPFactory().Logger(), outbound.NewRegistry(), nil, ""))
+	ctx := service.ContextWith[adapter.OutboundManager](context.Background(), outbound.NewManager(outbound.NewRegistry(), nil, ""))
 	ob, err := NewOutbound(ctx, nil, log.NewNOPFactory().Logger(), "fixture", o)
 	if err != nil {
 		t.Fatal(err)

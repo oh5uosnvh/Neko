@@ -26,8 +26,8 @@ type stubDNSTransport struct {
 
 var _ adapter.DNSTransport = (*stubDNSTransport)(nil)
 
-func (*stubDNSTransport) Start(adapter.StartStage) error { return nil }
-func (*stubDNSTransport) Reset()                         {}
+func (*stubDNSTransport) Start(adapter.StartStage, *adapter.Scope) error { return nil }
+func (*stubDNSTransport) Reset()                                         {}
 func (s *stubDNSTransport) ExchangeAsync(ctx context.Context, q *dns.Msg, callback func(*dns.Msg, error)) {
 	r, err := s.Exchange(ctx, q)
 	callback(r, err)

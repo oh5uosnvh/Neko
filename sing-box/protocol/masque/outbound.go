@@ -276,7 +276,7 @@ func (o *Outbound) Close() error {
 }
 
 type l4Stream struct {
-	http3.RequestStream
+	*http3.RequestStream
 	local, remote net.Addr
 }
 

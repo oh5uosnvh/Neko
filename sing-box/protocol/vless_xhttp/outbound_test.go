@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
@@ -59,7 +60,11 @@ func TestFlatOptionsAndActualVLESSOverH2(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer ob.(io.Closer).Close()
+	scope := adapter.NewScope(ctx, log.NewNOPFactory().Logger())
+	defer scope.Close()
+	if err := ob.(adapter.Lifecycle).Start(adapter.StartStateInitialize, scope); err != nil {
+		t.Fatal(err)
+	}
 	c, e := ob.DialContext(ctx, "tcp", M.ParseSocksaddr("1.2.3.4:443"))
 	if e != nil {
 		t.Fatal(e)

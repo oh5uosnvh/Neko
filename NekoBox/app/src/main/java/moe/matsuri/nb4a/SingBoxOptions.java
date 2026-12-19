@@ -4432,6 +4432,7 @@ public class SingBoxOptions {
     }
 
     public static class Rule_DefaultOptions extends Rule {
+        public Boolean sniff_override_destination;
 
         // Generate note: Listable
         public List<String> inbound;

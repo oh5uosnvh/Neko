@@ -24,7 +24,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
-	"github.com/dyhkwong/sing-juicity"
+	"github.com/exclavenetwork/sing-juicity"
 	"github.com/gofrs/uuid/v5"
 )
 
@@ -68,7 +68,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if len(options.TLS.ALPN) == 0 {
 		options.TLS.ALPN = []string{"h3"}
 	}
-	tlsConfig, err := tls.NewSTDClient(ctx, options.Server, *options.TLS)
+	tlsConfig, err := tls.NewSTDClient(ctx, logger, options.Server, *options.TLS)
 	if err != nil {
 		return nil, err
 	}
@@ -77,10 +77,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		if err != nil {
 			return nil, E.Cause(err, "decode pin cert sha256")
 		}
-		stdTLSConfig, err := tlsConfig.Config()
-		if err != nil {
-			return nil, E.Cause(err, "get TLS configuration for certificate pin")
-		}
+		stdTLSConfig, _ := tlsConfig.STDConfig()
 		stdTLSConfig.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
 			peerHash := certChainHash(rawCerts)
 			if !bytes.Equal(pinCertSha256, peerHash) {
@@ -94,6 +91,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
+	cc := strings.TrimSpace(options.CongestionControl)
+	switch cc {
+	case "", "bbr", "cubic", "new_reno":
+	default:
+		return nil, E.New("unsupported Juicity congestion_control: ", cc)
+	}
 	client, err := juicity.NewClient(juicity.ClientOptions{
 		Context:           ctx,
 		Dialer:            outboundDialer,
@@ -101,7 +104,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		TLSConfig:         tlsConfig,
 		UUID:              [uuid.Size]byte(uuidInstance.Bytes()),
 		Password:          options.Password,
-		CongestionControl: strings.TrimSpace(options.CongestionControl),
+		CongestionControl: cc,
 	})
 	if err != nil {
 		return nil, err
@@ -111,6 +114,16 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		logger:  logger,
 		client:  client,
 	}, nil
+}
+
+var _ adapter.Lifecycle = (*Outbound)(nil)
+
+func (o *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if stage != adapter.StartStateInitialize {
+		return nil
+	}
+	scope.Add(o.Close)
+	return nil
 }
 
 func (o *Outbound) Close() error {

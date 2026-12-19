@@ -17,9 +17,9 @@ import (
 	"time"
 
 	anytls "github.com/anytls/sing-anytls"
+	oppa "github.com/sagernet/sing-box/protocol/oppa"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	oppa "github.com/sagernet/sing-box/protocol/oppa"
 	ss "github.com/sagernet/sing-shadowsocks2"
 	M "github.com/sagernet/sing/common/metadata"
 	"golang.org/x/crypto/chacha20poly1305"

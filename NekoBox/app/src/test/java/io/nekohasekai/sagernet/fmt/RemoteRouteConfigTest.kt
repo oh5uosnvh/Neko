@@ -74,15 +74,15 @@ class RemoteRouteConfigTest {
             assertEquals(if (service == Key.MODE_VPN) setOf("mixed", "tun") else setOf("mixed"),
                 inbounds.map { it["type"].asString }.toSet())
             for (inbound in inbounds) {
-                assertEquals(mode == 2, inbound["sniff"]?.asBoolean ?: false)
-                assertEquals(mode == 2, inbound["sniff_override_destination"]?.asBoolean ?: false)
+                assertFalse(inbound.has("sniff"))
+                assertFalse(inbound.has("sniff_override_destination"))
             }
             val rules = root.getAsJsonObject("route").getAsJsonArray("rules").map { it.asJsonObject }
             val actions = rules.map { it["action"]?.asString }
-            val head = (if (mode == 1) listOf("sniff") else emptyList()) +
+            val head = (if (mode > 0) listOf("sniff") else emptyList()) +
                 listOf("hijack-dns", "hijack-dns", "resolve")
             assertEquals(head, actions.take(head.size))
-            assertTrue(rules.none { it.has("sniff_override_destination") })
+            assertEquals(mode == 2, rules.any { it["sniff_override_destination"]?.asBoolean == true })
             val probe = build(env, "rev24-$service-sniff-$mode-test", forTest = true)
             assertEquals(0, probe.getAsJsonArray("inbounds").size())
             assertTrue(probe.getAsJsonObject("route").getAsJsonArray("rules").none {

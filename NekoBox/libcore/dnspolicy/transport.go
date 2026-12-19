@@ -167,7 +167,7 @@ func New(ctx context.Context, _ log.ContextLogger, tag string, options Options) 
 		preferred: make(map[string]int), slots: make(chan struct{}, 64),
 	}, nil
 }
-func (t *Transport) Start(stage adapter.StartStage) error {
+func (t *Transport) Start(stage adapter.StartStage, _ *adapter.Scope) error {
 	if stage != adapter.StartStateStart {
 		return nil
 	}

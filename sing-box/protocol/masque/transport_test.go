@@ -64,7 +64,7 @@ func TestLoopbackTransport(t *testing.T) {
 					}
 					w.WriteHeader(200)
 					w.(http.Flusher).Flush()
-					typ, b, e := http3.ParseCapsule(quicvarint.NewReader(r.Body))
+					typ, b, e := http3.NewCapsuleParser(r.Body).Next()
 					if e != nil || typ != 0 {
 						done <- fmt.Errorf("H2 capsule: %v", e)
 						return
@@ -85,7 +85,7 @@ func TestLoopbackTransport(t *testing.T) {
 					w.WriteHeader(200)
 					s := w.(http3.HTTPStreamer).HTTPStream()
 					defer s.Close()
-					typ, b, e := http3.ParseCapsule(quicvarint.NewReader(s))
+					typ, b, e := http3.NewCapsuleParser(s).Next()
 					if e != nil || typ != 3 {
 						done <- fmt.Errorf("route advertisement: %v", e)
 						return

@@ -1,9 +1,9 @@
 package libcore
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
+	"github.com/sagernet/sing-box/adapter"
 	"net/netip"
 	"syscall"
 	"testing"
@@ -51,7 +51,7 @@ func TestPlatformTunConsumesDetachedFDAndRetainsOptions(t *testing.T) {
 	opts := tun.Options{MTU: 1400, Inet4Address: []netip.Prefix{prefix}}
 	w := new(boxPlatformInterfaceWrapper)
 	// A socket is deliberately not a TUN: querying its kernel interface name must fail and close both descriptors.
-	if dev, err := w.OpenTun(&opts, option.TunPlatformOptions{}); dev != nil || err == nil {
+	if dev, err := w.OpenInterface(&opts, option.TunPlatformOptions{}); dev != nil || err == nil {
 		t.Fatalf("invalid fd accepted: %v, %v", dev, err)
 	}
 	if platform.wire.MTU != 1400 || len(platform.wire.Inet4Address) != 1 || platform.wire.Inet4Address[0] != prefix {
@@ -74,12 +74,12 @@ func TestPlatformProcessInfoForPackageRouting(t *testing.T) {
 	intfBox, useProcfs = p, false
 	src, dst := netip.MustParseAddrPort("[2001:db8::1]:42"), netip.MustParseAddrPort("[2001:db8::2]:53")
 	w := new(boxPlatformInterfaceWrapper)
-	info, err := w.FindProcessInfo(context.Background(), "udp6", src, dst)
-	if err != nil || info.UserId != 1234 || info.PackageName != "fixture.app" || p.ownerProtocol != syscall.IPPROTO_UDP {
+	info, err := w.FindConnectionOwner(&adapter.FindConnectionOwnerRequest{IpProtocol: syscall.IPPROTO_UDP, SourceAddress: src.Addr().String(), SourcePort: int32(src.Port()), DestinationAddress: dst.Addr().String(), DestinationPort: int32(dst.Port())})
+	if err != nil || info.UserId != 1234 || len(info.AndroidPackageNames) != 1 || info.AndroidPackageNames[0] != "fixture.app" || p.ownerProtocol != syscall.IPPROTO_UDP {
 		t.Fatalf("owner: %+v %v protocol=%d", info, err, p.ownerProtocol)
 	}
 	p.uid = -1
-	if _, err := w.FindProcessInfo(context.Background(), "tcp", src, dst); err == nil {
+	if _, err := w.FindConnectionOwner(&adapter.FindConnectionOwnerRequest{IpProtocol: syscall.IPPROTO_TCP, SourceAddress: src.Addr().String(), SourcePort: int32(src.Port()), DestinationAddress: dst.Addr().String(), DestinationPort: int32(dst.Port())}); err == nil {
 		t.Fatal("invalid UID accepted")
 	}
 }

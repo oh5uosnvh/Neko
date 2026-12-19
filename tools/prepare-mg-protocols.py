@@ -2,7 +2,7 @@
 """Prepare the pinned MG ports. For a SHA-verified local archive use --archive.
 
 Edit offsets are zero-based, half-open ranges in the input identified by SHA256.
-Replacements contain only rev24 API adaptations and route/pool integration.
+Replacements contain only v1.14.9 API adaptations and route/pool integration.
 Both sides are hashed so a pin update requires reviewing the compatibility edits.
 """
 import argparse
@@ -22,7 +22,7 @@ FILES = [
      "36e5015cde5955a8c2e51ef6752d6045fab7ace435a71c97e712761e6d035196"),
     ("Neko-oppa/oppa/outbound.go",
      "e717764fdc3344eb4aeea15f6a596a6eaf3917a78ef6f885b680ed7d9254dae0",
-     "01d42952e0f8c94099d74107fbcec6e6d9d6175d971eec433c428350685ee40d"),
+     "5c7e38b838e725167ad8d0d2d44c57ace0deb4198d5582a59e184ce9ae5c752f"),
     ("Neko-oppa/oppa/outbound_test.go",
      "00ab697400cd17722ff935e6d33aeff334add80892df119e1dd7e7ed1f0205f8",
      "00ab697400cd17722ff935e6d33aeff334add80892df119e1dd7e7ed1f0205f8"),
@@ -34,7 +34,7 @@ FILES = [
      "d7e3ef62bba7572c78f3f3ced11968b17fae720bb6bb107bfbb619266758bc6f"),
     ("protocols/x365/outbound.go",
      "f41b4757aefc35b31d9b1c78b7f6a225724141a742d0473eb095604df5c03dbb",
-     "cd4cfd5aeecba735a0e8ac0d5204d1b1d4b4f39bc8a96b94e4fe4b3edfe935e2"),
+     "74d28943b2a52bc93d06513f5ae6169c059fdb3ae1935cac72a6e78c4897c062"),
     ("protocols/x365/outbound_test.go",
      "69e14854f69089cfa5cf86918ea1873edf134976a42009001d18649d7d078d13",
      "69e14854f69089cfa5cf86918ea1873edf134976a42009001d18649d7d078d13"),
@@ -126,6 +126,8 @@ EDITS = {
 }
 
 
+UPSTREAM_API_EDITS = {'Neko-oppa/oppa/outbound.go': [('tls.NewSTDClient(ctx, options.Server', 'tls.NewSTDClient(ctx, logger, options.Server'), ('tlsConfig.Config()', 'tlsConfig.STDConfig()')], 'protocols/x365/outbound.go': [('tls.NewClient(ctx, options.Server', 'tls.NewClient(ctx, logger, options.Server'), ('InterfaceUpdated()', 'InterfaceUpdated(ctx context.Context)')]}
+
 def prepare(archive):
     if not (MG / '.git').exists() and not archive:
         raise SystemExit('Pinned MG Git checkout required (use --archive only for a local snapshot)')
@@ -145,7 +147,12 @@ def prepare(archive):
         lines = data.decode().splitlines(keepends=True)
         for start, stop, insertion in reversed(EDITS.get(name, [])):
             lines[start:stop] = [insertion]
-        adapted = ''.join(lines).encode()
+        adapted_text = ''.join(lines)
+        for before, after in UPSTREAM_API_EDITS.get(name, []):
+            if before not in adapted_text:
+                raise SystemExit(f'Missing API edit target: {name}')
+            adapted_text = adapted_text.replace(before, after)
+        adapted = adapted_text.encode()
         if hashlib.sha256(adapted).hexdigest() != adapted_digest:
             raise SystemExit(f'Adapted digest mismatch: {name}')
         directory = ROOT / 'sing-box' / 'protocol' / source.parent.name

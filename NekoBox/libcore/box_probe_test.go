@@ -73,4 +73,3 @@ func TestStripAnsiEscapeCodes(t *testing.T) {
 		t.Fatalf("expected plain text to remain unchanged")
 	}
 }
-

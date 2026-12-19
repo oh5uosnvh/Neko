@@ -124,3 +124,16 @@ func (m *interfaceMonitor) RegisterMyInterface(name string) {
 	m.mu.Unlock()
 }
 func (m *interfaceMonitor) MyInterface() string { m.mu.Lock(); defer m.mu.Unlock(); return m.myName }
+
+func (m *interfaceMonitor) MyInterfaces() []string {
+	if name := m.MyInterface(); name != "" {
+		return []string{name}
+	}
+	return nil
+}
+
+func (*interfaceMonitor) AwaitingInitialUnderlay() bool {
+	underlay.Lock()
+	defer underlay.Unlock()
+	return underlay.version == 0
+}

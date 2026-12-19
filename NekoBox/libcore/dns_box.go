@@ -42,7 +42,7 @@ func newPlatformTransport(iif LocalDNSTransport, tag string, options option.Loca
 
 var _ adapter.DNSTransport = (*platformLocalDNSTransport)(nil)
 
-func (p *platformLocalDNSTransport) Start(stage adapter.StartStage) error {
+func (p *platformLocalDNSTransport) Start(stage adapter.StartStage, _ *adapter.Scope) error {
 	return nil
 }
 
@@ -130,3 +130,9 @@ func (p *platformLocalDNSTransport) Exchange(ctx context.Context, message *mDNS.
 		return dns.FixedResponse(message.Id, question, response.addresses, constant.DefaultDNSTTL), nil
 	}
 }
+
+func (p *platformLocalDNSTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(*mDNS.Msg, error)) {
+	go func() { reply, err := p.Exchange(ctx, message); callback(reply, err) }()
+}
+
+func (*platformLocalDNSTransport) Reset() {}

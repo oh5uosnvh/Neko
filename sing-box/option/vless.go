@@ -2,19 +2,14 @@ package option
 
 type VLESSInboundOptions struct {
 	ListenOptions
-	Users       []VLESSUser `json:"users,omitempty"`
-	Decryption  string      `json:"decryption,omitempty"`
-	XorMode     uint32      `json:"xor_mode,omitempty"`
-	SecondsFrom int64       `json:"seconds_from,omitempty"`
-	SecondsTo   int64       `json:"seconds_to,omitempty"`
-	Padding     string      `json:"padding,omitempty"`
+	Users []VLESSUser `json:"users,omitempty"`
 	InboundTLSOptionsContainer
 	Multiplex *InboundMultiplexOptions `json:"multiplex,omitempty"`
 	Transport *V2RayTransportOptions   `json:"transport,omitempty"`
 }
 
 type VLESSUser struct {
-	Name string `json:"name"`
+	Name string `json:"name,omitempty"`
 	UUID string `json:"uuid"`
 	Flow string `json:"flow,omitempty"`
 }
@@ -22,9 +17,9 @@ type VLESSUser struct {
 type VLESSOutboundOptions struct {
 	DialerOptions
 	ServerOptions
+	Encryption string      `json:"encryption,omitempty"`
 	UUID       string      `json:"uuid"`
 	Flow       string      `json:"flow,omitempty"`
-	Encryption string      `json:"encryption,omitempty"`
 	Network    NetworkList `json:"network,omitempty"`
 	OutboundTLSOptionsContainer
 	Multiplex      *OutboundMultiplexOptions `json:"multiplex,omitempty"`

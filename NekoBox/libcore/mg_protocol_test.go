@@ -34,7 +34,7 @@ func TestMGProductionRegistryDecodeConstructLifecycle(t *testing.T) {
 			if mode == "sing-box-include" {
 				r = include.OutboundRegistry()
 			}
-			ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), r, nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(nil), nekoboxAndroidServiceRegistry())
+			ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), r, nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(nil), nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry())
 			for _, fixture := range fixtures {
 				// Only synthetic credentials and loopback servers enter this fixture.
 				fixture = `{"server":"127.0.0.1","server_port":443,` + fixture[1:]
@@ -48,8 +48,10 @@ func TestMGProductionRegistryDecodeConstructLifecycle(t *testing.T) {
 					t.Fatalf("%s: %v", o.Type, err)
 				}
 				if lifecycle, ok := ob.(adapter.Lifecycle); ok {
+					scope := adapter.NewScope(ctx, log.NewNOPFactory().Logger())
+					defer scope.Close()
 					for _, stage := range adapter.ListStartStages {
-						if err = lifecycle.Start(stage); err != nil {
+						if err = lifecycle.Start(stage, scope); err != nil {
 							t.Fatal(err)
 						}
 					}

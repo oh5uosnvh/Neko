@@ -1,7 +1,7 @@
 package option
 
 // MasqueOutboundOptions configures MASQUE (CONNECT-IP / CONNECT-UDP / Cloudflare WARP)
-// outbound backed by native HTTP/2, HTTP/3 and the sing-box userspace IP stack.
+// outbound backed by embedded Mihomo.
 type MasqueOutboundOptions struct {
 	DialerOptions
 	ServerOptions

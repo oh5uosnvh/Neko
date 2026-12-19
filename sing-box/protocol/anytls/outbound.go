@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"os"
-	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -20,34 +19,33 @@ import (
 	"github.com/sagernet/sing/common/uot"
 
 	anytls "github.com/anytls/sing-anytls"
+	"github.com/anytls/sing-anytls/session"
 )
-
-var _ adapter.InterfaceUpdateListener = (*Outbound)(nil)
 
 func RegisterOutbound(registry *outbound.Registry) {
 	outbound.Register[option.AnyTLSOutboundOptions](registry, C.TypeAnyTLS, NewOutbound)
 }
 
+var _ adapter.OutboundWithMultiplex = (*Outbound)(nil)
+
 type Outbound struct {
 	outbound.Adapter
-	dialer    N.Dialer
-	server    M.Socksaddr
-	tlsConfig tls.Config
-	client    *anytls.Client
-	uotClient *uot.Client
-	logger    log.ContextLogger
-
-	clientConfig   anytls.ClientConfig
-	clientCtx      context.Context
-	clientLifetime context.Context
-	clientCancel   context.CancelFunc
-	clientMu       sync.RWMutex
-	closed         bool
+	ctx            context.Context
+	dialer         tls.Dialer
+	server         M.Socksaddr
+	tlsConfig      tls.Config
+	clientOptions  anytls.ClientConfig
+	client         *anytls.Client
+	clientMetadata string
+	sessionClient  *session.Client
+	uotClient      *uot.Client
+	logger         log.ContextLogger
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.AnyTLSOutboundOptions) (adapter.Outbound, error) {
 	outbound := &Outbound{
 		Adapter: outbound.NewAdapterWithDialerOptions(C.TypeAnyTLS, tag, []string{N.NetworkTCP, N.NetworkUDP}, options.DialerOptions),
+		ctx:     ctx,
 		server:  options.ServerOptions.Build(),
 		logger:  logger,
 	}
@@ -62,7 +60,13 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		return nil, E.New("tcp_fast_open is not supported with anytls outbound")
 	}
 
-	tlsConfig, err := tls.NewClient(ctx, options.Server, common.PtrValueOrDefault(options.TLS))
+	tlsConfig, err := tls.NewClientWithOptions(tls.ClientOptions{
+		Context:        ctx,
+		Logger:         logger,
+		ServerAddress:  options.Server,
+		Options:        common.PtrValueOrDefault(options.TLS),
+		DomainResolver: options.DomainResolver,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -76,10 +80,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
-	outbound.dialer = outboundDialer
 
-	outbound.clientCtx = ctx
-	outbound.clientConfig = anytls.ClientConfig{
+	outbound.dialer = tls.NewDialer(outboundDialer, tlsConfig)
+
+	outbound.clientOptions = anytls.ClientConfig{
 		Password:                 options.Password,
 		IdleSessionCheckInterval: options.IdleSessionCheckInterval.Build(),
 		IdleSessionTimeout:       options.IdleSessionTimeout.Build(),
@@ -87,19 +91,45 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		DialOut:                  outbound.dialOut,
 		Logger:                   logger,
 	}
-	outbound.clientLifetime, outbound.clientCancel = context.WithCancel(ctx)
-	client, err := anytls.NewClient(outbound.clientLifetime, outbound.clientConfig)
-	if err != nil {
-		outbound.clientCancel()
-		return nil, err
-	}
-	outbound.client = client
+	outbound.clientMetadata = options.ClientMetadata
+	return outbound, nil
+}
 
-	outbound.uotClient = &uot.Client{
-		Dialer:  anytlsDialer(outbound.createProxy),
+func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if stage != adapter.StartStateInitialize {
+		return nil
+	}
+	client, err := anytls.NewClient(h.ctx, h.clientOptions)
+	if err != nil {
+		return err
+	}
+	scope.Add(client.Close)
+	h.client = client
+	if h.clientMetadata != "" {
+		h.sessionClient = sessionClientOf(client)
+	}
+	h.uotClient = &uot.Client{
+		Dialer:  anytlsDialer(h.createProxy),
 		Version: uot.Version,
 	}
-	return outbound, nil
+	return nil
+}
+
+func (h *Outbound) createProxy(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
+	if h.sessionClient == nil {
+		return h.client.CreateProxy(ctx, destination)
+	}
+	conn, err := h.sessionClient.CreateStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	h.rewriteClientMetadata(conn)
+	err = M.SocksaddrSerializer.WriteAddrPort(conn, destination)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 type anytlsDialer func(ctx context.Context, destination M.Socksaddr) (net.Conn, error)
@@ -113,16 +143,11 @@ func (d anytlsDialer) ListenPacket(ctx context.Context, destination M.Socksaddr)
 }
 
 func (h *Outbound) dialOut(ctx context.Context) (net.Conn, error) {
-	conn, err := h.dialer.DialContext(ctx, N.NetworkTCP, h.server)
-	if err != nil {
-		return nil, err
-	}
-	tlsConn, err := tls.ClientHandshake(ctx, conn, h.tlsConfig)
-	if err != nil {
-		common.Close(tlsConn, conn)
-		return nil, err
-	}
-	return tlsConn, nil
+	return h.dialer.DialTLSContext(adapter.ContextForMultiplexSession(ctx), h.server)
+}
+
+func (h *Outbound) MultiplexEnabled() bool {
+	return true
 }
 
 func (h *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
@@ -146,72 +171,4 @@ func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	metadata.Destination = destination
 	h.logger.InfoContext(ctx, "outbound UoT packet connection to ", destination)
 	return h.uotClient.ListenPacket(ctx, destination)
-}
-
-// createProxy snapshots the current generation without holding clientMu over a
-// potentially blocking dial. UoT must also come through here, rather than retain
-// a method value bound to a client that has been retired by InterfaceUpdated.
-func (h *Outbound) createProxy(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
-	h.clientMu.RLock()
-	client, lifetime := h.client, h.clientLifetime
-	closed := h.closed
-	h.clientMu.RUnlock()
-	if closed || client == nil {
-		return nil, net.ErrClosed
-	}
-
-	dialCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(lifetime, cancel)
-	defer stop()
-	defer cancel()
-	conn, err := client.CreateProxy(dialCtx, destination)
-
-	h.clientMu.RLock()
-	retired := h.closed || h.client != client
-	h.clientMu.RUnlock()
-	if retired {
-		common.Close(conn)
-		// A dial may finish after Client.Close took its session snapshot. Close
-		// again to collect that late session, and never return its stream.
-		client.Close()
-		return nil, net.ErrClosed
-	}
-	return conn, err
-}
-
-func (h *Outbound) InterfaceUpdated() {
-	h.clientMu.Lock()
-	if h.closed {
-		h.clientMu.Unlock()
-		return
-	}
-	lifetime, cancel := context.WithCancel(h.clientCtx)
-	client, err := anytls.NewClient(lifetime, h.clientConfig)
-	if err != nil {
-		h.clientMu.Unlock()
-		cancel()
-		h.logger.Error("reset AnyTLS client: ", err)
-		return
-	}
-	oldClient, oldCancel := h.client, h.clientCancel
-	h.client, h.clientLifetime, h.clientCancel = client, lifetime, cancel
-	h.clientMu.Unlock()
-
-	oldCancel()
-	oldClient.Close()
-}
-
-func (h *Outbound) Close() error {
-	h.clientMu.Lock()
-	if h.closed {
-		h.clientMu.Unlock()
-		return nil
-	}
-	h.closed = true
-	client, cancel := h.client, h.clientCancel
-	h.client = nil
-	h.clientMu.Unlock()
-
-	cancel()
-	return client.Close()
 }

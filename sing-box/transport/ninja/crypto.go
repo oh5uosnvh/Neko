@@ -5,7 +5,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 
-	"lukechampine.com/blake3"
+	"github.com/metacubex/blake3"
 )
 
 // Derivation contexts of the ninja tunnel. These are BLAKE3 derive-key

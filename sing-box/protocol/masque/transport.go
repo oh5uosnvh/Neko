@@ -164,7 +164,7 @@ func (o *Outbound) openH2(ctx context.Context) (packetLink, error) {
 }
 
 type h3Conn struct {
-	q   quic.Connection
+	q   *quic.Conn
 	t   *quic.Transport
 	raw net.Conn
 	h   *http3.ClientConn
@@ -193,7 +193,7 @@ func (o *Outbound) openH3(ctx context.Context) (*h3Conn, error) {
 
 type h3Link struct {
 	*h3Conn
-	s http3.RequestStream
+	s *http3.RequestStream
 }
 
 func (h *h3Link) read(ctx context.Context) ([]byte, error) {
@@ -212,7 +212,7 @@ func (h *h3Link) read(ctx context.Context) ([]byte, error) {
 	}
 }
 func (h *h3Link) write(p []byte) error { return h.s.SendDatagram(append([]byte{0}, p...)) }
-func (c *h3Conn) connect(ctx context.Context, u *url.URL, proto string) (http3.RequestStream, error) {
+func (c *h3Conn) connect(ctx context.Context, u *url.URL, proto string) (*http3.RequestStream, error) {
 	s, e := c.h.OpenRequestStream(ctx)
 	if e != nil {
 		return nil, e

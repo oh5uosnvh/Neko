@@ -11,7 +11,7 @@ type TrojanInboundOptions struct {
 }
 
 type TrojanUser struct {
-	Name     string `json:"name"`
+	Name     string `json:"name,omitempty"`
 	Password string `json:"password"`
 }
 
@@ -19,7 +19,7 @@ type TrojanOutboundOptions struct {
 	DialerOptions
 	ServerOptions
 	Password string      `json:"password"`
-	Mpw      string      `json:"mpw,omitempty"`
+	Mpw      string      `json:"mpw,omitempty"` // FastUP marker only; ignored by standard Trojan.
 	Network  NetworkList `json:"network,omitempty"`
 	OutboundTLSOptionsContainer
 	Multiplex *OutboundMultiplexOptions `json:"multiplex,omitempty"`

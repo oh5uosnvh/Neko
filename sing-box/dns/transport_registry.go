@@ -2,6 +2,8 @@ package dns
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -43,8 +45,15 @@ func NewTransportRegistry() *TransportRegistry {
 		optionsType:  make(map[string]optionsConstructorFunc),
 		constructors: make(map[string]constructorFunc),
 	}
+	// Both the standard and Android registries use this constructor.
 	RegisterTransport(registry, C.DNSTypeFallback, newFallbackTransport)
 	return registry
+}
+
+func (r *TransportRegistry) OptionTypes() []string {
+	r.access.Lock()
+	defer r.access.Unlock()
+	return slices.Sorted(maps.Keys(r.optionsType))
 }
 
 func (r *TransportRegistry) CreateOptions(transportType string) (any, bool) {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,8 +27,8 @@ type reuseHandler struct {
 	opens       atomic.Uint32
 }
 
-func (*reuseHandler) PrepareConnection(string, M.Socksaddr, M.Socksaddr) error {
-	return nil
+func (*reuseHandler) JudgeFlow(uint8, netip.AddrPort, netip.AddrPort, []byte) tun.FlowVerdict {
+	return tun.FlowVerdict{Action: tun.ActionAccept}
 }
 
 func (h *reuseHandler) NewConnectionEx(_ context.Context, c net.Conn, _, _ M.Socksaddr, _ N.CloseHandlerFunc) {
@@ -35,7 +36,7 @@ func (h *reuseHandler) NewConnectionEx(_ context.Context, c net.Conn, _, _ M.Soc
 	_, _ = c.Write([]byte{byte(h.opens.Add(1))})
 }
 
-// On reconnect, queue a retransmitted copy of the client's real SYN on the
+// On reconnect, queue a retranmitted copy of the client's real SYN on the
 // TIME_WAIT endpoint before the TCP worker runs. Neither copy may cause an RST.
 // Only touches the in-process link; no packet is sent to the host network.
 type duplicateOpeningSYN struct {

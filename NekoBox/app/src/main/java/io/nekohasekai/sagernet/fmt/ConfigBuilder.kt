@@ -180,10 +180,8 @@ fun buildConfig(
         .mapNotNull { dns -> dns.trim().takeIf { it.isNotBlank() && !it.startsWith("#") } }
     val enableDnsRouting = environment.enableDnsRouting
     val useFakeDns = environment.enableFakeDns && !forTest
-    // rev24 supports destination replacement on public inbound options, not on a
-    // sniff route action. Do not move this onto internal plugin mapping inbounds.
     val sniffOverride = environment.trafficSniffing == 2
-    val sniffRule = !forTest && environment.trafficSniffing > 0 && !sniffOverride
+    val sniffRule = !forTest && environment.trafficSniffing > 0
     val externalIndexMap = ArrayList<IndexEntity>()
     val ipv6Mode = if (forTest) IPv6Mode.ENABLE else environment.ipv6Mode
 
@@ -253,10 +251,6 @@ fun buildConfig(
             if (isVPN) inbounds.add(Inbound_TunOptions().apply {
                 type = "tun"
                 tag = "tun-in"
-                if (sniffOverride) {
-                    sniff = true
-                    sniff_override_destination = true
-                }
                 stack = when (environment.tunImplementation) {
                     TunImplementation.GVISOR -> "gvisor"
                     TunImplementation.SYSTEM -> "system"
@@ -283,10 +277,6 @@ fun buildConfig(
             inbounds.add(Inbound_MixedOptions().apply {
                 type = "mixed"
                 tag = TAG_MIXED
-                if (sniffOverride) {
-                    sniff = true
-                    sniff_override_destination = true
-                }
                 listen = bind
                 listen_port = environment.mixedPort
             })
@@ -315,6 +305,7 @@ fun buildConfig(
                 // inbounds carry proxy handshakes and must not be sniffed.
                 inbound = listOf("tun-in", TAG_MIXED)
                 action = "sniff"
+                if (sniffOverride) sniff_override_destination = true
             })
         }
         if (environment.resolveDestination) {

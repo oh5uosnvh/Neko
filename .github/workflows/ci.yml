@@ -45,7 +45,7 @@ jobs:
         with:
           go-version: '1.26.7'
           cache: false
-      - name: Prepare pinned rev24 gVisor and verify transparent TCP tuple reuse
+      - name: Prepare v1.14.9 gVisor and verify transparent TCP tuple reuse
         run: |
           python3 tools/prepare-gvisor.py
           cd sing-box
@@ -64,7 +64,7 @@ jobs:
         working-directory: sing-box
         shell: bash
         run: |
-          tags='with_conntrack,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,no_tailscale'
+          tags='with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,no_tailscale'
           listed_packages=$(go list -tags="$tags" ./...)
           packages=()
           while IFS= read -r pkg; do
@@ -81,7 +81,7 @@ jobs:
           go test -count=1 -v ../NekoBox/libcore/mg_wire_test.go
       - name: Test libcore
         working-directory: NekoBox/libcore
-        run: go test -tags='with_conntrack,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,no_tailscale' ./...
+        run: go test -tags='with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,no_tailscale' ./...
 
   android-pr-check:
     name: Android PR check (unsigned)
@@ -218,7 +218,7 @@ jobs:
           for db in geoip geosite; do
             unzip -p "${apks[0]}" "assets/sing-box/$db.db.xz" | xz -dc > "$NEKOPRO_PACKAGED_GEO_DIR/$db.db"
           done
-          go test -count=1 -tags='with_conntrack,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,no_tailscale' -run '^Test(AppGeneratedPrivateConfigs|ReleaseAPKSmartRouteConstruction)$' -v .
+          go test -count=1 -tags='with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,no_tailscale' -run '^Test(AppGeneratedPrivateConfigs|ReleaseAPKSmartRouteConstruction)$' -v .
       - name: Verify APK signatures, 16 KB ELF alignment, and generate checksums
         id: verify_apks
         working-directory: NekoBox/app/build/outputs/apk/oss/release

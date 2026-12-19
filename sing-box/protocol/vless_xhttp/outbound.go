@@ -49,7 +49,7 @@ func native(o option.VlessXHTTPOutboundOptions) (option.VLESSOutboundOptions, er
 		if o.Fingerprint != "" {
 			normalized := strings.ReplaceAll(strings.TrimSpace(o.Fingerprint), ":", "")
 			if v, e := hex.DecodeString(normalized); e == nil && len(v) == 32 {
-				t.PeerCertificateFingerprint = normalized
+				t.CertificateSHA256 = [][]byte{v}
 			} else if fp == "" {
 				fp = o.Fingerprint
 			} else {

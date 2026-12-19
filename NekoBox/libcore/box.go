@@ -17,7 +17,6 @@ import (
 	"github.com/matsuridayo/libneko/protect_server"
 	"github.com/matsuridayo/libneko/speedtest"
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/experimental/libbox/platform"
 	"github.com/sagernet/sing-box/experimental/v2rayapi"
 	"github.com/sagernet/sing-box/protocol/group"
 
@@ -103,7 +102,7 @@ func (b *BoxInstance) ResetConnections() bool {
 	if b.state != boxStateStarted || b.Box == nil || !b.probeReady.Load() {
 		return false
 	}
-	b.Box.Network().ResetNetwork()
+	b.Box.Network().ResetNetwork(b.lifetime)
 	return true
 }
 
@@ -130,10 +129,10 @@ func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *Box
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = box.Context(ctx,
 		nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(),
-		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(),
+		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry(),
 	)
 	ctx = service.ContextWithDefaultRegistry(ctx)
-	service.MustRegister[platform.Interface](ctx, &boxPlatformInterfaceWrapper{})
+	service.MustRegister[adapter.PlatformInterface](ctx, &boxPlatformInterfaceWrapper{})
 
 	// parse options
 	options, err := decodeLegacyDNSConfig(ctx, config)
@@ -192,10 +191,10 @@ func NewTestSingBoxInstanceCancellable(config string, localTransport LocalDNSTra
 	ctx, cancel := context.WithCancel(parent)
 	ctx = box.Context(ctx,
 		nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(),
-		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(),
+		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(), nekoboxAndroidCertificateProviderRegistry(),
 	)
 	ctx = service.ContextWithDefaultRegistry(ctx)
-	service.MustRegister[platform.Interface](ctx, &boxPlatformInterfaceWrapper{})
+	service.MustRegister[adapter.PlatformInterface](ctx, &boxPlatformInterfaceWrapper{})
 	options, err := decodeLegacyDNSConfig(ctx, config)
 	if err != nil {
 		cancel()
@@ -281,7 +280,7 @@ func (b *BoxInstance) Sleep() {
 	if b.pauseManager != nil {
 		b.pauseManager.DevicePause()
 	}
-	// _ = b.Box.Router().ResetNetwork()
+	// _ = b.Box.Router().ResetNetwork(b.lifetime)
 }
 
 func (b *BoxInstance) Wake() {
