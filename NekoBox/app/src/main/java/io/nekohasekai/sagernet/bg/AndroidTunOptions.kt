@@ -64,7 +64,11 @@ internal class AndroidTunOptions private constructor(
                 "TUN addresses conflict with app IPv6 mode"
             }
             val addresses = v4 + v6
-            val dns = wire.strings("DNSServers").map { text ->
+            require(!wire.has("DNSServers") || !wire.has("DNSAddress")) { "Conflicting TUN DNS fields" }
+            val dnsMode = wire["DNSMode"]?.asString.orEmpty()
+            val explicitDns = wire.strings(if (wire.has("DNSAddress")) "DNSAddress" else "DNSServers")
+            require(dnsMode != "disabled" || explicitDns.isEmpty()) { "TUN DNS addresses set while DNS is disabled" }
+            val dns = if (dnsMode == "disabled") emptyList() else explicitDns.map { text ->
                 numericAddress(text).also {
                     require(if (it is Inet4Address) v4.isNotEmpty() else v6.isNotEmpty()) { "TUN DNS family has no address" }
                 }
@@ -108,7 +112,12 @@ internal class AndroidTunOptions private constructor(
         private fun validateNativeOptions(wire: JsonObject) {
             for ((key, value) in wire.entrySet()) {
                 val supported = when (key) {
-                    "MTU", "Inet4Address", "Inet6Address", "DNSServers" -> true
+                    "MTU", "Inet4Address", "Inet6Address", "DNSServers", "DNSAddress" -> true
+                    "NetNs" -> value.isJsonPrimitive && value.asJsonPrimitive.isString && value.asString.isEmpty()
+                    "DNSMode" -> value.isJsonPrimitive && value.asJsonPrimitive.isString &&
+                        value.asString in listOf("", "disabled", "native", "hijack")
+                    "AutoRedirectResetMark" -> value.toString() in listOf("0", "8229")
+                    "AutoRedirectNFQueue" -> value.toString() in listOf("0", "100")
                     // sing-box supplies this hint even when interface_name is unset. Android assigns the actual name.
                     "Name" -> value.isJsonPrimitive && value.asJsonPrimitive.isString && value.asString.matches(Regex("(?:tun[0-9]*)?"))
                     "IPRoute2TableIndex" -> value.toString() in listOf("0", "2022")
@@ -120,10 +129,12 @@ internal class AndroidTunOptions private constructor(
                     "FileDescriptor" -> value.toString() == "0"
                     "Inet4Gateway", "Inet6Gateway" -> value.isJsonPrimitive && value.asJsonPrimitive.isString && value.asString.isEmpty()
                     "GSO", "AutoRoute", "InterfaceScope", "AutoRedirectMarkMode", "StrictRoute",
-                    "EXP_DisableDNSHijack", "EXP_MultiPendingPackets", "EXP_SendMsgX" -> value.toString() == "false"
+                    "ExcludeMPTCP", "EXP_ExternalConfiguration", "EXP_DisableDNSHijack",
+                    "EXP_MultiPendingPackets", "EXP_SendMsgX" -> value.toString() == "false"
                     "Inet4LoopbackAddress", "Inet6LoopbackAddress", "Inet4RouteAddress", "Inet6RouteAddress",
                     "Inet4RouteExcludeAddress", "Inet6RouteExcludeAddress", "IncludeInterface", "ExcludeInterface",
-                    "IncludeUID", "ExcludeUID", "IncludeAndroidUser", "IncludePackage", "ExcludePackage" ->
+                    "IncludeUID", "ExcludeUID", "IncludeAndroidUser", "IncludePackage", "ExcludePackage",
+                    "IncludeMACAddress", "ExcludeMACAddress" ->
                         value.isJsonNull || value.isJsonArray && value.asJsonArray.size() == 0
                     else -> false
                 }

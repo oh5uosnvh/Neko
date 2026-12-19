@@ -20,6 +20,8 @@ class AndroidTunOptionsTest {
         val options = parse(wire().dropLast(1) + """, "Name":"tun0", "GSO":false, "AutoRoute":false,
             "IPRoute2TableIndex":2022, "IPRoute2RuleIndex":9000, "IPRoute2AutoRedirectFallbackRuleIndex":32768,
             "AutoRedirectInputMark":8227, "AutoRedirectOutputMark":8228, "Inet4Gateway":"", "Inet6Gateway":"",
+            "NetNs":"", "DNSMode":"", "AutoRedirectResetMark":8229, "AutoRedirectNFQueue":100,
+            "ExcludeMPTCP":false, "EXP_ExternalConfiguration":false, "IncludeMACAddress":null, "ExcludeMACAddress":[],
             "IncludePackage":null, "Inet6RouteAddress":[], "InterfaceFinder":null, "FileDescriptor":0}""")
         assertEquals(1400, options.mtu)
         assertEquals(listOf("172.19.0.1/28", "fdfe:dcba:9876::1/126"),
@@ -68,6 +70,19 @@ class AndroidTunOptionsTest {
         }
         for (mode in listOf(IPv6Mode.ONLY, IPv6Mode.DISABLE)) {
             assertThrows(IllegalArgumentException::class.java) { parse(wire(), mode) }
+        }
+    }
+
+    @Test fun currentCoreDnsAddressControlsDnsAndHostRoutes() {
+        val current = wire(dns = """["192.168.1.53","fd01::53"]""").replace("DNSServers", "DNSAddress")
+        val options = parse(current.dropLast(1) + """, "DNSMode":"hijack"}""")
+        assertEquals(listOf("192.168.1.53", "fd01::53"), options.dns())
+        assertEquals(listOf("8.0.0.0/7", "2000::/3", "192.168.1.53/32", "fd01::53/128", "198.18.0.0/15"),
+            options.routes(true, false))
+        val disabled = wire().replace("DNSServers", "DNSAddress").dropLast(1) + """, "DNSMode":"disabled"}"""
+        assertEquals(emptyList<String>(), parse(disabled).dns())
+        assertThrows(IllegalArgumentException::class.java) {
+            parse(current.dropLast(1) + """, "DNSServers":[]}""")
         }
     }
 
