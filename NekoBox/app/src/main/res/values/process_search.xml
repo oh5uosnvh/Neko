@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="always_find_process">Always find process</string>
-    <string name="always_find_process_summary">Look up the app that owns each eligible connection, even when no rule needs it. Turn this on to see app names in the dashboard. Rules that need app information still work when this is off.</string>
+    <string name="always_find_process_summary">Enabling this may increase battery usage.</string>
 </resources>

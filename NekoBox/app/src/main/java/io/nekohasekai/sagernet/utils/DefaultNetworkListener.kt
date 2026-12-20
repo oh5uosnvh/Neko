@@ -84,6 +84,9 @@ object DefaultNetworkListener {
     }
 
     private class Callback : ConnectivityManager.NetworkCallback() {
+        private var lastLinkSignature: String? = null
+        private var lastCapabilitiesSignature: String? = null
+
         private fun dispatch(update: () -> Boolean) {
             val deliver = Runnable {
                 if (registered === this && update()) {
@@ -97,15 +100,32 @@ object DefaultNetworkListener {
         }
 
         override fun onAvailable(network: Network) = dispatch {
+            lastLinkSignature = null
+            lastCapabilitiesSignature = null
             // From O onward the ordered LinkProperties callback supplies the snapshot. Older
             // versions do not guarantee it immediately follows onAvailable.
             val initial = if (Build.VERSION.SDK_INT < 26) SagerNet.connectivity.getLinkProperties(network)?.interfaceName else null
             current.available(network, initial)
         }
         override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) = dispatch {
-            current.properties(network, link.interfaceName)
+            if (current.network != network) return@dispatch false
+            val signature = link.toString()
+            val changed = lastLinkSignature != signature
+            lastLinkSignature = signature
+            current.properties(network, link.interfaceName) || changed
         }
-        override fun onLost(network: Network) = dispatch { current.lost(network) }
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = dispatch {
+            if (current.network != network) return@dispatch false
+            val signature = capabilities.toString()
+            val changed = lastCapabilitiesSignature != signature
+            lastCapabilitiesSignature = signature
+            changed
+        }
+        override fun onLost(network: Network) = dispatch {
+            lastLinkSignature = null
+            lastCapabilitiesSignature = null
+            current.lost(network)
+        }
     }
 }
 

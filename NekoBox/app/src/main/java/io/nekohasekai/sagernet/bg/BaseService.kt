@@ -103,6 +103,11 @@ class BaseService {
         }
         internal var recovery: NetworkRecovery<android.net.Network>? = null
 
+        internal fun screenOn() {
+            val active = proxy?.takeIf { it.isInitialized() }
+            recovery?.screenOn { active?.box?.wake() }
+        }
+
         @android.annotation.TargetApi(23)
         internal fun updateIdleState() {
             val active = proxy?.takeIf { it.isInitialized() } ?: return
@@ -482,7 +487,7 @@ class BaseService {
                 withContext(Dispatchers.IO) { active.box.resetConnections() }
             }
             data.recovery = recovery
-            DefaultNetworkListener.start(this, beforeChange = recovery::networkChanging) { network, interfaceName ->
+            DefaultNetworkListener.start(this, beforeChange = recovery::underlayChanging) { network, interfaceName ->
                 if (network != SagerNet.underlyingNetwork) {
                     SagerNet.underlyingNetwork = network
                     DataStore.vpnService?.updateUnderlyingNetwork()

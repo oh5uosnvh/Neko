@@ -26,7 +26,7 @@ class ControlProbeTest {
     }
 
     @Test fun resetAfterAdmissionCancelsOldProbeAndWaitsForResetInSameBudget() = runTest {
-        val recovery = NetworkRecovery<Int>(this, { currentTime }, { true }, { false }) { delay(200) }
+        val recovery = NetworkRecovery<Int>(this, { currentTime }, { true }, { false }) { delay(200); true }
         recovery.network(1, "first"); recovery.started()
         val budgets = mutableListOf<Int>(); var released = false
         val result = async { measureControlProbe(3508, { currentTime }, recovery.probeNetwork) {

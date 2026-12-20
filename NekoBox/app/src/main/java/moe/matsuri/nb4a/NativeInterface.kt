@@ -50,22 +50,17 @@ class NativeInterface : BoxPlatformInterface, NB4AInterface {
     }
 
     override fun packageNameByUid(uid: Int): String {
-        PackageCache.awaitLoadSync()
-
-        if (uid <= 1000L) {
-            return "android"
+        if (uid <= 1000L) return "android"
+        if (PackageCache.isLoaded()) {
+            PackageCache.uidMap[uid]?.firstOrNull()?.let { return it }
         }
-
-        val packageNames = PackageCache.uidMap[uid]
-        if (!packageNames.isNullOrEmpty()) for (packageName in packageNames) {
-            return packageName
-        }
-
-        error("unknown uid $uid")
+        // Do not block the first routed packet on the full installed-package scan.
+        // ConnectivityManager already gave us the UID; resolve only that UID here.
+        return app.packageManager.getPackagesForUid(uid)?.firstOrNull().orEmpty()
     }
 
     override fun uidByPackageName(packageName: String): Int {
-        PackageCache.awaitLoadSync()
+        if (!PackageCache.isLoaded()) return 0
         return PackageCache[packageName] ?: 0
     }
 

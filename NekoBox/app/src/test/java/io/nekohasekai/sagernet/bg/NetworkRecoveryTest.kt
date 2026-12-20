@@ -18,6 +18,7 @@ class NetworkRecoveryTest {
         val recovery = NetworkRecovery<Int>(scope, { scope.currentTime }, { networkEnabled }, { wakeEnabled }) {
             resets += scope.currentTime
             delay(resetDuration)
+            true
         }
         fun available(n: Int, initial: String? = null) = emit(snapshot.available(n, initial))
         fun link(n: Int, name: String?) = emit(snapshot.properties(n, name))
@@ -64,7 +65,7 @@ class NetworkRecoveryTest {
         val d = Device(this); d.connected()
         d.available(102); d.lost(101); d.link(101, "rmnet0"); d.link(102, "wlan0")
         repeat(100) { d.available(102); d.link(102, "wlan0") }
-        advanceUntilIdle(); assertEquals(listOf(500L), d.resets)
+        advanceUntilIdle(); assertEquals(listOf(0L), d.resets)
         assertEquals(102, d.snapshot.network); assertEquals("wlan0", d.snapshot.name)
     }
 
@@ -97,6 +98,16 @@ class NetworkRecoveryTest {
         advanceUntilIdle(); assertTrue(d.resets.isEmpty())
         d.available(103); advanceUntilIdle(); assertTrue(d.resets.isEmpty())
         d.link(103, "wlan0"); advanceUntilIdle(); assertEquals(1, d.resets.size)
+    }
+
+    @Test fun screenOnWakeResetSkipsDebounceAndCooldown() = runTest {
+        val d = Device(this); d.connected(); d.wakeEnabled = true
+        d.available(102, "rmnet0")
+        advanceTimeBy(100)
+        assertTrue(d.resets.isEmpty())
+        d.recovery.screenOn()
+        advanceUntilIdle()
+        assertEquals(listOf(100L), d.resets)
     }
 
     @Test fun settingOffAndStoppedGenerationNeverReset() = runTest {

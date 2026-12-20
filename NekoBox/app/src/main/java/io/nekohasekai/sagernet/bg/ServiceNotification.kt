@@ -201,8 +201,11 @@ class ServiceNotification(
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (service.data.state == BaseService.State.Connected) {
-            listenPostSpeed = intent.action == Intent.ACTION_SCREEN_ON
+        if (intent.action == Intent.ACTION_SCREEN_ON) {
+            service.data.screenOn()
+            listenPostSpeed = service.data.state == BaseService.State.Connected
+        } else if (service.data.state == BaseService.State.Connected) {
+            listenPostSpeed = false
         }
     }
 

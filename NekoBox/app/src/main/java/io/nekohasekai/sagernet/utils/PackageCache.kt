@@ -67,6 +67,8 @@ object PackageCache {
     operator fun get(uid: Int) = uidMap[uid]
     operator fun get(packageName: String) = packageMap[packageName]
 
+    fun isLoaded(): Boolean = ::packageMap.isInitialized
+
     fun awaitLoadSync() {
         if (::packageMap.isInitialized) {
             return
