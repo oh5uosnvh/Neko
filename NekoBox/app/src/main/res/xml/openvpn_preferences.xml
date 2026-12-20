@@ -1,16 +1,39 @@
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
-<EditTextPreference app:key="name" app:title="@string/profile_name" />
-<PreferenceCategory app:title="OpenVPN">
-<EditTextPreference app:key="serverAddress" app:title="Server" />
-<EditTextPreference app:key="serverPort" app:title="Port" />
-<EditTextPreference app:key="mode" app:title="Mode (tls/static_key)" />
-<EditTextPreference app:key="network" app:title="Network (udp/tcp)" />
-<EditTextPreference app:key="username" app:title="Username" />
-<EditTextPreference app:key="password" app:title="Password" />
-<EditTextPreference app:key="address" app:title="Tunnel address" />
-<EditTextPreference app:key="certificate" app:title="Certificate" />
-<EditTextPreference app:key="tlsServerName" app:title="TLS server name" />
-<SwitchPreference app:key="tlsInsecure" app:title="TLS insecure" />
-<EditTextPreference app:key="mtu" app:title="MTU" />
-<EditTextPreference app:key="advancedJson" app:title="Advanced endpoint JSON" />
-</PreferenceCategory></PreferenceScreen>
+    <EditTextPreference app:key="name" app:title="@string/profile_name" />
+    <PreferenceCategory app:title="@string/vpn_openvpn_connection">
+        <EditTextPreference app:key="serverAddress" app:title="@string/vpn_server_host" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="serverPort" app:title="@string/vpn_server_port" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="mode" app:title="@string/vpn_openvpn_mode" app:defaultValue="tls" app:entries="@array/vpn_openvpn_mode_entries" app:entryValues="@array/vpn_openvpn_mode_values" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="network" app:title="@string/vpn_openvpn_network" app:defaultValue="udp" app:entries="@array/vpn_openvpn_network_entries" app:entryValues="@array/vpn_openvpn_network_values" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="username" app:title="@string/vpn_username" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="password" app:title="@string/vpn_password" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="address" app:title="@string/vpn_openvpn_addresses" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="peerAddress" app:title="@string/vpn_openvpn_peer_address" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="peerAddressIPv6" app:title="@string/vpn_openvpn_peer_address_ipv6" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="mtu" app:title="@string/vpn_mtu" app:defaultValue="1500" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="@string/vpn_openvpn_tls" app:key="vpnOpenVpnTlsCategory">
+        <EditTextPreference app:key="certificate" app:title="@string/vpn_ca_certificate" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="clientCertificate" app:title="@string/vpn_client_certificate" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="clientKey" app:title="@string/vpn_client_private_key" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="peerFingerprint" app:title="@string/vpn_openvpn_peer_fingerprint" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="tlsServerName" app:title="@string/vpn_tls_server_name" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="tlsServerNameType" app:title="@string/vpn_openvpn_server_name_type" app:defaultValue="" app:entries="@array/vpn_openvpn_name_type_entries" app:entryValues="@array/vpn_openvpn_name_type_values" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="tlsVersionMin" app:title="@string/vpn_tls_minimum" app:defaultValue="" app:entries="@array/vpn_tls_version_entries" app:entryValues="@array/vpn_tls_version_values" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="tlsVersionMax" app:title="@string/vpn_tls_maximum" app:defaultValue="" app:entries="@array/vpn_tls_version_entries" app:entryValues="@array/vpn_tls_version_values" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="controlWrapType" app:title="@string/vpn_openvpn_control_wrap_type" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="controlWrapKey" app:title="@string/vpn_openvpn_control_wrap_key" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="controlWrapDirection" app:title="@string/vpn_openvpn_control_wrap_direction" app:defaultValue="" app:entries="@array/vpn_openvpn_key_direction_entries" app:entryValues="@array/vpn_openvpn_key_direction_values" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="dataCiphers" app:title="@string/vpn_openvpn_data_ciphers" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="dataCiphersFallback" app:title="@string/vpn_openvpn_data_ciphers_fallback" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="auth" app:title="@string/vpn_openvpn_auth_digest" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="@string/vpn_openvpn_static_key" app:key="vpnOpenVpnStaticCategory">
+        <EditTextPreference app:key="staticKey" app:title="@string/vpn_openvpn_static_key_value" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="keyDirection" app:title="@string/vpn_openvpn_key_direction" app:defaultValue="" app:entries="@array/vpn_openvpn_key_direction_entries" app:entryValues="@array/vpn_openvpn_key_direction_values" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="cipher" app:title="@string/vpn_openvpn_static_cipher" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="@string/vpn_advanced_json_title" app:key="vpnOpenVpnAdvancedCategory">
+        <EditTextPreference app:key="advancedJson" app:title="@string/vpn_advanced_json_title" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+</PreferenceScreen>

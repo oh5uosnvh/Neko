@@ -27,6 +27,12 @@ import (
 
 var _ adapter.Router = (*Router)(nil)
 
+// Process rules are never disabled by the preference. The preference only controls
+// the optional lookup for traffic that has no process/package/user predicate.
+func needsProcessSearch(options option.RouteOptions, dnsOptions option.DNSOptions) bool {
+	return options.FindProcess || hasRule(options.Rules, isProcessRule) || hasDNSRule(dnsOptions.Rules, isProcessDNSRule)
+}
+
 type Router struct {
 	ctx                          context.Context
 	logger                       log.ContextLogger
@@ -69,7 +75,7 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.Route
 		httpClientManager: service.FromContext[adapter.HTTPClientManager](ctx),
 		rules:             make([]adapter.Rule, 0, len(options.Rules)),
 		ruleSetMap:        make(map[string]adapter.RuleSet),
-		needFindProcess:   hasRule(options.Rules, isProcessRule) || hasDNSRule(dnsOptions.Rules, isProcessDNSRule) || options.FindProcess || C.IsAndroid && platformInterface != nil,
+		needFindProcess:   needsProcessSearch(options, dnsOptions),
 		needFindNeighbor:  hasRule(options.Rules, isNeighborRule) || hasDNSRule(dnsOptions.Rules, isNeighborDNSRule) || hasLocalNeighborDNSServer(dnsOptions.Servers) || options.FindNeighbor,
 		leaseFiles:        options.DHCPLeaseFiles,
 		pauseManager:      service.FromContext[pause.Manager](ctx),

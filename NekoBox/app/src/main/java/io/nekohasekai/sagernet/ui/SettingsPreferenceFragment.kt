@@ -326,9 +326,10 @@ class SettingsPreferenceFragment : Pre26PreferenceFragment() {
 
         val alwaysFindProcess = findPreference<SwitchPreference>(Key.ALWAYS_FIND_PROCESS)!!
         alwaysFindProcess.setOnPreferenceChangeListener { _, newValue ->
+            // Commit the value before the background process rebuilds its config.
             DataStore.alwaysFindProcess = newValue as Boolean
             if (DataStore.serviceState.connected) {
-                SagerNet.reloadService(io.nekohasekai.sagernet.bg.ReloadReason.ClashApiChanged)
+                SagerNet.reloadService()
             } else {
                 needReload()
             }

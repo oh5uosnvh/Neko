@@ -291,7 +291,7 @@ fun buildConfig(
         // init routing object
         route = RouteOptions().apply {
             auto_detect_interface = true
-            find_process = DataStore.alwaysFindProcess
+            find_process = true.takeIf { !forTest && environment.alwaysFindProcess }
             default_domain_resolver = "dns-direct"
             // WireGuard is an endpoint since 1.13; without route.final the
             // default outbound falls back to the first *outbound* (direct),

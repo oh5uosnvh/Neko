@@ -1,3 +1,29 @@
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
-<EditTextPreference app:key="name" app:title="@string/profile_name" />
-<PreferenceCategory app:title="OpenConnect"><EditTextPreference app:key="serverAddress" app:title="Server"/><EditTextPreference app:key="serverPort" app:title="Port"/><EditTextPreference app:key="flavor" app:title="Flavor"/><EditTextPreference app:key="username" app:title="Username"/><EditTextPreference app:key="password" app:title="Password"/><EditTextPreference app:key="tokenMode" app:title="Token mode"/><EditTextPreference app:key="tokenSecret" app:title="Token secret"/><EditTextPreference app:key="tlsServerName" app:title="TLS server name"/><SwitchPreference app:key="tlsInsecure" app:title="TLS insecure"/><SwitchPreference app:key="noUdp" app:title="Disable UDP"/><EditTextPreference app:key="mtu" app:title="MTU"/><EditTextPreference app:key="advancedJson" app:title="Advanced endpoint JSON"/></PreferenceCategory></PreferenceScreen>
+    <EditTextPreference app:key="name" app:title="@string/profile_name" />
+    <PreferenceCategory app:title="@string/vpn_openconnect_connection">
+        <EditTextPreference app:key="serverAddress" app:title="@string/vpn_server_host" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="serverPort" app:title="@string/vpn_server_port" app:defaultValue="443" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="serverPath" app:title="@string/vpn_openconnect_server_path" app:useSimpleSummaryProvider="true" />
+        <ListPreference app:key="flavor" app:title="@string/vpn_openconnect_flavor" app:defaultValue="anyconnect" app:entries="@array/vpn_openconnect_flavor_entries" app:entryValues="@array/vpn_openconnect_flavor_values" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="username" app:title="@string/vpn_username" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="password" app:title="@string/vpn_password" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="authGroup" app:title="@string/vpn_openconnect_auth_group" app:useSimpleSummaryProvider="true" />
+        <SwitchPreference app:key="noUdp" app:title="@string/vpn_openconnect_disable_udp" app:defaultValue="false" />
+        <EditTextPreference app:key="mtu" app:title="@string/vpn_mtu" app:defaultValue="1400" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="@string/vpn_openconnect_token">
+        <ListPreference app:key="tokenMode" app:title="@string/vpn_openconnect_token_mode" app:defaultValue="" app:entries="@array/vpn_openconnect_token_entries" app:entryValues="@array/vpn_openconnect_token_values" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="tokenSecret" app:title="@string/vpn_openconnect_token_secret" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="@string/vpn_openconnect_tls">
+        <EditTextPreference app:key="tlsServerName" app:title="@string/vpn_tls_server_name" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="certificateAuthority" app:title="@string/vpn_ca_certificate" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="peerFingerprint" app:title="@string/vpn_openconnect_peer_fingerprint" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="clientCertificate" app:title="@string/vpn_client_certificate" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="clientKey" app:title="@string/vpn_client_private_key" app:useSimpleSummaryProvider="true" />
+        <EditTextPreference app:key="clientKeyPassword" app:title="@string/vpn_client_key_password" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="@string/vpn_advanced_json_title" app:key="vpnOpenConnectAdvancedCategory">
+        <EditTextPreference app:key="advancedJson" app:title="@string/vpn_advanced_json_title" app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+</PreferenceScreen>

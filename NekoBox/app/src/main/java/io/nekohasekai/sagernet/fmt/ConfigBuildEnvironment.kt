@@ -44,6 +44,7 @@ interface ConfigBuildEnvironment {
     val trafficSniffing get() = DataStore.trafficSniffing
     val ipv6Mode get() = DataStore.ipv6Mode
     val enableClashAPI get() = DataStore.enableClashAPI
+    val alwaysFindProcess: Boolean get() = false
     val enableCacheFile get() = DataStore.enableCacheFile
     val dashboardPanel get() = DataStore.dashboardPanel
     val logLevel get() = DataStore.logLevel
@@ -88,6 +89,8 @@ internal fun ConfigBuildEnvironment.unscopedNodeDns(group: ProxyGroup, policy: G
     else groupNodeDns(group)
 
 internal object AndroidConfigBuildEnvironment : ConfigBuildEnvironment {
+    override val alwaysFindProcess get() = DataStore.alwaysFindProcess
+
     override fun groupHosts(group: ProxyGroup): Map<String, List<String>> {
         val hosts = GroupDnsManagement.effectiveHosts(group, io.nekohasekai.sagernet.group.SubscriptionConfigStore.read(group.id))
         // Imported basic-group Hosts are node-local; preserve subscription application Hosts

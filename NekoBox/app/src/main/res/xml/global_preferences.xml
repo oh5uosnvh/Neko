@@ -239,6 +239,7 @@
             app:summary="@string/enable_clash_api_summary"
             app:title="@string/enable_clash_api" />
         <SwitchPreference
+            app:defaultValue="false"
             app:icon="@drawable/ic_baseline_search_24"
             app:key="alwaysFindProcess"
             app:summary="@string/always_find_process_summary"

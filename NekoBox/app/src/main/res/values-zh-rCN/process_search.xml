@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="always_find_process">始终查找进程</string>
+    <string name="always_find_process_summary">即使规则不需要，也会查找每条受支持连接所属的应用。开启后可在仪表板中查看应用名称；关闭后，依赖应用信息的规则仍可正常匹配。</string>
+</resources>
