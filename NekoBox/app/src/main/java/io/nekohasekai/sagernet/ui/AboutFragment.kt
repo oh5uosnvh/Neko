@@ -10,10 +10,10 @@ import android.os.PowerManager
 import android.provider.Settings
 
 import android.view.View
-import android.widget.Toast
 import androidx.activity.result.component1
 import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.danielstone.materialaboutlibrary.MaterialAboutFragment
@@ -28,11 +28,6 @@ import io.nekohasekai.sagernet.utils.PackageCache
 import io.nekohasekai.sagernet.widget.ListListener
 import libcore.Libcore
 import moe.matsuri.nb4a.plugin.Plugins
-import androidx.core.net.toUri
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import io.nekohasekai.sagernet.database.DataStore
-import moe.matsuri.nb4a.utils.Util
-import java.util.concurrent.atomic.AtomicBoolean
 
 class AboutFragment : ToolbarFragment(R.layout.layout_about) {
 
@@ -49,8 +44,6 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
     }
 
     class AboutContent : MaterialAboutFragment() {
-
-        private val checkingUpdate = AtomicBoolean(false)
 
         override fun shouldAnimate() = false
 
@@ -73,19 +66,7 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                             MaterialAboutActionItem.Builder()
                                 .icon(R.drawable.ic_baseline_update_24)
                                 .text(R.string.app_version)
-                                .subText(AppUpdatePolicy.projectVersion(BuildConfig.VERSION_NAME))
-                                .setOnClickAction {
-                                    openBrowser(context ?: activityContext, AppUpdatePolicy.REPOSITORY_URL)
-                                }
-                                .build())
-                        .addItem(
-                            MaterialAboutActionItem.Builder()
-                                .icon(R.drawable.ic_baseline_update_24)
-                                .text(R.string.check_update_release)
-                                .subText(R.string.about_project_name)
-                                .setOnClickAction {
-                                    checkUpdate()
-                                }
+                                .subText(AppUpdatePolicy.displayVersion(BuildConfig.VERSION_NAME))
                                 .build())
                         .addItem(
                             MaterialAboutActionItem.Builder()
@@ -147,24 +128,6 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                             }
                         }
                         .build())
-                .addCard(
-                    MaterialAboutCard.Builder()
-                        .outline(false)
-                        .title(R.string.branch_info)
-                        .addItem(
-                            MaterialAboutActionItem.Builder()
-                                .icon(R.drawable.ic_action_dns)
-                                .text(R.string.about_project_name)
-                                .subText(R.string.branch_desc_detail)
-                                .setOnClickAction { openBrowser(context ?: activityContext, AppUpdatePolicy.REPOSITORY_URL) }
-                                .build())
-                        .addItem(
-                            MaterialAboutActionItem.Builder()
-                                .icon(R.drawable.ic_baseline_layers_24)
-                                .text(R.string.supported_protocols)
-                                .subText(R.string.supported_protocols_detail)
-                                .build())
-                        .build())
                 .build()
 
         }
@@ -172,7 +135,7 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
         override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
             super.onViewCreated(view, savedInstanceState)
 
-            // The parent measures all three cards and owns their shared scroll offset.
+            // The parent measures the card and owns the shared scroll offset.
             view.layoutParams.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
             view.findViewById<RecyclerView>(R.id.mal_recyclerview).apply {
                 layoutParams.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -203,85 +166,6 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
 
                     override fun onChildViewDetachedFromWindow(child: View) = Unit
                 })
-            }
-        }
-
-        private fun openReleaseUrl(context: Context, url: String) {
-            val safeUrl = if (
-                url == AppUpdatePolicy.RELEASES_PAGE_URL ||
-                AppUpdatePolicy.isAllowedReleaseUrl(url)
-            ) {
-                url
-            } else {
-                AppUpdatePolicy.RELEASES_PAGE_URL
-            }
-            openBrowser(context, safeUrl)
-        }
-
-        private fun openBrowser(context: Context, url: String) {
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
-            }.onFailure {
-                Logs.w(it)
-                Toast.makeText(app, it.readableMessage, Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        fun checkUpdate() {
-            if (!checkingUpdate.compareAndSet(false, true)) return
-            runOnIoDispatcher {
-                val client = Libcore.newHttpClient().apply {
-                    modernTLS()
-                    // Only route through mixedPort while NekoPro's own service owns the port.
-                    // Avoids port-hijack via trySocks5 when Stopped and prevents direct leaks while Connecting.
-                    if (DataStore.serviceState.started) {
-                        forceSocks5(DataStore.mixedPort)
-                    }
-                }
-                try {
-                    val response = client.newRequest().apply {
-                        setURL(AppUpdatePolicy.LATEST_RELEASE_API_URL)
-                        setUserAgent("NekoPro/${BuildConfig.VERSION_NAME}")
-                        setHeader("Accept", "application/vnd.github+json")
-                    }.execute()
-                    val release = AppUpdatePolicy.parseLatestRelease(
-                        Util.getStringBox(response.contentString)
-                    )
-                    val haveUpdate = AppUpdatePolicy.isUpdateAvailable(
-                        BuildConfig.VERSION_NAME,
-                        release,
-                    )
-                    runOnMainDispatcher {
-                        if (!isAdded) return@runOnMainDispatcher
-                        if (haveUpdate) {
-                            val context = requireContext()
-                            MaterialAlertDialogBuilder(context)
-                                .setTitle(R.string.update_dialog_title)
-                                .setMessage(
-                                    context.getString(
-                                        R.string.update_dialog_message,
-                                        AppUpdatePolicy.projectVersion(BuildConfig.VERSION_NAME),
-                                        release.displayName,
-                                    )
-                                )
-                                .setPositiveButton(R.string.yes) { _, _ ->
-                                    openReleaseUrl(context, release.releaseUrl)
-                                }
-                                .setNegativeButton(R.string.no, null)
-                                .show()
-                        } else {
-                            Toast.makeText(app, R.string.check_update_no, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                } catch (e: Exception) {
-                    Logs.w(e)
-                    runOnMainDispatcher {
-                        Toast.makeText(app, R.string.about_project_error, Toast.LENGTH_SHORT).show()
-                    }
-                } finally {
-                    client.close()
-                    checkingUpdate.set(false)
-                }
             }
         }
 

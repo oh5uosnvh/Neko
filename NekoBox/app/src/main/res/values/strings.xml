@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name" translatable="false">Neko</string>
     <string name="app_name_long" translatable="false">Neko</string>
-    <string name="about_project_name" translatable="false">NekoPro</string>
-    <string name="app_desc">NekoPro is an Android proxy client powered by sing-box.</string>
+    <string name="about_project_name" translatable="false">Neko</string>
+    <string name="app_desc">Neko is an optimized Android proxy client based on NekoBox and NekoPro.</string>
     <string name="project">Project</string>
     <string name="github">Source code</string>
     <string name="telegram">Telegram update channel</string>
@@ -610,22 +610,11 @@
     <string name="network_change_reset_connections">Reset outbound connections when network changes</string>
     <string name="wake_reset_connections">Reset outbound connections when device wake from sleep</string>
     <string name="preview_version_hint">This application is a preview version and may contain many problems. If you do not want to test it, please go to GitHub to download the Release version!</string>
-    <string name="check_update_preview">Check for preview version updates</string>
-    <string name="check_update_release">Check for release version updates</string>
-    <string name="update_dialog_title">New version available</string>
-    <string name="update_dialog_message">Current version: %1$s\nAvailable version: %2$s\nDo you want to download it?</string>
-    <string name="check_update_no">Check successful, but no updates.</string>
     <string name="reset_settings">Restore default settings</string>
     <string name="reset_settings_message">Restore default settings, but data such as nodes and groups will be retained. To completely clear data, clear application data directly in the system settings.</string>
     <string name="minimize">Minimize</string>
     <string name="app_list_permission_denied">Unable to read installed apps.\nThis is usually because the system has restricted app read permissions.\nPlease grant permissions in the system settings.</string>
     <string name="open_app_settings">Open System Settings</string>
-    <string name="branch_info">NekoPro Build Info</string>
-    <string name="branch_desc" translatable="false">Neko-Pro-1.5.0</string>
-    <string name="branch_desc_detail">Project information and official NekoPro releases.</string>
-    <string name="about_project_error">Could not open NekoPro project information. Please try again.</string>
-    <string name="supported_protocols">Supported Protocols</string>
-    <string name="supported_protocols_detail" translatable="false">AnyTLS / VMess / VLESS / VLESS-XHTTP / REALITY / Trojan / Shadowsocks / ShadowTLS / Hysteria / Hysteria2 / TUIC / Juicity / MASQUE / Mieru / Snell v4-v6 / Naive / SSH / HTTP / SOCKS / WireGuard / Tor</string>
     <string name="route_mode_rule">Smart Routing (Rule)</string>
     <string name="route_mode_global">Global Proxy (Global)</string>
     <string name="route_mode_switched">Switched to: %1$s</string>

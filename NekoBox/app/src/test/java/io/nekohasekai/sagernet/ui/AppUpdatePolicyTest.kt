@@ -33,8 +33,13 @@ class AppUpdatePolicyTest {
         assertFalse(AppUpdatePolicy.isUpdateAvailable("Neko-Pro-1.2.2", v122Rc1))
     }
 
-    @Test
-    fun parseLatestReleaseValidatesUrlAndFallsBackSafely() {
+    fun displayVersionExtractsPublishedMgVersion() {
+        assertEquals(
+            "1.15.0-mg.25",
+            AppUpdatePolicy.displayVersion("Neko-Pro-1.15.0-mg.25-sb1.14.10-latency-test")
+        )
+    }
+
         val valid = AppUpdatePolicy.parseLatestRelease(
             """
             {

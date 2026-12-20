@@ -77,6 +77,13 @@ object AppUpdatePolicy {
     // Local build revisions are not upstream pre-releases.
     fun projectVersion(raw: String): String = raw.substringBefore("-mg-").removePrefix("Neko-Pro-")
 
+    fun displayVersion(raw: String): String {
+        val normalized = raw.removePrefix("Neko-Pro-")
+        return Regex("^\\d+\\.\\d+\\.\\d+-mg\\.\\d+")
+            .find(normalized)?.value
+            ?: projectVersion(raw)
+    }
+
     /**
      * Checks whether [rawPath] contains literal or percent-encoded path traversal segments.
      */
