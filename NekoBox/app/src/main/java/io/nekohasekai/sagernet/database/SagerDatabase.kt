@@ -164,14 +164,9 @@ abstract class SagerDatabase : RoomDatabase() {
             override fun migrate(database: SupportSQLiteDatabase) = database.execSQL(GroupDeleteReferences.CREATE)
         }
 
-        val MIGRATION_21_22 = object : Migration(21, 22) {
-            override fun migrate(database: SupportSQLiteDatabase) {
-                database.execSQL("ALTER TABLE `proxy_entities` ADD COLUMN `openVPNBean` BLOB")
-                database.execSQL("ALTER TABLE `proxy_entities` ADD COLUMN `openConnectBean` BLOB")
                 database.execSQL("ALTER TABLE `undo_proxy_entities` ADD COLUMN `openVPNBean` BLOB")
                 database.execSQL("ALTER TABLE `undo_proxy_entities` ADD COLUMN `openConnectBean` BLOB")
-            }
-        }
+
 
         val instance by lazy {
             SagerNet.application.getDatabasePath(Key.DB_PROFILE).parentFile?.mkdirs()
