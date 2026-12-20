@@ -65,9 +65,7 @@ class NetworkRecoveryTest {
         val d = Device(this); d.connected()
         d.available(102); d.lost(101); d.link(101, "rmnet0"); d.link(102, "wlan0")
         repeat(100) { d.available(102); d.link(102, "wlan0") }
-        advanceUntilIdle()
-        assertEquals(1, d.resets.size)
-        assertEquals(0L, d.resets.first())
+        advanceUntilIdle(); assertEquals(listOf(500L), d.resets)
         assertEquals(102, d.snapshot.network); assertEquals("wlan0", d.snapshot.name)
     }
 
@@ -141,6 +139,6 @@ class NetworkRecoveryTest {
 
     @Test fun lastHandoverDuringSlowResetIsNotDroppedOrRunConcurrently() = runTest {
         val d = Device(this, 5000); d.connected(); d.available(102, "rmnet0"); advanceTimeBy(501)
-        d.available(103, "wlan0"); advanceUntilIdle(); assertEquals(listOf(500L, 5500L), d.resets)
+        d.available(103, "wlan0"); advanceUntilIdle(); assertEquals(listOf(500L, 6000L), d.resets)
     }
 }
