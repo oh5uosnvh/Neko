@@ -10,8 +10,8 @@ import org.junit.Test
 class NetworkRecoveryWakeTest {
     @Test fun screenOnWakeCallsNativeWakeAndResetsImmediately() = runTest {
         val events = mutableListOf<String>()
-        val recovery = NetworkRecovery<Int>(this, { currentTime }, { true }, { true }) {
-            events += "reset@$currentTime"
+        val recovery = NetworkRecovery<Int>(this, { 0L }, { true }, { true }) {
+            events += "reset@0"
             true
         }
         recovery.network(1, "wlan0")
