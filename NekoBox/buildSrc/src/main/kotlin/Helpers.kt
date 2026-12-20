@@ -209,12 +209,17 @@ fun Project.setupApp() {
                 outputFileName = if (isPreview) {
                     outputFileName.replace(
                         project.name,
-                        "NekoBox-" + requireMetadata().getProperty("PRE_VERSION_NAME")
+                        requireMetadata().getProperty("PRE_VERSION_NAME")
                     ).replace("-preview", "")
                 } else {
-                    outputFileName.replace(project.name, "NekoBox-$versionName")
-                        .replace("-release", "")
-                        .replace("-oss", "")
+                    val abiName = when {
+                        outputFileName.contains("-arm64-v8a") -> "android-arm64"
+                        outputFileName.contains("-armeabi-v7a") -> "android-armv7"
+                        outputFileName.contains("-x86_64") -> "android-x86_64"
+                        outputFileName.contains("-x86") -> "android-x86"
+                        else -> error("Unknown APK ABI in $outputFileName")
+                    }
+                    "$versionName-$abiName.apk"
                 }
             }
         }

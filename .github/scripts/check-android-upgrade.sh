@@ -9,7 +9,7 @@ adb_cmd=(adb -s "$serial")
 source "$(dirname "$0")/ci-emulator-ui.sh"
 prepare_ci_ui_emulator "$serial"
 expected_version=${3:-$(grep -E '^VERSION_NAME=' NekoBox/nb4a.properties | head -n1 | cut -d= -f2- | tr -d '\r\n ')}
-new_apk=${2:-NekoBox/app/build/outputs/apk/oss/release/NekoBox-${expected_version}-x86_64.apk}
+new_apk=${2:-NekoBox/app/build/outputs/apk/oss/release/${expected_version}-android-x86_64.apk}
 # A fresh fork has no old APK signed with its key. Verify reinstall data retention;
 # later CI runs may pass a previous MG release as the first argument.
 old_apk=${1:-$new_apk}

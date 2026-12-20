@@ -1,7 +1,7 @@
-# NekoPro
+# Neko
 
-[![CI](https://github.com/Siu-Leung/NekoPro/actions/workflows/ci.yml/badge.svg)](https://github.com/Siu-Leung/NekoPro/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Siu-Leung/NekoPro)](https://github.com/Siu-Leung/NekoPro/releases/latest)
+[![CI](https://github.com/oh5uosnvh/Neko/actions/workflows/ci.yml/badge.svg)](https://github.com/oh5uosnvh/Neko/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/oh5uosnvh/Neko)](https://github.com/oh5uosnvh/Neko/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 
 NekoPro 是一个独立维护、面向 Android 的个人代理客户端开源派生项目，基于
@@ -12,7 +12,7 @@ NekoPro 是一个独立维护、面向 Android 的个人代理客户端开源派
 
 > [!WARNING]
 > **请勿使用 `-rc` 预览测试版本！**
-> 带 `-rc`（Pre-release）标记的版本仅用于开发分支内部联调测试，**容易出现未知问题**；日常使用请务必下载带 **`Latest`** 标记的正式版本：[点击下载最新正式版](https://github.com/Siu-Leung/NekoPro/releases/latest)。
+> 带 `-rc`（Pre-release）标记的版本仅用于开发分支内部联调测试，**容易出现未知问题**；日常使用请务必下载带 **`Latest`** 标记的正式版本：[点击下载最新正式版](https://github.com/oh5uosnvh/Neko/releases/latest)。
 
 ## 主要特性
 
@@ -34,10 +34,12 @@ NekoPro 是一个独立维护、面向 Android 的个人代理客户端开源派
 
 ## 当前版本
 
-`Neko-Pro-1.5.0-mg-starifly.9`（正式版 `v1.15.0-mg.19`，versionCode 860）
+`neko-v0.1.6`（正式版 `v0.1.6`，versionCode 925）
 
-- 最新正式版 Release：`v1.15.0-mg.19`
-- 主力推荐 APK：arm64-v8a，包名 `mod.nb4a.mg`
+- 最新正式版 Release：`v0.1.6`
+- 主力推荐 APK：`neko-v0.1.6-android-arm64.apk`
+- 备用 APK：`neko-v0.1.6-android-armv7.apk`
+- 包名：`mod.nb4a.mg`
 - 历史版本完整记录：[`CHANGELOG.md`](CHANGELOG.md)
 
 ### v1.5.0 正式版改动日志 (2026-11-29)

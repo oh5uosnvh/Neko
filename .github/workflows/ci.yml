@@ -212,7 +212,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apks=(../app/build/outputs/apk/oss/release/*arm64-v8a.apk)
+          apks=(../app/build/outputs/apk/oss/release/*-android-arm64.apk)
           test "${#apks[@]}" -eq 1 && test -f "${apks[0]}"
           export NEKOPRO_PACKAGED_GEO_DIR=$(mktemp -d)
           for db in geoip geosite; do
@@ -230,16 +230,16 @@ jobs:
           test -x "$apksigner"
           shopt -s nullglob
           apks=(./*.apk)
-          delivery_glob='*.apk'
+          delivery_glob='*-android-arm*.apk'
           if [[ "$NEKOPRO_ARM64_CANDIDATE" == true ]]; then
             # Both signed builds still pass verification, but only arm64 is delivered.
-            arm64_apks=(./*-arm64-v8a.apk)
-            upgrade_apks=(./*-x86_64.apk)
+            arm64_apks=(./*-android-arm64.apk)
+            upgrade_apks=(./*-android-x86_64.apk)
             test "${#apks[@]}" -eq 2 && test "${#arm64_apks[@]}" -eq 1 && test "${#upgrade_apks[@]}" -eq 1 || {
               echo 'Expected exactly one arm64-v8a APK and one internal x86_64 APK.' >&2
               exit 1
             }
-            delivery_glob='*-arm64-v8a.apk'
+            delivery_glob='*-android-arm64.apk'
           else
             test "${#apks[@]}" -eq 4
           fi
@@ -274,16 +274,20 @@ jobs:
           candidate = sys.argv[1] == 'true'
           checked_64bit_apks = 0
           for apk_path in sys.argv[2:]:
-              abi = next((abi for abi in ('arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64') if apk_path.endswith(f'-{abi}.apk')), None)
+              abi = next((abi for abi in ('android-arm64', 'android-armv7', 'android-x86', 'android-x86_64') if apk_path.endswith(f'-{abi}.apk')), None)
+              if abi is None:
+                  raise SystemExit(f'Unknown APK ABI in {apk_path}')
+              native_abi = {'android-arm64': 'arm64-v8a', 'android-armv7': 'armeabi-v7a', 'android-x86': 'x86', 'android-x86_64': 'x86_64'}[abi]
               with zipfile.ZipFile(apk_path, 'r') as zf:
                   entries = zf.namelist()
-                  if abi is None or f'lib/{abi}/libgroup_export_js.so' not in entries:
+                  if f'lib/{native_abi}/libgroup_export_js.so' not in entries:
                       raise SystemExit(f'Missing export conversion library in {apk_path}')
                   if candidate:
                       native_abis = {n.split('/')[1] for n in entries if n.startswith('lib/') and n.endswith('.so')}
-                      if native_abis != {abi} or f'lib/{abi}/libgojni.so' not in entries:
-                          raise SystemExit(f'Expected only {abi} native libraries, including libgojni.so, in {apk_path}; got {native_abis}')
-              if "-arm64-v8a.apk" not in apk_path and "-x86_64.apk" not in apk_path:
+                      expected_native_abi = native_abi
+                      if native_abis != {expected_native_abi} or f'lib/{expected_native_abi}/libgojni.so' not in entries:
+                          raise SystemExit(f'Expected only {expected_native_abi} native libraries in {apk_path}; got {native_abis}')
+              if "-android-arm64.apk" not in apk_path and "-android-x86_64.apk" not in apk_path:
                   continue
               checked_64bit_apks += 1
               with zipfile.ZipFile(apk_path, "r") as zf:
@@ -311,7 +315,7 @@ jobs:
                           raise SystemExit(f"No PT_LOAD segments found in {apk_path}:{entry}")
                       print(f"Verified 16 KB ELF alignment ({load_count} PT_LOAD segments >= 0x4000): {apk_path}:{entry}")
           if checked_64bit_apks != 2:
-              raise SystemExit(f"Expected 2 64-bit APKs (arm64-v8a, x86_64), checked {checked_64bit_apks}")
+              raise SystemExit(f"Expected 2 64-bit APKs (android-arm64, android-x86_64), checked {checked_64bit_apks}")
           PY
           mkdir -p checksums
           aapt="$ANDROID_HOME/build-tools/35.0.1/aapt"
@@ -373,9 +377,9 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: NekoPro-signed-apks
+          name: Neko-signed-apks
           path: |
-            NekoBox/app/build/outputs/apk/oss/release/${{ steps.verify_apks.outputs.delivery_glob }}
+            NekoBox/app/build/outputs/apk/oss/release/*.apk
             NekoBox/app/build/outputs/apk/oss/release/checksums/*.txt
           if-no-files-found: error
       - name: Resolve release metadata
@@ -395,7 +399,7 @@ jobs:
           derive_tag_from_props() {
             local raw ver
             raw="$(grep -E '^VERSION_NAME=' NekoBox/nb4a.properties | head -n1 | cut -d= -f2- | tr -d '\r\n ')"
-            ver="$(printf '%s' "$raw" | sed -nE 's/.*([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?).*/\1/p')"
+            ver="$(printf '%s' "$raw" | sed -nE 's/^neko-v([0-9]+\.[0-9]+\.[0-9]+).*$/\1/p')"
             if [ -n "$ver" ]; then
               printf 'v%s' "$ver"
             fi
@@ -436,9 +440,9 @@ jobs:
             if [[ "$tag_name" =~ (rc|beta|alpha|test) ]] || [[ "$stable_tag" != "true" ]] || [[ "$GITHUB_REF_STR" == refs/heads/* && "$GITHUB_REF_STR" != "refs/heads/main" ]]; then
               is_prerelease="true"
               make_latest="false"
-              release_name="Neko Pro ${display_tag} (Pre-release)"
+              release_name="Neko ${display_tag} (Pre-release)"
             else
-              release_name="Neko Pro ${tag_name}"
+              release_name="Neko ${tag_name}"
             fi
           fi
 
@@ -474,7 +478,7 @@ jobs:
                   body_lines.append(line)
               changelog_body = "\n".join(body_lines).strip()
               if changelog_body:
-                  sections = [f"## Neko Pro {display_tag} 更新说明"]
+                  sections = [f"## Neko {display_tag} 更新说明"]
                   if is_prerelease:
                       sections.append(
                           f"> **预发布测试版（Pre-release / 未合并 `main` 主线）**："

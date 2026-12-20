@@ -63,8 +63,8 @@ data class AppReleaseInfo(
 )
 
 object AppUpdatePolicy {
-    private const val REPOSITORY_OWNER = "Siu-Leung"
-    const val REPOSITORY_NAME = "NekoPro"
+    private const val REPOSITORY_OWNER = "oh5uosnvh"
+    const val REPOSITORY_NAME = "Neko"
     const val REPOSITORY_URL = "https://github.com/$REPOSITORY_OWNER/$REPOSITORY_NAME"
     const val RELEASES_PAGE_URL = "$REPOSITORY_URL/releases"
     const val LATEST_RELEASE_API_URL =
@@ -74,14 +74,17 @@ object AppUpdatePolicy {
     private const val ALLOWED_RELEASE_PATH_PREFIX = "/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/"
     private val ALLOWED_ASSET_HOST_SUFFIXES = listOf(".github.com", ".githubusercontent.com")
     private val ENCODED_TRAVERSAL_REGEX = Regex("""%(?:2[eEfF]|5[cC])""")
-    // Local build revisions are not upstream pre-releases.
-    fun projectVersion(raw: String): String = raw.substringBefore("-mg-").removePrefix("Neko-Pro-")
+    private val DISPLAY_VERSION_REGEX = Regex("""(?:^|-)v?(\d+\.\d+\.\d+)""")
 
     fun displayVersion(raw: String): String {
         val normalized = raw.removePrefix("Neko-Pro-")
-        return Regex("^\\d+\\.\\d+\\.\\d+-mg\\.\\d+")
-            .find(normalized)?.value
-            ?: projectVersion(raw)
+        val match = DISPLAY_VERSION_REGEX.find(normalized)
+        return match?.let { "v${it.groupValues[1]}" } ?: normalized
+    }
+
+    fun projectVersion(raw: String): String {
+        val normalized = raw.removePrefix("Neko-Pro-").removePrefix("neko-")
+        return normalized.substringBefore("-mg-").removePrefix("v")
     }
 
     /**

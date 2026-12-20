@@ -11,7 +11,7 @@ class AppUpdatePolicyTest {
     @Test
     fun semVerParsesStandardAndPrefixedFormats() {
         assertEquals(SemVer(1, 2, 1), SemVer.parseOrNull("Neko-Pro-1.2.1"))
-        assertEquals(SemVer(1, 2, 10), SemVer.parseOrNull("Neko Pro v1.2.10"))
+        assertEquals(SemVer(1, 2, 10), SemVer.parseOrNull("Neko v1.2.10"))
         assertEquals(SemVer(1, 3, 0, "rc.1"), SemVer.parseOrNull("v1.3.0-rc.1"))
         assertNull(SemVer.parseOrNull("preview"))
     }
@@ -23,7 +23,7 @@ class AppUpdatePolicyTest {
         val v122Rc1 = SemVer.parseOrNull("v1.2.2-rc.1")!!
         val v122 = SemVer.parseOrNull("v1.2.2")!!
 
-        // Previously broken by substring contains(): "Neko Pro v1.2.10".contains("1.2.1") was true.
+        // Previously broken by substring contains(): "Neko v1.2.10".contains("1.2.1") was true.
         assertTrue(AppUpdatePolicy.isUpdateAvailable("Neko-Pro-1.2.1", v1210))
         assertFalse(AppUpdatePolicy.isUpdateAvailable("Neko-Pro-1.2.1", v121))
         // Newer local build must not prompt to downgrade to an older published release.
@@ -35,10 +35,7 @@ class AppUpdatePolicyTest {
 
     @Test
     fun displayVersionExtractsPublishedMgVersion() {
-        assertEquals(
-            "1.15.0-mg.25",
-            AppUpdatePolicy.displayVersion("Neko-Pro-1.15.0-mg.25-sb1.14.10-latency-test")
-        )
+        assertEquals("v0.1.6", AppUpdatePolicy.displayVersion("neko-v0.1.6"))
     }
 
     @Test
@@ -47,22 +44,22 @@ class AppUpdatePolicyTest {
             """
             {
               "tag_name": "v1.2.10",
-              "name": "Neko Pro v1.2.10",
-              "html_url": "https://github.com/Siu-Leung/NekoPro/releases/tag/v1.2.10",
+              "name": "Neko v1.2.10",
+              "html_url": "https://github.com/oh5uosnvh/Neko/releases/tag/v1.2.10",
               "draft": false
             }
             """.trimIndent()
         )
         assertEquals("v1.2.10", valid.tagName)
-        assertEquals("Neko Pro v1.2.10", valid.displayName)
-        assertEquals("https://github.com/Siu-Leung/NekoPro/releases/tag/v1.2.10", valid.releaseUrl)
+        assertEquals("Neko v1.2.10", valid.displayName)
+        assertEquals("https://github.com/oh5uosnvh/Neko/releases/tag/v1.2.10", valid.releaseUrl)
         assertEquals(SemVer(1, 2, 10), valid.version)
 
         val untrustedUrl = AppUpdatePolicy.parseLatestRelease(
             """
             {
               "tag_name": "v1.2.10",
-              "name": "Neko Pro v1.2.10",
+              "name": "Neko v1.2.10",
               "html_url": "javascript:alert(1)"
             }
             """.trimIndent()
@@ -84,25 +81,25 @@ class AppUpdatePolicyTest {
 
     @Test(expected = IllegalStateException::class)
     fun parseLatestReleaseRejectsPreview() {
-        AppUpdatePolicy.parseLatestRelease("""{"tag_name":"1.15.0-mg.5","prerelease":true}""")
+        AppUpdatePolicy.parseLatestRelease("""{"tag_name":"v0.1.5","prerelease":true}""")
     }
 
     @Test
     fun allowedReleaseUrlRejectsSchemesAndForeignRepos() {
-        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/other-fork/NekoPro/releases/tag/v1.5.0"))
-        assertTrue(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/Siu-Leung/NekoPro/releases/tag/v1.2.2"))
-        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("http://github.com/Siu-Leung/NekoPro/releases/tag/v1.2.2"))
-        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://evil.example/Siu-Leung/NekoPro/releases/tag/v1.2.2"))
-        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("intent://github.com/Siu-Leung/NekoPro/releases/tag/v1.2.2"))
-        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/Siu-Leung/NekoPro/releases/../../../attacker/evil/releases/tag/v1"))
-        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/Siu-Leung/NekoPro/releases/%2e%2e/%2e%2e/attacker/evil"))
+        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/other-fork/Neko/releases/tag/v1.5.0"))
+        assertTrue(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/oh5uosnvh/Neko/releases/tag/v1.2.2"))
+        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("http://github.com/oh5uosnvh/Neko/releases/tag/v1.2.2"))
+        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://evil.example/oh5uosnvh/Neko/releases/tag/v1.2.2"))
+        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("intent://github.com/oh5uosnvh/Neko/releases/tag/v1.2.2"))
+        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/oh5uosnvh/Neko/releases/../../../attacker/evil/releases/tag/v1"))
+        assertFalse(AppUpdatePolicy.isAllowedReleaseUrl("https://github.com/oh5uosnvh/Neko/releases/%2e%2e/%2e%2e/attacker/evil"))
     }
 
     @Test
     fun officialProjectAndUpdateCheckUseUpstreamStableVersion() {
-        assertEquals("https://github.com/Siu-Leung/NekoPro", AppUpdatePolicy.REPOSITORY_URL)
-        assertEquals("https://api.github.com/repos/Siu-Leung/NekoPro/releases/latest", AppUpdatePolicy.LATEST_RELEASE_API_URL)
-        val current = "Neko-Pro-1.5.0-mg-starifly.4"
+        assertEquals("https://github.com/oh5uosnvh/Neko", AppUpdatePolicy.REPOSITORY_URL)
+        assertEquals("https://api.github.com/repos/oh5uosnvh/Neko/releases/latest", AppUpdatePolicy.LATEST_RELEASE_API_URL)
+        val current = "neko-v1.5.0"
         val stable = AppUpdatePolicy.parseLatestRelease("""{"tag_name":"v1.5.0"}""")
         assertEquals("1.5.0", AppUpdatePolicy.projectVersion(current))
         assertFalse(AppUpdatePolicy.isUpdateAvailable(current, stable))
