@@ -15,7 +15,7 @@ Neko 是基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/Ne
 Neko 是独立维护的二创版本，参考并借鉴以下开源项目：
 
 - [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid)
-- [NekoPro](https://github.com/oh5uosnvh/NekoPro)
+- [NekoPro](https://github.com/Siu-Leung/NekoPro)
 
 除上述来源说明外，本文档和发布内容均以 Neko 为主体；Neko 与相关项目及其维护者不存在官方隶属或背书关系。
 
