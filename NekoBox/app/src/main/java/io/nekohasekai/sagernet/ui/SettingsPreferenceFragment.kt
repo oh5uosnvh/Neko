@@ -324,6 +324,17 @@ class SettingsPreferenceFragment : Pre26PreferenceFragment() {
             true
         }
 
+        val alwaysFindProcess = findPreference<SwitchPreference>(Key.ALWAYS_FIND_PROCESS)!!
+        alwaysFindProcess.setOnPreferenceChangeListener { _, newValue ->
+            DataStore.alwaysFindProcess = newValue as Boolean
+            if (DataStore.serviceState.connected) {
+                SagerNet.reloadService(io.nekohasekai.sagernet.bg.ReloadReason.ClashApiChanged)
+            } else {
+                needReload()
+            }
+            true
+        }
+
         mixedPort.onPreferenceChangeListener = reloadListener
         appendHttpProxy.onPreferenceChangeListener = reloadListener
         showDirectSpeed.onPreferenceChangeListener = reloadListener

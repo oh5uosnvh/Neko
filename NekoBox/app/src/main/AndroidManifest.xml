@@ -226,6 +226,12 @@
             android:name="moe.matsuri.nb4a.proxy.xhttp.XhttpSettingsActivity"
             android:configChanges="uiMode" />
         <activity
+            android:name="io.nekohasekai.sagernet.fmt.openvpn.OpenVPNSettingsActivity"
+            android:configChanges="uiMode" />
+        <activity
+            android:name="io.nekohasekai.sagernet.fmt.openconnect.OpenConnectSettingsActivity"
+            android:configChanges="uiMode" />
+        <activity
             android:name="moe.matsuri.nb4a.proxy.config.ConfigSettingActivity"
             android:configChanges="uiMode" />
         <activity

@@ -1,0 +1,16 @@
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+<EditTextPreference app:key="name" app:title="@string/profile_name" />
+<PreferenceCategory app:title="OpenVPN">
+<EditTextPreference app:key="serverAddress" app:title="Server" />
+<EditTextPreference app:key="serverPort" app:title="Port" />
+<EditTextPreference app:key="mode" app:title="Mode (tls/static_key)" />
+<EditTextPreference app:key="network" app:title="Network (udp/tcp)" />
+<EditTextPreference app:key="username" app:title="Username" />
+<EditTextPreference app:key="password" app:title="Password" />
+<EditTextPreference app:key="address" app:title="Tunnel address" />
+<EditTextPreference app:key="certificate" app:title="Certificate" />
+<EditTextPreference app:key="tlsServerName" app:title="TLS server name" />
+<SwitchPreference app:key="tlsInsecure" app:title="TLS insecure" />
+<EditTextPreference app:key="mtu" app:title="MTU" />
+<EditTextPreference app:key="advancedJson" app:title="Advanced endpoint JSON" />
+</PreferenceCategory></PreferenceScreen>

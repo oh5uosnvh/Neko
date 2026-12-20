@@ -30,6 +30,10 @@ import io.nekohasekai.sagernet.fmt.v2ray.StandardV2RayBean
 import io.nekohasekai.sagernet.fmt.v2ray.buildSingBoxOutboundStandardV2RayBean
 import io.nekohasekai.sagernet.fmt.wireguard.WireGuardBean
 import io.nekohasekai.sagernet.fmt.wireguard.buildSingBoxEndpointWireGuardBean
+import io.nekohasekai.sagernet.fmt.openvpn.OpenVPNBean
+import io.nekohasekai.sagernet.fmt.openvpn.buildSingBoxEndpointOpenVPNBean
+import io.nekohasekai.sagernet.fmt.openconnect.OpenConnectBean
+import io.nekohasekai.sagernet.fmt.openconnect.buildSingBoxEndpointOpenConnectBean
 import io.nekohasekai.sagernet.group.GroupDnsPolicy
 import io.nekohasekai.sagernet.group.GroupHostMapping
 import io.nekohasekai.sagernet.ktx.Logs
@@ -287,6 +291,7 @@ fun buildConfig(
         // init routing object
         route = RouteOptions().apply {
             auto_detect_interface = true
+            find_process = DataStore.alwaysFindProcess
             default_domain_resolver = "dns-direct"
             // WireGuard is an endpoint since 1.13; without route.final the
             // default outbound falls back to the first *outbound* (direct),
@@ -487,6 +492,9 @@ fun buildConfig(
 
                         is WireGuardBean -> // sing-box 1.13+: WireGuard is an endpoint
                             buildSingBoxEndpointWireGuardBean(bean)
+
+                        is OpenVPNBean -> buildSingBoxEndpointOpenVPNBean(bean)
+                        is OpenConnectBean -> buildSingBoxEndpointOpenConnectBean(bean)
 
                         is SSHBean ->
                             buildSingBoxOutboundSSHBean(bean)

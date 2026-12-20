@@ -557,6 +557,10 @@
     <string name="enable_clash_api">Enable Clash API</string>
     <string name="log_level">Log Level</string>
     <string name="enable_clash_api_summary">Provide clash api and yacd dashboard at 127.0.0.1:9090</string>
+    <string name="action_openvpn">OpenVPN</string>
+    <string name="action_openconnect">OpenConnect</string>
+    <string name="always_find_process">Always find process</string>
+    <string name="always_find_process_summary">Resolve the owning application so proxy-required traffic can be classified promptly</string>
     <string name="xtls_flow">Flow (VLESS Sub-protocol)</string>
     <string name="ads">Ads</string>
     <string name="bypass_lan_in_core">Bypass LAN in Core</string>

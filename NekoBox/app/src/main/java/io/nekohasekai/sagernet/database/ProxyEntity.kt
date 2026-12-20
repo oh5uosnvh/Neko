@@ -37,6 +37,8 @@ import io.nekohasekai.sagernet.fmt.masque.toUri
 import moe.matsuri.nb4a.proxy.snell.toUri
 import io.nekohasekai.sagernet.fmt.v2ray.*
 import io.nekohasekai.sagernet.fmt.wireguard.WireGuardBean
+import io.nekohasekai.sagernet.fmt.openvpn.OpenVPNBean
+import io.nekohasekai.sagernet.fmt.openconnect.OpenConnectBean
 import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ui.profile.*
 import moe.matsuri.nb4a.SingBoxOptions.MultiplexOptions
@@ -86,6 +88,8 @@ data class ProxyEntity(
     var nekoBean: NekoBean? = null,
     var configBean: ConfigBean? = null,
     var xhttpBean: XhttpBean? = null,
+    var openVPNBean: OpenVPNBean? = null,
+    var openConnectBean: OpenConnectBean? = null,
     // Legacy Room columns and profile parcel fields, kept for database/backup compatibility.
     @ColumnInfo(defaultValue = "''") var speedTestMode: String = "",
     @ColumnInfo(defaultValue = "0") var speedTestDownloadBitsPerSecond: Long = 0L,
@@ -120,6 +124,8 @@ data class ProxyEntity(
         const val TYPE_JUICITY = 24
         const val TYPE_MASQUE = 25
         const val TYPE_XHTTP = 26
+        const val TYPE_OPENVPN = 27
+        const val TYPE_OPENCONNECT = 28
 
         const val TYPE_CONFIG = 998
         const val TYPE_NEKO = 999
@@ -291,6 +297,8 @@ data class ProxyEntity(
             TYPE_CHAIN -> chainBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(ChainBean())
             TYPE_NEKO -> nekoBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(NekoBean())
             TYPE_XHTTP -> xhttpBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(XhttpBean())
+            TYPE_OPENVPN -> openVPNBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(OpenVPNBean())
+            TYPE_OPENCONNECT -> openConnectBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(OpenConnectBean())
             TYPE_CONFIG -> configBean = if (byteArray.isEmpty() && !isStrict) null else decodeBean(ConfigBean())
             else -> throw IllegalArgumentException("Unknown proxy entity type: $type")
         }
@@ -329,6 +337,8 @@ data class ProxyEntity(
             TYPE_CHAIN -> chainName
             TYPE_NEKO -> nekoBean!!.displayType()
             TYPE_XHTTP -> "XHTTP"
+            TYPE_OPENVPN -> "OpenVPN"
+            TYPE_OPENCONNECT -> "OpenConnect"
             TYPE_CONFIG -> configBean!!.displayType()
             else -> "Undefined type $type"
         }
@@ -361,6 +371,8 @@ data class ProxyEntity(
             TYPE_CHAIN -> chainBean
             TYPE_NEKO -> nekoBean
             TYPE_XHTTP -> xhttpBean
+            TYPE_OPENVPN -> openVPNBean
+            TYPE_OPENCONNECT -> openConnectBean
             TYPE_CONFIG -> configBean
             else -> error("Undefined type $type")
         } ?: error("Null ${displayType()} profile")
@@ -382,6 +394,8 @@ data class ProxyEntity(
             is ShadowTLSBean -> false
             is NekoBean -> false
             is ConfigBean -> false
+            is OpenVPNBean -> false
+            is OpenConnectBean -> false
             else -> true
         }
     }
@@ -521,6 +535,8 @@ data class ProxyEntity(
         juicityBean = null
         masqueBean = null
         xhttpBean = null
+        openVPNBean = null
+        openConnectBean = null
         chainBean = null
         configBean = null
         nekoBean = null
@@ -620,6 +636,8 @@ data class ProxyEntity(
                 type = TYPE_XHTTP
                 xhttpBean = bean
             }
+            is OpenVPNBean -> { type = TYPE_OPENVPN; openVPNBean = bean }
+            is OpenConnectBean -> { type = TYPE_OPENCONNECT; openConnectBean = bean }
 
             is ChainBean -> {
                 type = TYPE_CHAIN
@@ -665,6 +683,8 @@ data class ProxyEntity(
                 TYPE_MASQUE -> io.nekohasekai.sagernet.ui.profile.MASQUESettingsActivity::class.java
                 TYPE_CHAIN -> ChainSettingsActivity::class.java
                 TYPE_XHTTP -> XhttpSettingsActivity::class.java
+                TYPE_OPENVPN -> io.nekohasekai.sagernet.fmt.openvpn.OpenVPNSettingsActivity::class.java
+                TYPE_OPENCONNECT -> io.nekohasekai.sagernet.fmt.openconnect.OpenConnectSettingsActivity::class.java
                 TYPE_CONFIG -> ConfigSettingActivity::class.java
                 else -> throw IllegalArgumentException()
             }

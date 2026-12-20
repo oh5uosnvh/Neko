@@ -58,7 +58,7 @@ internal object DeleteUndoSchema {
                 `vmessBean` BLOB, `trojanBean` BLOB, `trojanGoBean` BLOB, `mieruBean` BLOB, `naiveBean` BLOB,
                 `hysteriaBean` BLOB, `tuicBean` BLOB, `sshBean` BLOB, `wgBean` BLOB, `shadowTLSBean` BLOB,
                 `anyTLSBean` BLOB, `snellBean` BLOB, `juicityBean` BLOB, `masqueBean` BLOB, `chainBean` BLOB,
-                `nekoBean` BLOB, `configBean` BLOB, `xhttpBean` BLOB, `speedTestMode` TEXT NOT NULL DEFAULT '',
+                `nekoBean` BLOB, `configBean` BLOB, `xhttpBean` BLOB, `openVPNBean` BLOB, `openConnectBean` BLOB, `speedTestMode` TEXT NOT NULL DEFAULT '',
                 `speedTestDownloadBitsPerSecond` INTEGER NOT NULL DEFAULT 0,
                 `speedTestUploadBitsPerSecond` INTEGER NOT NULL DEFAULT 0, `entryIp` TEXT NOT NULL DEFAULT '',
                 `entryProvider` TEXT NOT NULL DEFAULT '', `exitIp` TEXT NOT NULL DEFAULT '',

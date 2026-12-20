@@ -20,7 +20,7 @@ import kotlinx.coroutines.asExecutor
         ProxyGroup::class, ProxyEntity::class, RuleEntity::class, DeleteUndoRecord::class,
         UndoProxyGroup::class, UndoProxyEntity::class, UndoRule::class, DeletedBuiltinRoute::class, UndoGroupReference::class,
     ],
-    version = 21,
+    version = 22,
     autoMigrations = [
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
@@ -164,11 +164,20 @@ abstract class SagerDatabase : RoomDatabase() {
             override fun migrate(database: SupportSQLiteDatabase) = database.execSQL(GroupDeleteReferences.CREATE)
         }
 
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `proxy_entities` ADD COLUMN `openVPNBean` BLOB")
+                database.execSQL("ALTER TABLE `proxy_entities` ADD COLUMN `openConnectBean` BLOB")
+                database.execSQL("ALTER TABLE `undo_proxy_entities` ADD COLUMN `openVPNBean` BLOB")
+                database.execSQL("ALTER TABLE `undo_proxy_entities` ADD COLUMN `openConnectBean` BLOB")
+            }
+        }
+
         val instance by lazy {
             SagerNet.application.getDatabasePath(Key.DB_PROFILE).parentFile?.mkdirs()
             val ioExecutor = Dispatchers.IO.asExecutor()
             Room.databaseBuilder(SagerNet.application, SagerDatabase::class.java, Key.DB_PROFILE)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22)
                 .setJournalMode(JournalMode.TRUNCATE)
                 .allowMainThreadQueries()
                 .enableMultiInstanceInvalidation()

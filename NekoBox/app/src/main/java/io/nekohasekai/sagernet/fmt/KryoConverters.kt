@@ -9,6 +9,8 @@ import io.nekohasekai.sagernet.fmt.http.HttpBean
 import io.nekohasekai.sagernet.fmt.hysteria.HysteriaBean
 import io.nekohasekai.sagernet.fmt.internal.ChainBean
 import io.nekohasekai.sagernet.fmt.mieru.MieruBean
+import io.nekohasekai.sagernet.fmt.openvpn.OpenVPNBean
+import io.nekohasekai.sagernet.fmt.openconnect.OpenConnectBean
 import io.nekohasekai.sagernet.fmt.naive.NaiveBean
 import io.nekohasekai.sagernet.fmt.shadowsocks.ShadowsocksBean
 import io.nekohasekai.sagernet.fmt.socks.SOCKSBean
@@ -141,6 +143,12 @@ object KryoConverters {
 
     @TypeConverter @JvmStatic fun anyTLSDeserialize(bytes: ByteArray?): AnyTLSBean? =
         if (JavaUtil.isEmpty(bytes)) null else deserialize(AnyTLSBean(), bytes)
+
+    @TypeConverter @JvmStatic fun openVPNDeserialize(bytes: ByteArray?): OpenVPNBean? =
+        if (JavaUtil.isEmpty(bytes)) null else deserialize(OpenVPNBean(), bytes)
+
+    @TypeConverter @JvmStatic fun openConnectDeserialize(bytes: ByteArray?): OpenConnectBean? =
+        if (JavaUtil.isEmpty(bytes)) null else deserialize(OpenConnectBean(), bytes)
 
     @TypeConverter @JvmStatic fun chainDeserialize(bytes: ByteArray?): ChainBean? =
         if (JavaUtil.isEmpty(bytes)) null else deserialize(ChainBean(), bytes)

@@ -4712,6 +4712,43 @@ public class SingBoxOptions {
         public List<Integer> reserved;
     }
 
+    public static class Endpoint_OpenVPNOptions extends Endpoint {
+        public String server;
+        public Integer server_port;
+        public String mode;
+        public String network;
+        public String username;
+        public String password;
+        public Integer mtu;
+        public String address;
+        public OpenVPNOutboundTLSOptions tls;
+    }
+
+    public static class OpenVPNOutboundTLSOptions extends SingBoxOption {
+        public String server_name;
+        public String certificate;
+        public String certificate_path;
+        public Boolean insecure;
+    }
+
+    public static class Endpoint_OpenConnectOptions extends Endpoint {
+        public String server;
+        public String flavor;
+        public String username;
+        public String password;
+        public String auth_group;
+        public Boolean no_udp;
+        public Integer mtu;
+        public OpenConnectTLSOptions tls;
+    }
+
+    public static class OpenConnectTLSOptions extends SingBoxOption {
+        public Boolean insecure;
+        public String server_name;
+        public String certificate_authority;
+        public String certificate_authority_path;
+    }
+
     public static class Endpoint_WireGuardOptions extends Endpoint {
         public String detour;
         public String bind_interface;

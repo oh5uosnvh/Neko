@@ -1470,6 +1470,8 @@ class ConfigurationFragment @JvmOverloads constructor(
                 startActivity(Intent(requireActivity(), moe.matsuri.nb4a.proxy.snell.SnellSettingsActivity::class.java))
             }
 
+            R.id.action_new_openvpn -> startActivity(Intent(requireActivity(), io.nekohasekai.sagernet.fmt.openvpn.OpenVPNSettingsActivity::class.java))
+            R.id.action_new_openconnect -> startActivity(Intent(requireActivity(), io.nekohasekai.sagernet.fmt.openconnect.OpenConnectSettingsActivity::class.java))
             R.id.action_new_config -> {
                 startActivity(Intent(requireActivity(), ConfigSettingActivity::class.java))
             }

@@ -1,0 +1,8 @@
+package io.nekohasekai.sagernet.fmt.openvpn
+import com.esotericsoftware.kryo.io.*
+import io.nekohasekai.sagernet.fmt.*
+class OpenVPNBean: AbstractBean(){ @JvmField var mode:String?=null; @JvmField var network:String?=null; @JvmField var username:String?=null; @JvmField var password:String?=null; @JvmField var address:String?=null; @JvmField var certificate:String?=null; @JvmField var tlsServerName:String?=null; @JvmField var tlsInsecure:Boolean?=null; @JvmField var mtu:Int?=null; @JvmField var advancedJson:String?=null
+ override fun initializeDefaultValues(){super.initializeDefaultValues();mode=mode?:"tls";network=network?:"udp";username=username?:"";password=password?:"";address=address?:"";certificate=certificate?:"";tlsServerName=tlsServerName?:"";tlsInsecure=tlsInsecure?:false;mtu=mtu?:1500;advancedJson=advancedJson?:""}
+ override fun serialize(o:ByteBufferOutput){o.writeInt(1);super.serialize(o);o.writeString(mode);o.writeString(network);o.writeString(username);o.writeString(password);o.writeString(address);o.writeString(certificate);o.writeString(tlsServerName);o.writeBoolean(tlsInsecure?:false);o.writeInt(mtu?:1500);o.writeString(advancedJson)}
+ override fun deserialize(i:ByteBufferInput){i.readInt();super.deserialize(i);mode=i.readString();network=i.readString();username=i.readString();password=i.readString();address=i.readString();certificate=i.readString();tlsServerName=i.readString();tlsInsecure=i.readBoolean();mtu=i.readInt();advancedJson=i.readString()}
+ override fun clone()=KryoConverters.deserialize(OpenVPNBean(),KryoConverters.serialize(this)); companion object{@JvmField val CREATOR=object:CREATOR<OpenVPNBean>(){override fun newInstance()=OpenVPNBean();override fun newArray(size:Int)=arrayOfNulls<OpenVPNBean>(size)}}}
