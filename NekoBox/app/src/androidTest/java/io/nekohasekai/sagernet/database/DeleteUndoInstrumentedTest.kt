@@ -31,7 +31,10 @@ class DeleteUndoInstrumentedTest {
         .addMigrations(
             SagerDatabase.MIGRATION_16_17,
             SagerDatabase.MIGRATION_17_18,
-            SagerDatabase.MIGRATION_18_19, SagerDatabase.MIGRATION_19_20, SagerDatabase.MIGRATION_20_21,
+            SagerDatabase.MIGRATION_18_19,
+            SagerDatabase.MIGRATION_19_20,
+            SagerDatabase.MIGRATION_20_21,
+            SagerDatabase.MIGRATION_21_22,
         ).build()
 
     private inline fun <T> SagerDatabase.use(block: (SagerDatabase) -> T): T =
