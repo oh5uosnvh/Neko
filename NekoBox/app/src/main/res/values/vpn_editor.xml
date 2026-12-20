@@ -7,6 +7,7 @@
     <string name="vpn_openconnect_tls">TLS certificates</string>
     <string name="vpn_server_host">Server hostname or IP</string>
     <string name="vpn_server_port">Server port</string>
+    <string name="vpn_editor_invalid">Invalid VPN endpoint configuration</string>
     <string name="vpn_username">Username</string>
     <string name="vpn_password">Password</string>
     <string name="vpn_mtu">Tunnel MTU</string>
