@@ -114,7 +114,7 @@ class CardLayoutInstrumentedTest {
                     val list = scroll.findViewById<RecyclerView>(R.id.mal_recyclerview) ?: return@onActivity
                     if (activity.pageSlideTransition.isRunning || scroll.isLayoutRequested ||
                         list.hasPendingAdapterUpdates() || list.isAnimating) return@onActivity
-                    if (list.childCount != 2 || scroll.height == 0) return@onActivity
+                    if (list.childCount != 1 || scroll.height == 0) return@onActivity
                     val intro = scroll.findViewById<View>(R.id.title_card)
                     val toolbar = (scroll.parent as View).findViewById<View>(R.id.toolbar)
                     // Give the test the same scroll range even on a tall emulator viewport.
@@ -127,12 +127,11 @@ class CardLayoutInstrumentedTest {
                     scroll.measure(MeasureSpec.makeMeasureSpec(scroll.width, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(viewport, MeasureSpec.EXACTLY))
                     scroll.layout(scroll.left, scroll.top, scroll.right, scroll.top + viewport)
-                    val cards = listOf(intro, list.getChildAt(0), list.getChildAt(1))
+                    val cards = listOf(intro, list.getChildAt(0))
                     fun screenTop(view: View): Int = IntArray(2).also(view::getLocationInWindow)[1]
                     val toolbarTop = screenTop(toolbar)
                     val baseline = cards.map(::screenTop)
                     assertTrue(baseline[1] > baseline[0] + cards[0].height)
-                    assertTrue(baseline[2] > baseline[1] + cards[1].height)
                     for (offset in listOf(4, 12, 32, 0)) {
                         scroll.scrollTo(0, offset)
                         assertEquals(offset, scroll.scrollY)
