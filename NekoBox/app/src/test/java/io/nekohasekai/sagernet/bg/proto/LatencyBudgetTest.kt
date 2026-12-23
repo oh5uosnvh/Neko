@@ -21,6 +21,43 @@ import java.util.concurrent.TimeUnit
 class LatencyBudgetTest {
     private val loopback = InetAddress.getByName("127.0.0.1")
 
+    @Test fun startupDoesNotConsumeNodeProbeBudget() = runBlocking {
+        var clock = 100L
+        var started = false
+        val result = withLatencyStartupBudget(
+            timeoutMs = 1500,
+            startupTimeoutMs = 5000,
+            nowMs = { clock },
+            startup = {
+                clock += 4000
+                started = true
+            },
+            probe = { budget ->
+                assertTrue(started)
+                assertEquals(1500, budget.remainingMs())
+                clock += 23
+                23
+            },
+        )
+        assertEquals(23, result)
+    }
+
+    @Test fun startupHasAnIndependentUpperBound() = runBlocking {
+        var probeEntered = false
+        assertThrows(kotlinx.coroutines.TimeoutCancellationException::class.java) {
+            runBlocking {
+                withLatencyStartupBudget(
+                    timeoutMs = 1000,
+                    startupTimeoutMs = 30,
+                    nowMs = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
+                    startup = { kotlinx.coroutines.delay(1000) },
+                    probe = { probeEntered = true; 1 },
+                )
+            }
+        }
+        assertFalse(probeEntered)
+    }
+
     @Test fun earlierStagesSpendMillisecondsButAreNotConnectRtt() = runBlocking {
         var clock = 100L
         val socket = object : Socket() {
