@@ -345,7 +345,20 @@ func UrlTest(i *BoxInstance, link string, timeout int32) (latency int32, err err
 	return UrlTestCancellable(i, link, timeout, nil)
 }
 
-func UrlTestCancellable(i *BoxInstance, link string, timeout int32, cancellation *LatencyCancellation) (latency int32, err error) {
+func UrlTestCancellable(i *BoxInstance, link string, timeout int32, cancellation *LatencyCancellation) (int32, error) {
+	return runURLProbe(i, link, timeout, cancellation, false)
+}
+
+// BatchUrlTestCancellable performs a header-only availability test through the
+// supplied profile. The control bar retains its existing warm RTT measurement.
+func BatchUrlTestCancellable(i *BoxInstance, link string, timeout int32, cancellation *LatencyCancellation) (int32, error) {
+	if i == nil {
+		return 0, errors.New("URL test: missing profile core")
+	}
+	return runURLProbe(i, link, timeout, cancellation, true)
+}
+
+func runURLProbe(i *BoxInstance, link string, timeout int32, cancellation *LatencyCancellation, headersOnly bool) (latency int32, err error) {
 	defer device.DeferPanicToError("box.UrlTest", func(err_ error) { err = err_ })
 	timeoutDur := time.Duration(timeout) * time.Millisecond
 	if timeoutDur <= 0 {
@@ -373,6 +386,9 @@ func UrlTestCancellable(i *BoxInstance, link string, timeout int32, cancellation
 	}
 	client := createProxyHttpClient(ctx, manager, timeoutDur)
 	defer client.CloseIdleConnections()
+	if headersOnly {
+		return probeURLHeaders(ctx, client, link)
+	}
 	return speedtest.UrlTestContext(ctx, client, link, speedtest.UrlTestStandard_RTT)
 }
 
