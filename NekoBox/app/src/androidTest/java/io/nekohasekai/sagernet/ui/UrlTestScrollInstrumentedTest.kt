@@ -194,7 +194,7 @@ class UrlTestScrollInstrumentedTest {
                             }
                             assertTrue("No real bottom holder sampled", lastId in visibleCards)
                         }
-                        // No reply has been sent: every GET is a distinct node's first probe.
+                        // No reply has been sent: each HEAD belongs to a distinct node.
                         await(scenario, "64 simultaneous native URLTest requests", timeoutMs = 15_000L,
                             details = ::bottomState) { probe.requests.get() == 64 }
                         probe.release.countDown()
@@ -207,7 +207,7 @@ class UrlTestScrollInstrumentedTest {
                         assertTrue("Every node must succeed through the loopback URL", rows.values.all {
                             it.status == 1 && it.ping in 0 until OLD_PING && it.error.isNullOrEmpty()
                         })
-                        assertEquals("The native URL test takes two RTT samples per node", COUNT * 2, probe.requests.get())
+                        assertEquals("A batch makes one HEAD request per node", COUNT, probe.requests.get())
                         scenario.onActivity {
                             assertTrue(list.scrollThumbDebugState(), list.ownsScrollThumbDrag)
                             assertFalse("Thumb hold must still suppress sorting and label transitions",
@@ -333,7 +333,7 @@ class UrlTestScrollInstrumentedTest {
                         socket.use { client ->
                             client.soTimeout = 3_000
                             val input = client.getInputStream().bufferedReader(Charsets.US_ASCII)
-                            if (input.readLine()?.startsWith("GET /generate_204 HTTP/") == true) {
+                            if (input.readLine()?.startsWith("HEAD /generate_204 HTTP/") == true) {
                                 var header = input.readLine()
                                 while (!header.isNullOrEmpty()) header = input.readLine()
                                 requests.incrementAndGet()

@@ -29,6 +29,8 @@ class TestInstance(
 
     suspend fun doTest(): Int = runTest(controlProbe = false)
 
+    internal suspend fun doBatchTest(): Int = runTest(controlProbe = false, batchProbe = true)
+
     /** Preserve native error codes before gomobile flattens the error chain. */
     internal suspend fun doControlTest(cancellation: libcore.LatencyCancellation): Int =
         runTest(controlProbe = true, suppliedCancellation = cancellation)
@@ -36,6 +38,7 @@ class TestInstance(
     private suspend fun runTest(
         controlProbe: Boolean,
         suppliedCancellation: libcore.LatencyCancellation? = null,
+        batchProbe: Boolean = false,
     ): Int = withContext(Dispatchers.IO) {
         val fatal = CompletableDeferred<IOException>()
         processes = GuardedProcessPool { fatal.complete(it) }
@@ -44,30 +47,35 @@ class TestInstance(
                 val monitor = launch { throw fatal.await() }
                 try {
                     ensureActive()
-                    prepareConfig()
-                    withLatencyBudget(timeout, android.os.SystemClock::elapsedRealtime) { budget ->
-                        val cancellation = suppliedCancellation ?: Libcore.newLatencyCancellation()
-                        try {
-                            latencyBlocking(cancellation::cancel, interactive = controlProbe) {
-                                traced("NekoPro.latency.createBox") {
-                                    box = Libcore.newTestSingBoxInstanceCancellable(config.config, LocalResolverImpl, cancellation)
+                    val cancellation = suppliedCancellation ?: Libcore.newLatencyCancellation()
+                    try {
+                        withLatencyStartupBudget(
+                            timeoutMs = timeout,
+                            startupTimeoutMs = LATENCY_STARTUP_TIMEOUT_MS,
+                            nowMs = android.os.SystemClock::elapsedRealtime,
+                            startup = {
+                                prepareConfig()
+                                latencyBlocking(cancellation::cancel, interactive = controlProbe) {
+                                    traced("NekoPro.latency.createBox") {
+                                        box = Libcore.newTestSingBoxInstanceCancellable(config.config, LocalResolverImpl, cancellation)
+                                    }
+                                    traced("NekoPro.latency.startBox") { this@TestInstance.launch() }
                                 }
-                                budget.remainingMs()
-                                traced("NekoPro.latency.startBox") { this@TestInstance.launch() }
-                            }
-                            if (processes.processCount > 0) delay(500) // plugin bind time is budgeted, not RTT
+                                if (processes.processCount > 0) delay(500) // plugin bind time is not probe RTT/budget
+                            },
+                        ) { budget ->
                             latencyBlocking(cancellation::cancel, interactive = controlProbe) {
                                 traced("NekoPro.latency.probe") {
-                                    if (controlProbe) {
-                                        box.measureControlLatency(link, budget.remainingMs(), cancellation)
-                                    } else {
-                                        Libcore.batchUrlTestCancellable(box, link, budget.remainingMs(), cancellation)
+                                    when {
+                                        controlProbe -> box.measureControlLatency(link, budget.remainingMs(), cancellation)
+                                        batchProbe -> Libcore.batchUrlTestCancellable(box, link, budget.remainingMs(), cancellation)
+                                        else -> Libcore.urlTestCancellable(box, link, budget.remainingMs(), cancellation)
                                     }
                                 }
                             }
-                        } finally {
-                            cancellation.cancel()
                         }
+                    } finally {
+                        cancellation.cancel()
                     }
                 } finally {
                     monitor.cancel()

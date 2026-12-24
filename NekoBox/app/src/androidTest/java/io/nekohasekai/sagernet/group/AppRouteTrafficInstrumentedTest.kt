@@ -46,9 +46,9 @@ class AppRouteTrafficInstrumentedTest {
         private val requests = AtomicInteger()
         val arrived = CountDownLatch(1)
         private val release = CountDownLatch(1)
-        fun waitForRelease(): Boolean {
-            // Let the warm-up finish. Hold the actual timed GET, even on older devices.
-            if (requests.incrementAndGet() == 1) return true
+        fun waitForRelease(hasWarmup: Boolean): Boolean {
+            // Only the control probe has a warm-up; hold the single batch HEAD immediately.
+            if (hasWarmup && requests.incrementAndGet() == 1) return true
             arrived.countDown()
             return release.await(55, TimeUnit.SECONDS) && replyAfterRelease
         }
@@ -107,7 +107,7 @@ class AppRouteTrafficInstrumentedTest {
                 return
             }
             out.write("HTTP/1.1 200 OK\r\n\r\n".toByteArray())
-            when (reader.readLine()) {
+            when (val message = reader.readLine()) {
                 "probe" -> out.write("$marker\n".toByteArray())
                 "stream" -> if (target == "203.0.113.7:18080") {
                     socket.soTimeout = 60_000
@@ -120,15 +120,15 @@ class AppRouteTrafficInstrumentedTest {
                     out.write("$marker live\n".toByteArray())
                     if (reader.readLine() == "still live?") out.write("$marker live\n".toByteArray())
                 }
-                "GET $path HTTP/1.1" -> if (target == "203.0.113.7:$latencyPort") {
+                "GET $path HTTP/1.1", "HEAD $path HTTP/1.1" -> if (target == "203.0.113.7:$latencyPort") {
                     while (!reader.readLine().isNullOrEmpty()) Unit
                     if (stallTestResponse) {
                         stalledTests.incrementAndGet()
                         reader.readLine() // Send no response; wait for cancellation or the fixture socket timeout.
                         return
                     }
-                    if (gate?.waitForRelease() == false) return
-                    // The real RTT test can issue two GETs. Force a fresh tunnel for each.
+                    if (gate?.waitForRelease(hasWarmup = message == "GET $path HTTP/1.1") == false) return
+                    // Force a fresh tunnel for each request, including both control GETs.
                     out.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray())
                     replies.incrementAndGet()
                 }
@@ -708,9 +708,9 @@ class AppRouteTrafficInstrumentedTest {
         ReplyGate().use { batch ->
             b.gate = batch
             startGroupBatch(activity, group)
-            assertTrue("Round $round: B never received its measured batch GET", batch.arrived.await(20, TimeUnit.SECONDS))
-            // Drain A's two batch samples before arming its gate: only a fresh control query can trip it.
-            await("Round $round: missing batch RTTs on A") { a.replies.get() == aStart + 2 }
+            assertTrue("Round $round: B never received its batch HEAD", batch.arrived.await(20, TimeUnit.SECONDS))
+            // Drain A's batch HEAD before arming its gate: only a fresh control query can trip it.
+            await("Round $round: missing batch RTT on A") { a.replies.get() == aStart + 1 }
             ReplyGate().use { manual ->
                 a.gate = manual
                 clickControl(activity)
@@ -723,10 +723,10 @@ class AppRouteTrafficInstrumentedTest {
                 } while (SystemClock.elapsedRealtime() < end)
                 assertTrue("Batch ended with a response outstanding", DataStore.runningTest)
             }
-            awaitControl(activity, true) { a.replies.get() == aStart + 4 }
+            awaitControl(activity, true) { a.replies.get() == aStart + 3 }
         }
         await("Round $round: batch did not finish") { !DataStore.runningTest }
-        assertEquals("Round $round: B's completed RTT samples", bStart + 2, b.replies.get())
+        assertEquals("Round $round: B's completed batch HEAD", bStart + 1, b.replies.get())
         val rows = dao.getByGroup(group)
         assertEquals(ids.toSet(), rows.map { it.id }.toSet())
         for (row in rows) {

@@ -9,11 +9,15 @@ class UrlTest private constructor(
     private val link: String,
     private val timeout: Int,
     private val environment: ConfigBuildEnvironment,
+    private val batch: Boolean,
 ) {
     constructor(link: String, timeout: Int = DataStore.connectionTestTimeoutMs) :
-        this(link, timeout, AndroidConfigBuildEnvironment)
+        this(link, timeout, AndroidConfigBuildEnvironment, batch = false)
 
-    suspend fun doTest(profile: ProxyEntity): Int = TestInstance(profile, link, timeout, environment).doTest()
+    suspend fun doTest(profile: ProxyEntity): Int {
+        val instance = TestInstance(profile, link, timeout, environment)
+        return if (batch) instance.doBatchTest() else instance.doTest()
+    }
 
     companion object {
         /** Each invocation owns a fresh core; never borrow the VPN's protocol sessions. */
@@ -25,6 +29,6 @@ class UrlTest private constructor(
         ): Int = TestInstance(profile, link, timeout, AndroidConfigBuildEnvironment).doControlTest(cancellation)
 
         internal fun forBatch(link: String): UrlTest =
-            UrlTest(link, DataStore.connectionTestTimeoutMs, UrlTestBuildEnvironment())
+            UrlTest(link, DataStore.connectionTestTimeoutMs, UrlTestBuildEnvironment(), batch = true)
     }
 }
