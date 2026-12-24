@@ -45,6 +45,9 @@ func createProxyHttpClient(probeCtx context.Context, manager adapter.OutboundMan
 	}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if ctx.Value(warmProbeKey{}) == true {
+				return nil, errors.New("URL test: warmed connection no longer reusable")
+			}
 			// net/http can detach its dial from request cancellation for reuse.
 			// This transport is private to one probe, so also bind dials to its budget.
 			deadline, ok := probeCtx.Deadline()

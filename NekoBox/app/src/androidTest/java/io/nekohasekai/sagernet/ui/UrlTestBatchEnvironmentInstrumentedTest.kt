@@ -1,18 +1,72 @@
 package io.nekohasekai.sagernet.ui
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.nekohasekai.sagernet.bg.proto.UrlTest
 import io.nekohasekai.sagernet.bg.proto.UrlTestBuildEnvironment
+import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.ProxyGroup
 import io.nekohasekai.sagernet.fmt.ConfigBuildEnvironment
 import io.nekohasekai.sagernet.fmt.ScopedDohBuildEnvironment
 import io.nekohasekai.sagernet.fmt.scopedDoh
 import io.nekohasekai.sagernet.group.GroupDnsPolicy
+import io.nekohasekai.sagernet.Key
+import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.ktx.applyDefaultValues
+import kotlinx.coroutines.runBlocking
+import moe.matsuri.nb4a.proxy.config.ConfigBean
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class UrlTestBatchEnvironmentInstrumentedTest {
+    @Test fun batchReportsWarmResponseOnTheSameSocket() {
+        val store = DataStore.configurationStore
+        val oldTimeout = store.getString(Key.CONNECTION_TEST_TIMEOUT)
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            DataStore.connectionTestTimeoutMs = 3500
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { listener ->
+                listener.soTimeout = 10_000
+                val replies = worker.submit<Int> {
+                    listener.accept().use { socket ->
+                        socket.soTimeout = 3500
+                        val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        val output = socket.getOutputStream()
+                        repeat(2) { index ->
+                            assertEquals("HEAD /generate_204 HTTP/1.1", input.readLine())
+                            while (true) {
+                                val header = checkNotNull(input.readLine())
+                                if (header.isEmpty()) break
+                            }
+                            if (index == 0) Thread.sleep(600)
+                            output.write("HTTP/1.1 204 No Content\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                            output.flush()
+                        }
+                        2
+                    }
+                }
+                val profile = ProxyEntity().apply {
+                    putBean(ConfigBean().applyDefaultValues().apply {
+                        name = "Warm URL test fixture"
+                        config = """{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"proxy"}]}"""
+                    })
+                }
+                val test = UrlTest.forBatch("http://127.0.0.1:${listener.localPort}/generate_204")
+                val ping = runBlocking { test.doTest(profile) }
+                assertEquals(2, replies.get(5, TimeUnit.SECONDS).toInt())
+                assertTrue("Expected warm RTT, got $ping ms including cold delay", ping in 1 until 500)
+            }
+        } finally {
+            worker.shutdownNow()
+            store.putString(Key.CONNECTION_TEST_TIMEOUT, oldTimeout)
+        }
+    }
     @Test fun resolvesGroupSettingsOncePerBatchAndRefreshesThemForTheNextBatch() {
         val group = ProxyGroup(id = 1)
         var address = "192.0.2.1"
