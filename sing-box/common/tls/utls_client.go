@@ -405,6 +405,8 @@ func uTLSClientHelloID(name string) (utls.ClientHelloID, error) {
 		fallthrough
 	case "chrome", "":
 		return utls.HelloChrome_Auto, nil
+	case "chrome120":
+		return utls.HelloChrome_120, nil
 	case "firefox":
 		return utls.HelloFirefox_Auto, nil
 	case "edge":

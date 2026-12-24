@@ -66,11 +66,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		return nil, E.New("invalid VLESS encryption configuration")
 	}
 	if options.TLS != nil {
+		tlsOptions := vlessTLSOptions(options)
 		outbound.tlsConfig, err = tls.NewClientWithOptions(tls.ClientOptions{
 			Context:        ctx,
 			Logger:         logger,
 			ServerAddress:  options.Server,
-			Options:        common.PtrValueOrDefault(options.TLS),
+			Options:        tlsOptions,
 			DomainResolver: options.DomainResolver,
 			KTLSCompatible: common.PtrValueOrDefault(options.Transport).Type == "" &&
 				!common.PtrValueOrDefault(options.Multiplex).Enabled &&
