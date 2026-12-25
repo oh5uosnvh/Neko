@@ -196,6 +196,7 @@ internal object ConfigurationEditorMotion {
             true
         }
         private var startPosted = false
+        private var animator: ValueAnimator? = null
         private var content: View? = null
         private var scaleX = 1f
         private var scaleY = 1f
