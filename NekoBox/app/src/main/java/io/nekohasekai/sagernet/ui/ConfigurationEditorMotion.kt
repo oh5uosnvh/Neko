@@ -185,13 +185,14 @@ internal object ConfigurationEditorMotion {
             }
         }
         private val preDraw = ViewTreeObserver.OnPreDrawListener {
-            // Never stretch the old image across a resize, even while the editor is loading.
             if (root.width > 0 && root.height > 0 &&
                 (root.width != cover.bounds.width() || root.height != cover.bounds.height())) {
-                dispose()
-            } else if (contentIsReady) {
-                // Activity focus can lag one frame behind onResume. Keep retrying instead of
-                // dropping the handoff when that transient race occurs.
+                if (animator == null) cover.setBounds(0, 0, root.width, root.height) else dispose()
+            }
+            if (reveal !== this) return@OnPreDrawListener true
+            if (contentIsReady) {
+                // Activity focus and decor sizing can lag one frame on return. Keep retrying
+                // after aligning the captured cover to the host window's actual bounds.
                 scheduleStart()
             }
             true
