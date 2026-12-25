@@ -35,6 +35,7 @@ class DeleteUndoInstrumentedTest {
             SagerDatabase.MIGRATION_19_20,
             SagerDatabase.MIGRATION_20_21,
             SagerDatabase.MIGRATION_21_22,
+            SagerDatabase.MIGRATION_22_23,
         ).build()
 
     private inline fun <T> SagerDatabase.use(block: (SagerDatabase) -> T): T =
@@ -139,13 +140,14 @@ class DeleteUndoInstrumentedTest {
                 VALUES (9, 8, 27, 3, 123, 456, 2, 80, 'fixture', X'FF0008')""")
         }
         migration.runMigrationsAndValidate(
-            databaseName, 22, true,
+            databaseName, 23, true,
             SagerDatabase.MIGRATION_16_17,
             SagerDatabase.MIGRATION_17_18,
             SagerDatabase.MIGRATION_18_19,
             SagerDatabase.MIGRATION_19_20,
             SagerDatabase.MIGRATION_20_21,
             SagerDatabase.MIGRATION_21_22,
+            SagerDatabase.MIGRATION_22_23,
         ).close()
         val batch = open().use { db ->
             db.undo {

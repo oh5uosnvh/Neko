@@ -65,7 +65,7 @@ wait_for_view text "$marker" >/dev/null
 printf 'Returned from Config through the original Hosts editor to the imported profile.\n'
 
 tap_view content-desc 'Navigation menu'
-tap_view text 'Built-in templates'
+tap_view text 'Custom area'
 wait_for_templates_screen 'selecting the navigation menu item'
 ui_dump | python3 -c '
 import sys, xml.etree.ElementTree as ET
