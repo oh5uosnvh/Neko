@@ -74,7 +74,8 @@ class RegionalDnsTest {
                 delay(2_500)
                 val body = super.getJson(url, limit, followRedirects)
                 val query = url.toHttpUrl()
-                return if (fail && query.queryParameter("edns_client_subnet") == missing &&
+                return if (fail && url.startsWith("https://dns.google/") &&
+                    query.queryParameter("edns_client_subnet") == missing &&
                     query.queryParameter("type") == "AAAA") null else body
             }
         }
