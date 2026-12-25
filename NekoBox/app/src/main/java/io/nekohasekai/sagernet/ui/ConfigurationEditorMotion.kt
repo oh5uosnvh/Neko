@@ -174,23 +174,28 @@ internal object ConfigurationEditorMotion {
         private val root = activity.window.decorView
         private val cover = Cover(bitmap, ContextCompat.getColor(activity, R.color.surge_canvas))
         private val timeout = Runnable { dispose() }
-        private val startTask = Runnable { if (!start()) dispose() }
+        private val startTask = Runnable {
+            startPosted = false
+            if (!start()) scheduleStart()
+        }
         private val focus = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
-            if (focused && contentIsReady) root.invalidate()
+            if (focused && contentIsReady) {
+                root.invalidate()
+                scheduleStart()
+            }
         }
         private val preDraw = ViewTreeObserver.OnPreDrawListener {
             // Never stretch the old image across a resize, even while the editor is loading.
             if (root.width != cover.bounds.width() || root.height != cover.bounds.height()) {
                 dispose()
-            } else if (contentIsReady && root.hasWindowFocus()) {
-                removeListeners()
-                // Leave the cover fully opaque through this draw. Start on the next
-                // traversal so a slow first buffer / late focus cannot eat the exit phase.
-                root.postOnAnimation(startTask)
+            } else if (contentIsReady) {
+                // Activity focus can lag one frame behind onResume. Keep retrying instead of
+                // dropping the handoff when that transient race occurs.
+                scheduleStart()
             }
             true
         }
-        private var animator: ValueAnimator? = null
+        private var startPosted = false
         private var content: View? = null
         private var scaleX = 1f
         private var scaleY = 1f
@@ -210,6 +215,13 @@ internal object ConfigurationEditorMotion {
         fun ready() {
             contentIsReady = true
             root.invalidate()
+            scheduleStart()
+        }
+
+        private fun scheduleStart() {
+            if (!contentIsReady || animator != null || startPosted || !root.isAttachedToWindow) return
+            startPosted = true
+            root.postOnAnimation(startTask)
         }
 
         private fun start(): Boolean {
