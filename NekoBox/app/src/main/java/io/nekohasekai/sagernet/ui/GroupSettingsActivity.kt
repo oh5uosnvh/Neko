@@ -39,6 +39,7 @@ import io.nekohasekai.sagernet.database.*
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
 import io.nekohasekai.sagernet.group.GroupUpdater
 import io.nekohasekai.sagernet.group.BatchGroupImport
+import io.nekohasekai.sagernet.group.BatchSubscriptionUpdates
 import io.nekohasekai.sagernet.group.SubscriptionNames
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.applyDefaultValues
@@ -342,6 +343,7 @@ class GroupSettingsActivity(
         }
         groupFilterEditor.setOnPreferenceClickListener {
             val current = selectedFilter()
+            val mode = current.mode
             val sheet = LargeEditorSheet(this@GroupSettingsActivity, R.string.group_filter_patterns, it)
             val includeInput = AppCompatEditText(this@GroupSettingsActivity).apply {
                 hint = getString(R.string.group_filter_include_hint)
@@ -361,8 +363,6 @@ class GroupSettingsActivity(
                 mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
             includeInput.visibility = if (includeActive) View.VISIBLE else View.GONE
             excludeInput.visibility = if (excludeActive) View.VISIBLE else View.GONE
-            includeInput.layoutParams = includeInput.layoutParams.apply { height = 0; weight = if (includeActive) 1f else 0f }
-            excludeInput.layoutParams = excludeInput.layoutParams.apply { height = 0; weight = if (excludeActive) 1f else 0f }
             val body = android.widget.LinearLayout(this@GroupSettingsActivity).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
                 addView(includeInput, android.widget.LinearLayout.LayoutParams(-1, 0, if (includeActive) 1f else 0f))
