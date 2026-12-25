@@ -104,7 +104,7 @@ internal suspend fun exitReportPayload(fetch: suspend (String, Long, Int) -> Str
         { read("https://ipinfo.io/json", 16 * 1024L, 5000)?.let { AddressReport.parseIpInfo(it, null) } },
         { read("https://www.cloudflare.com/cdn-cgi/trace", 16 * 1024L, 4000)?.let {
             IpInfoStore.parseCloudflareTrace(it.encodeToByteArray())?.takeIf { parsed -> IpInfoStore.isPublicRoutableIp(parsed.ip) }
-                ?.let { parsed -> basic(parsed.ip, parsed.countryCode) }
+                ?.let { parsed -> AddressReport(parsed.ip, parsed.countryCode, "", "", "", "", "", "", null, "", basicOnly = true) }
         } },
         { read("https://get.geojs.io/v1/ip/geo.json", 16 * 1024L, 6000)?.let { AddressReport.parseGeoJs(it, null) } },
         { read("https://api.ip.sb/geoip", 16 * 1024L, 6000)?.let { AddressReport.parsePublic(it, null) } },
