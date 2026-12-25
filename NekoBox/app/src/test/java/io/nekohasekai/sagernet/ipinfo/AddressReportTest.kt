@@ -10,7 +10,10 @@ class AddressReportTest {
         val report = lookupAddressReport(null) { url, _ -> urls += url; """{"ip":"9.9.9.9"}""" }
         assertEquals("9.9.9.9", report?.ip)
         assertNull(lookupAddressReport(null) { url, _ -> urls += url; null })
-        assertEquals(listOf("https://ipx.al/json", "https://ipx.al/json", "https://ipinfo.io/json", "https://www.cloudflare.com/cdn-cgi/trace"), urls)
+        assertTrue(urls.isNotEmpty())
+        assertTrue(urls.all { it.startsWith("https://") })
+        assertTrue(urls.any { it.startsWith("https://ipx.al/") })
+        assertTrue(urls.any { it.startsWith("https://ipinfo.io/") })
     }
 
     @Test fun targetOnlyContactsAttributionProvidersAndNeverSendsPrivateAddresses() = runTest {

@@ -1,0 +1,12 @@
+<resources>
+    <string name="group_filter_mode">过滤方式</string>
+    <string name="group_filter_patterns">正则过滤</string>
+    <string name="group_filter_patterns_summary">点按设置包含或排除规则</string>
+    <string name="group_filter_none">不过滤</string>
+    <string name="group_filter_exclude">排除</string>
+    <string name="group_filter_include">包含</string>
+    <string name="group_filter_include_exclude">包含且排除</string>
+    <string name="group_filter_include_hint">包含示例：香港|新加坡；香港&quot;iepl&quot;|新加坡&quot;直连&quot;</string>
+    <string name="group_filter_exclude_hint">排除示例：测试|过期</string>
+    <string name="group_filter_pattern_invalid">过滤表达式无效，或包含/排除内容为空</string>
+</resources>

@@ -72,6 +72,20 @@
 
     </PreferenceCategory>
 
+    <PreferenceCategory app:key="groupNodeFiltering" app:title="@string/group_filter">
+        <moe.matsuri.nb4a.ui.SimpleMenuPreference
+            app:defaultValue="0"
+            app:entries="@array/group_node_filter_modes"
+            app:entryValues="@array/group_node_filter_mode_values"
+            app:key="groupNodeFilterMode"
+            app:title="@string/group_filter_mode" />
+        <Preference
+            app:key="groupNodeFilterPatterns"
+            app:persistent="false"
+            app:summary="@string/group_filter_patterns_summary"
+            app:title="@string/group_filter_patterns" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="@string/group_custom_dns">
         <EditTextPreference
             app:key="subscriptionNodeDns"

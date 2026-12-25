@@ -20,7 +20,7 @@ import kotlinx.coroutines.asExecutor
         ProxyGroup::class, ProxyEntity::class, RuleEntity::class, DeleteUndoRecord::class,
         UndoProxyGroup::class, UndoProxyEntity::class, UndoRule::class, DeletedBuiltinRoute::class, UndoGroupReference::class,
     ],
-    version = 22,
+    version = 23,
     autoMigrations = [
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
@@ -183,11 +183,24 @@ abstract class SagerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                for (table in listOf("proxy_groups", "undo_proxy_groups")) {
+                    database.execSQL("ALTER TABLE `$table` ADD COLUMN `subscriptionFilterMode` INTEGER NOT NULL DEFAULT 0")
+                    database.execSQL("ALTER TABLE `$table` ADD COLUMN `subscriptionFilterIncludePattern` TEXT NOT NULL DEFAULT ''")
+                    database.execSQL("ALTER TABLE `$table` ADD COLUMN `subscriptionFilterExcludePattern` TEXT NOT NULL DEFAULT ''")
+                    database.execSQL("ALTER TABLE `$table` ADD COLUMN `configurationFilterMode` INTEGER NOT NULL DEFAULT 0")
+                    database.execSQL("ALTER TABLE `$table` ADD COLUMN `configurationFilterIncludePattern` TEXT NOT NULL DEFAULT ''")
+                    database.execSQL("ALTER TABLE `$table` ADD COLUMN `configurationFilterExcludePattern` TEXT NOT NULL DEFAULT ''")
+                }
+            }
+        }
+
         val instance by lazy {
             SagerNet.application.getDatabasePath(Key.DB_PROFILE).parentFile?.mkdirs()
             val ioExecutor = Dispatchers.IO.asExecutor()
             Room.databaseBuilder(SagerNet.application, SagerDatabase::class.java, Key.DB_PROFILE)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23)
                 .setJournalMode(JournalMode.TRUNCATE)
                 .allowMainThreadQueries()
                 .enableMultiInstanceInvalidation()

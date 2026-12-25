@@ -88,6 +88,7 @@ import io.nekohasekai.sagernet.fmt.AbstractBean
 import io.nekohasekai.sagernet.fmt.http.parseHttp
 import io.nekohasekai.sagernet.fmt.toUniversalLink
 import io.nekohasekai.sagernet.group.DuplicateGroupScanner
+import io.nekohasekai.sagernet.group.GroupNodeFilterScope
 import io.nekohasekai.sagernet.group.GroupUpdater
 import io.nekohasekai.sagernet.group.LocalNodeDocument
 import io.nekohasekai.sagernet.group.NodeFileSelection
@@ -1382,7 +1383,7 @@ class ConfigurationFragment @JvmOverloads constructor(
                 startFilesForResult(importFile, "*/*")
             }
 
-            R.id.action_batch_import_links -> BatchSubscriptionLinksDialog.show(childFragmentManager)
+            R.id.action_batch_import_links -> BatchSubscriptionLinksDialog.show(childFragmentManager, requireActivity() as AppCompatActivity)
             R.id.action_batch_import_files -> {
                 try {
                     importBatchFiles.launch(arrayOf("*/*"))
@@ -3156,7 +3157,16 @@ class ConfigurationFragment @JvmOverloads constructor(
                             null
                         }
                     } else null
-                    val ordered = if (matches == null && blocked.isEmpty() && !hideFailed &&
+                    val groupsById = SagerDatabase.groupDao.allGroups().associateBy { it.id }
+                    val groupFilters = groupsById.mapValues { (_, group) ->
+                        group.nodeFilter(if (group.type == GroupType.SUBSCRIPTION) GroupNodeFilterScope.SUBSCRIPTION else GroupNodeFilterScope.CONFIGURATION)
+                    }
+                    val groupMatchers = groupFilters.mapValues { (_, filter) ->
+                        if (filter.isEnabled()) runCatching { filter.matcher() }.getOrNull() else null
+                    }
+                    val groupFilterEnabled = if (query.isGlobal) groupMatchers.values.any { it != null }
+                        else groupMatchers[query.groupId] != null
+                    val ordered = if (matches == null && blocked.isEmpty() && !hideFailed && !groupFilterEnabled &&
                         order != GroupOrder.BY_NAME && customKey == null) liveIds else {
                         val labels = ArrayList<Pair<Long, String>>()
                         val customLabels = ArrayList<Pair<Long, BuiltInTemplates.SortKey>>()
@@ -3169,6 +3179,8 @@ class ConfigurationFragment @JvmOverloads constructor(
                                 if (hideFailed && NodeNameSearch.isFailed(row.status)) continue
                                 if (blocked.isNotEmpty() && filters.enabled(row.groupId) &&
                                     NodeNameSearch.hidden(row.displayName(), blocked)) continue
+                                val groupMatcher = groupMatchers[row.groupId]
+                                if (groupMatcher != null && !groupMatcher(row.displayName())) continue
                                 if (matches != null) {
                                     val fields = if (hideAddress) listOf(
                                         AddressRedactor.beanTitle(row.requireBean(), true), row.displayType(),

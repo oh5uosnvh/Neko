@@ -1,0 +1,19 @@
+<resources>
+    <string name="group_filter_mode">Filter mode</string>
+    <string name="group_filter_patterns">Regex filter</string>
+    <string name="group_filter_patterns_summary">Tap to edit include or exclude rules</string>
+    <string name="group_filter_none">Do not filter</string>
+    <string name="group_filter_exclude">Exclude</string>
+    <string name="group_filter_include">Include</string>
+    <string name="group_filter_include_exclude">Include and exclude</string>
+    <string name="group_filter_include_hint">Include regex; e.g. Hong Kong|Singapore</string>
+    <string name="group_filter_exclude_hint">Exclude regex; e.g. test|expired</string>
+    <string name="group_filter_pattern_invalid">Filter pattern is invalid or required input is empty.</string>
+    <string-array name="group_node_filter_modes">
+        <item>@string/group_filter_none</item><item>@string/group_filter_exclude</item>
+        <item>@string/group_filter_include</item><item>@string/group_filter_include_exclude</item>
+    </string-array>
+    <string-array name="group_node_filter_mode_values">
+        <item>0</item><item>1</item><item>2</item><item>3</item>
+    </string-array>
+</resources>

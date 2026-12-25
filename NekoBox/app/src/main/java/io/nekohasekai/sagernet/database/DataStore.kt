@@ -422,6 +422,12 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var groupType by profileCacheStore.stringToInt(Key.GROUP_TYPE)
     var groupOrder by profileCacheStore.stringToInt(Key.GROUP_ORDER)
     var groupIsSelector by profileCacheStore.boolean(Key.GROUP_IS_SELECTOR)
+    var groupSubscriptionFilterMode by profileCacheStore.int(Key.GROUP_SUBSCRIPTION_FILTER_MODE)
+    var groupSubscriptionFilterInclude by profileCacheStore.string(Key.GROUP_SUBSCRIPTION_FILTER_INCLUDE)
+    var groupSubscriptionFilterExclude by profileCacheStore.string(Key.GROUP_SUBSCRIPTION_FILTER_EXCLUDE)
+    var groupConfigurationFilterMode by profileCacheStore.int(Key.GROUP_CONFIGURATION_FILTER_MODE)
+    var groupConfigurationFilterInclude by profileCacheStore.string(Key.GROUP_CONFIGURATION_FILTER_INCLUDE)
+    var groupConfigurationFilterExclude by profileCacheStore.string(Key.GROUP_CONFIGURATION_FILTER_EXCLUDE)
 
     var subscriptionLink by profileCacheStore.string(Key.SUBSCRIPTION_LINK)
     var subscriptionForceResolve by profileCacheStore.boolean(Key.SUBSCRIPTION_FORCE_RESOLVE)

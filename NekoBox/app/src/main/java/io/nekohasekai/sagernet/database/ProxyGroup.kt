@@ -36,7 +36,40 @@ data class ProxyGroup(
     // Original YAML fields, independently persisted even when a manual override masks them.
     var importedDnsYaml: String? = null,
     var importedHostsYaml: String? = null,
+    @ColumnInfo(defaultValue = "0") var subscriptionFilterMode: Int = 0,
+    @ColumnInfo(defaultValue = "") var subscriptionFilterIncludePattern: String = "",
+    @ColumnInfo(defaultValue = "") var subscriptionFilterExcludePattern: String = "",
+    @ColumnInfo(defaultValue = "0") var configurationFilterMode: Int = 0,
+    @ColumnInfo(defaultValue = "") var configurationFilterIncludePattern: String = "",
+    @ColumnInfo(defaultValue = "") var configurationFilterExcludePattern: String = "",
 ) : Serializable() {
+
+    fun nodeFilter(scope: io.nekohasekai.sagernet.group.GroupNodeFilterScope) = when (scope) {
+        io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION -> io.nekohasekai.sagernet.group.GroupNodeFilter(
+            io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(subscriptionFilterMode),
+            subscriptionFilterIncludePattern, subscriptionFilterExcludePattern,
+        )
+        io.nekohasekai.sagernet.group.GroupNodeFilterScope.CONFIGURATION -> io.nekohasekai.sagernet.group.GroupNodeFilter(
+            io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(configurationFilterMode),
+            configurationFilterIncludePattern, configurationFilterExcludePattern,
+        )
+    }
+
+    fun setNodeFilter(scope: io.nekohasekai.sagernet.group.GroupNodeFilterScope, filter: io.nekohasekai.sagernet.group.GroupNodeFilter) {
+        filter.validate()
+        when (scope) {
+            io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION -> {
+                subscriptionFilterMode = filter.mode.code
+                subscriptionFilterIncludePattern = filter.includePattern
+                subscriptionFilterExcludePattern = filter.excludePattern
+            }
+            io.nekohasekai.sagernet.group.GroupNodeFilterScope.CONFIGURATION -> {
+                configurationFilterMode = filter.mode.code
+                configurationFilterIncludePattern = filter.includePattern
+                configurationFilterExcludePattern = filter.excludePattern
+            }
+        }
+    }
 
     @Transient
     var export = false
@@ -98,6 +131,8 @@ data class ProxyGroup(
             subscriptionDescriptor.serializeForShare(output)
         } else {
             val version = when {
+                subscriptionFilterMode != 0 || subscriptionFilterIncludePattern.isNotEmpty() || subscriptionFilterExcludePattern.isNotEmpty() ||
+                    configurationFilterMode != 0 || configurationFilterIncludePattern.isNotEmpty() || configurationFilterExcludePattern.isNotEmpty() -> 8
                 subscription != null && type != GroupType.SUBSCRIPTION -> 7
                 importedDnsYaml != null || importedHostsYaml != null -> 6
                 connectionTestOverride != null -> 5
@@ -131,6 +166,14 @@ data class ProxyGroup(
                 output.writeString(importedDnsYaml)
                 output.writeString(importedHostsYaml)
             }
+            if (version >= 8) {
+                output.writeInt(subscriptionFilterMode)
+                output.writeString(subscriptionFilterIncludePattern)
+                output.writeString(subscriptionFilterExcludePattern)
+                output.writeInt(configurationFilterMode)
+                output.writeString(configurationFilterIncludePattern)
+                output.writeString(configurationFilterExcludePattern)
+            }
         }
     }
 
@@ -145,6 +188,12 @@ data class ProxyGroup(
         connectionTestOverride = null
         importedDnsYaml = null
         importedHostsYaml = null
+        subscriptionFilterMode = 0
+        subscriptionFilterIncludePattern = ""
+        subscriptionFilterExcludePattern = ""
+        configurationFilterMode = 0
+        configurationFilterIncludePattern = ""
+        configurationFilterExcludePattern = ""
         if (export) {
             val version = input.readInt()
             require(version == 0) { "Unsupported exported ProxyGroup version: $version" }
@@ -157,7 +206,7 @@ data class ProxyGroup(
             subscription.deserializeFromShare(input)
         } else {
             val version = input.readInt()
-            require(version in 0..7) { "Unsupported ProxyGroup serialization version: $version" }
+            require(version in 0..8) { "Unsupported ProxyGroup serialization version: $version" }
 
             id = input.readLong()
             userOrder = input.readLong()
@@ -199,6 +248,14 @@ data class ProxyGroup(
             if (version >= 6) {
                 importedDnsYaml = input.readString()
                 importedHostsYaml = input.readString()
+            }
+            if (version >= 8) {
+                subscriptionFilterMode = input.readInt()
+                subscriptionFilterIncludePattern = input.readString().orEmpty()
+                subscriptionFilterExcludePattern = input.readString().orEmpty()
+                configurationFilterMode = input.readInt()
+                configurationFilterIncludePattern = input.readString().orEmpty()
+                configurationFilterExcludePattern = input.readString().orEmpty()
             }
         }
     }

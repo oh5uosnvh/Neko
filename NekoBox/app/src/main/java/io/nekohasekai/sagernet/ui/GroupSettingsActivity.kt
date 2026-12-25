@@ -17,6 +17,7 @@ import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.LayoutRes
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.AppCompatEditText
 import androidx.core.view.ViewCompat
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
@@ -92,10 +93,8 @@ class GroupSettingsActivity(
                         runCatching { GroupManager.iterator { groupRestored(first) } }
                         if (links.isNotEmpty()) {
                             runCatching { SubscriptionUpdater.reconfigureUpdater() }
-                            for (group in created) {
-                                try { GroupUpdater.executeUpdate(group, byUser = true) }
-                                catch (cancelled: CancellationException) { throw cancelled }
-                                catch (_: Exception) { /* A failed refresh must not block the next subscription. */ }
+                            BatchSubscriptionUpdates.run(created) { group ->
+                                GroupUpdater.executeUpdate(group, byUser = true)
                             }
                         }
                     }
@@ -116,6 +115,12 @@ class GroupSettingsActivity(
         DataStore.groupOrder = if (order == GroupOrder.CUSTOM_MANUAL) GroupOrder.CUSTOM else
             order.takeIf { it in GroupOrder.ORIGIN..GroupOrder.CUSTOM } ?: GroupOrder.ORIGIN
         DataStore.groupIsSelector = isSelector
+        DataStore.groupSubscriptionFilterMode = subscriptionFilterMode
+        DataStore.groupSubscriptionFilterInclude = subscriptionFilterIncludePattern
+        DataStore.groupSubscriptionFilterExclude = subscriptionFilterExcludePattern
+        DataStore.groupConfigurationFilterMode = configurationFilterMode
+        DataStore.groupConfigurationFilterInclude = configurationFilterIncludePattern
+        DataStore.groupConfigurationFilterExclude = configurationFilterExcludePattern
 
         DataStore.frontProxy = frontProxy
         DataStore.landingProxy = landingProxy
@@ -153,6 +158,12 @@ class GroupSettingsActivity(
             order = DataStore.groupOrder
         }
         isSelector = DataStore.groupIsSelector
+        subscriptionFilterMode = DataStore.groupSubscriptionFilterMode
+        subscriptionFilterIncludePattern = DataStore.groupSubscriptionFilterInclude
+        subscriptionFilterExcludePattern = DataStore.groupSubscriptionFilterExclude
+        configurationFilterMode = DataStore.groupConfigurationFilterMode
+        configurationFilterIncludePattern = DataStore.groupConfigurationFilterInclude
+        configurationFilterExcludePattern = DataStore.groupConfigurationFilterExclude
 
         frontProxy = if (DataStore.frontProxyTmp == 3) DataStore.frontProxy else -1
         landingProxy = if (DataStore.landingProxyTmp == 3) DataStore.landingProxy else -1
@@ -293,8 +304,103 @@ class GroupSettingsActivity(
             subscriptionUserAgent.isVisible = isSubscription
         }
         updateGroupType()
-        groupType.setOnPreferenceChangeListener { _, newValue ->
-            updateGroupType((newValue as String).toInt())
+
+        val groupFilterMode = findPreference<SimpleMenuPreference>("groupNodeFilterMode")!!
+        val groupFilterEditor = findPreference<Preference>("groupNodeFilterPatterns")!!
+        fun filterScopeFor(type: Int) = if (type == GroupType.SUBSCRIPTION)
+            io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION
+        else io.nekohasekai.sagernet.group.GroupNodeFilterScope.CONFIGURATION
+        fun selectedFilter() = io.nekohasekai.sagernet.group.GroupNodeFilter(
+            io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(
+                if (filterScopeFor(DataStore.groupType) == io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION)
+                    DataStore.groupSubscriptionFilterMode else DataStore.groupConfigurationFilterMode
+            ),
+            if (filterScopeFor(DataStore.groupType) == io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION)
+                DataStore.groupSubscriptionFilterInclude else DataStore.groupConfigurationFilterInclude,
+            if (filterScopeFor(DataStore.groupType) == io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION)
+                DataStore.groupSubscriptionFilterExclude else DataStore.groupConfigurationFilterExclude,
+        )
+        fun updateFilterUi() {
+            val filter = selectedFilter()
+            groupFilterMode.value = filter.mode.code.toString()
+            groupFilterEditor.isVisible = filter.mode != io.nekohasekai.sagernet.group.GroupNodeFilterMode.NONE
+            groupFilterEditor.summary = listOfNotNull(filter.includePattern.takeIf { it.isNotBlank() },
+                filter.excludePattern.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank {
+                getString(R.string.group_filter_patterns_summary)
+            }
+        }
+        groupFilterMode.setOnPreferenceChangeListener { _, value ->
+            val filter = selectedFilter().copy(mode = io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(value.toString().toIntOrNull() ?: 0))
+            when (filterScopeFor(DataStore.groupType)) {
+                io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION -> DataStore.groupSubscriptionFilterMode = filter.mode.code
+                io.nekohasekai.sagernet.group.GroupNodeFilterScope.CONFIGURATION -> DataStore.groupConfigurationFilterMode = filter.mode.code
+            }
+            DataStore.dirty = true
+            groupFilterMode.value = filter.mode.code.toString()
+            updateFilterUi()
+            true
+        }
+        groupFilterEditor.setOnPreferenceClickListener {
+            val current = selectedFilter()
+            val sheet = LargeEditorSheet(this@GroupSettingsActivity, R.string.group_filter_patterns, it)
+            val includeInput = AppCompatEditText(this@GroupSettingsActivity).apply {
+                hint = getString(R.string.group_filter_include_hint)
+                setText(current.includePattern)
+                minLines = 3
+                setSingleLine(false)
+            }
+            val excludeInput = AppCompatEditText(this@GroupSettingsActivity).apply {
+                hint = getString(R.string.group_filter_exclude_hint)
+                setText(current.excludePattern)
+                minLines = 3
+                setSingleLine(false)
+            }
+            val includeActive = mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE ||
+                mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
+            val excludeActive = mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.EXCLUDE ||
+                mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
+            includeInput.visibility = if (includeActive) View.VISIBLE else View.GONE
+            excludeInput.visibility = if (excludeActive) View.VISIBLE else View.GONE
+            includeInput.layoutParams = includeInput.layoutParams.apply { height = 0; weight = if (includeActive) 1f else 0f }
+            excludeInput.layoutParams = excludeInput.layoutParams.apply { height = 0; weight = if (excludeActive) 1f else 0f }
+            val body = android.widget.LinearLayout(this@GroupSettingsActivity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                addView(includeInput, android.widget.LinearLayout.LayoutParams(-1, 0, if (includeActive) 1f else 0f))
+                addView(excludeInput, android.widget.LinearLayout.LayoutParams(-1, 0, if (excludeActive) 1f else 0f))
+            }
+            sheet.setBody(body)
+            sheet.trash.visibility = View.GONE
+            sheet.save.setOnClickListener {
+                val next = current.copy(includePattern = includeInput.text?.toString().orEmpty(),
+                    excludePattern = excludeInput.text?.toString().orEmpty())
+                val mode = io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(groupFilterMode.value?.toIntOrNull() ?: 0)
+                try { next.copy(mode = mode).validate() } catch (_: IllegalArgumentException) {
+                    includeInput.error = getString(R.string.group_filter_pattern_invalid)
+                    return@setOnClickListener
+                }
+                when (filterScopeFor(DataStore.groupType)) {
+                    io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION -> {
+                        DataStore.groupSubscriptionFilterInclude = next.includePattern
+                        DataStore.groupSubscriptionFilterExclude = next.excludePattern
+                    }
+                    io.nekohasekai.sagernet.group.GroupNodeFilterScope.CONFIGURATION -> {
+                        DataStore.groupConfigurationFilterInclude = next.includePattern
+                        DataStore.groupConfigurationFilterExclude = next.excludePattern
+                    }
+                }
+                DataStore.dirty = true
+                updateFilterUi()
+                sheet.dismiss()
+            }
+            sheet.show()
+            true
+        }
+        updateFilterUi()
+        groupType.setOnPreferenceChangeListener { _, value ->
+            val type = (value as String).toInt()
+            updateGroupType(type)
+            DataStore.groupType = type
+            updateFilterUi()
             true
         }
 

@@ -156,6 +156,12 @@ object Key {
     const val GROUP_IS_SELECTOR = "groupIsSelector"
     const val GROUP_FRONT_PROXY = "groupFrontProxy"
     const val GROUP_LANDING_PROXY = "groupLandingProxy"
+    const val GROUP_SUBSCRIPTION_FILTER_MODE = "groupSubscriptionFilterMode"
+    const val GROUP_SUBSCRIPTION_FILTER_INCLUDE = "groupSubscriptionFilterInclude"
+    const val GROUP_SUBSCRIPTION_FILTER_EXCLUDE = "groupSubscriptionFilterExclude"
+    const val GROUP_CONFIGURATION_FILTER_MODE = "groupConfigurationFilterMode"
+    const val GROUP_CONFIGURATION_FILTER_INCLUDE = "groupConfigurationFilterInclude"
+    const val GROUP_CONFIGURATION_FILTER_EXCLUDE = "groupConfigurationFilterExclude"
 
     const val GROUP_SUBSCRIPTION = "groupSubscription"
     const val SUBSCRIPTION_LINK = "subscriptionLink"

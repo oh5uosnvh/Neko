@@ -19,8 +19,9 @@ internal object BatchSubscriptionLinks {
 
     fun parse(input: CharSequence): Result {
         if (input.length > MAX_INPUT_CHARS) return Result.TooLong
+        val normalized = normalizePastedUrls(input.toString())
         val links = ArrayList<String>()
-        for ((index, raw) in input.lineSequence().withIndex()) {
+        for ((index, raw) in normalized.lineSequence().withIndex()) {
             val link = raw.trim().toString()
             if (link.isEmpty()) continue
             if (links.size >= MAX_LINKS) return Result.TooMany
@@ -28,6 +29,22 @@ internal object BatchSubscriptionLinks {
             links.add(link)
         }
         return if (links.isEmpty()) Result.Empty else Result.Valid(links.distinct())
+    }
+
+    internal fun normalizePastedUrls(input: String): String {
+        val scheme = Regex("(?i)https?://")
+        return input.lineSequence().joinToString("\n") { line ->
+            val matches = scheme.findAll(line).toList()
+            if (matches.size <= 1) line else buildString {
+                append(line.substring(0, matches.first().range.first))
+                for (index in matches.indices) {
+                    if (index > 0) append('\n')
+                    val start = matches[index].range.first
+                    val end = matches.getOrNull(index + 1)?.range?.first ?: line.length
+                    append(line.substring(start, end))
+                }
+            }
+        }
     }
 
     private fun isValid(link: String): Boolean {

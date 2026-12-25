@@ -54,10 +54,10 @@ internal data class AddressReport(
                 .takeIf { expected == null || it.hasAttribution }
         }.getOrNull()
 
-        fun parseGeoJs(json: String, expected: String): AddressReport? = runCatching {
+        fun parseGeoJs(json: String, expected: String?): AddressReport? = runCatching {
             val obj = JsonParser.parseString(json).asJsonObject
             val ip = ReportAddress.literal(obj.text("ip")) ?: return null
-            if (ip != expected || !IpInfoStore.isPublicRoutableIp(ip)) return null
+            if ((expected != null && !IpInfoStore.sameIp(ip, expected)) || !IpInfoStore.isPublicRoutableIp(ip)) return null
             val asn = obj.text("asn").toLongOrNull()?.takeIf { it in 1..4294967295L }?.let { "AS$it" }.orEmpty()
             AddressReport(ip, country(obj.text("country_code")), obj.text("city"), asn, obj.text("organization_name"),
                 "", "", "", null, "").takeIf { it.hasAttribution }
@@ -97,18 +97,28 @@ internal suspend fun exitReportPayload(fetch: suspend (String, Long, Int) -> Str
     fun basic(ip: String, country: String, city: String = "", asn: String = "", org: String = "") = JsonObject().apply {
         addProperty("ip", ip); addProperty("basic_only", true); addProperty("asn", asn); addProperty("org", org)
         add("location", JsonObject().apply { addProperty("country", country); addProperty("city", city) })
-    }.toString()
-    val primary = read("https://ipx.al/json", 256 * 1024L, 8000)
-    primary?.let { AddressReport.parsePublic(it, null) }?.let {
-        return if (it.hasAttribution) primary else basic(it.ip, "")
     }
-    val info = read("https://ipinfo.io/json", 16 * 1024L, 5000)?.let { AddressReport.parseIpInfo(it, null) }
-    val trace = read("https://www.cloudflare.com/cdn-cgi/trace", 16 * 1024L, 4000)
-        ?.let { IpInfoStore.parseCloudflareTrace(it.encodeToByteArray()) }?.takeIf { IpInfoStore.isPublicRoutableIp(it.ip) }
-    if (info != null) return basic(info.ip, info.country.ifBlank {
-        trace?.takeIf { IpInfoStore.sameIp(it.ip, info.ip) }?.countryCode.orEmpty()
-    }, info.city, info.asn, info.org)
-    return trace?.let { basic(it.ip, it.countryCode) }
+    val attempts: List<suspend () -> AddressReport?> = listOf(
+        { read("https://ipx.al/json", 256 * 1024L, 8000)?.let { AddressReport.parsePublic(it, null) } },
+        { read("https://ipinfo.io/json", 16 * 1024L, 5000)?.let { AddressReport.parseIpInfo(it, null) } },
+        { read("https://www.cloudflare.com/cdn-cgi/trace", 16 * 1024L, 4000)?.let {
+            IpInfoStore.parseCloudflareTrace(it.encodeToByteArray())?.takeIf { parsed -> IpInfoStore.isPublicRoutableIp(parsed.ip) }
+                ?.let { parsed -> basic(parsed.ip, parsed.countryCode) }
+        } },
+        { read("https://get.geojs.io/v1/ip/geo.json", 16 * 1024L, 6000)?.let { AddressReport.parseGeoJs(it, null) } },
+        { read("https://api.ip.sb/geoip", 16 * 1024L, 6000)?.let { AddressReport.parsePublic(it, null) } },
+    )
+    return kotlinx.coroutines.coroutineScope {
+        val channel = kotlinx.coroutines.channels.Channel<AddressReport?>(attempts.size)
+        val permits = kotlinx.coroutines.sync.Semaphore(4)
+        attempts.forEach { attempt -> kotlinx.coroutines.launch {
+            val result = try { permits.withPermit { attempt()?.takeIf { IpInfoStore.isPublicRoutableIp(it.ip) } } }
+                catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+            channel.send(result)
+        } }
+        repeat(attempts.size) { channel.receive()?.let { return@coroutineScope basic(it.ip, it.country, it.city, it.asn, it.org) } }
+        null
+    }?.toString()
 }
 
 /** Only a verified exit observation can supply a self IP. Entry lookups use target-specific APIs. */

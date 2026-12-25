@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="batch_operations">批量操作</string>
-    <string name="batch_links_title">批量导入订阅链接</string>
+    <string name="batch_links_title">批量导入链接</string>
     <string name="batch_menu_links">导入订阅链接</string>
     <string name="batch_menu_files">导入本地文件</string>
     <string name="batch_import_local_files">批量导入本地文件</string>
-    <string name="batch_links_hint">一行一个链接</string>
+    <string name="batch_links_hint">一行一个链接；如果多个链接粘在一行，会按 http:// 或 https:// 自动拆分</string>
     <string name="batch_links_paste">粘贴</string>
     <string name="batch_links_empty">请输入至少一个订阅链接。</string>
     <string name="batch_links_too_long">输入不能超过 %1$d 个字符。</string>

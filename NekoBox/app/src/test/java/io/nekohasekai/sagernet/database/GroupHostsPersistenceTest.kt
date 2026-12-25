@@ -9,6 +9,42 @@ import org.junit.Test
 import java.lang.reflect.Proxy
 
 class GroupHostsPersistenceTest {
+    @Test fun groupFiltersRoundTripInPrivateBackupAndStayIndependent() {
+        val group = ProxyGroup(id = 44, type = GroupType.SUBSCRIPTION).apply {
+            setNodeFilter(io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION,
+                io.nekohasekai.sagernet.group.GroupNodeFilter(
+                    io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE,
+                    "香港|新加坡", "测试|过期",
+                ))
+            setNodeFilter(io.nekohasekai.sagernet.group.GroupNodeFilterScope.CONFIGURATION,
+                io.nekohasekai.sagernet.group.GroupNodeFilter(
+                    io.nekohasekai.sagernet.group.GroupNodeFilterMode.EXCLUDE, "", "直连",
+                ))
+        }
+        val bytes = ByteBufferOutput(2048, -1).also(group::serializeToBuffer).toBytes()
+        val restored = ProxyGroup().apply { deserializeFromBuffer(ByteBufferInput(bytes)) }
+        assertEquals(group.nodeFilter(io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION),
+            restored.nodeFilter(io.nekohasekai.sagernet.group.GroupNodeFilterScope.SUBSCRIPTION))
+        assertEquals(group.nodeFilter(io.nekohasekai.sagernet.group.GroupNodeFilterScope.CONFIGURATION),
+            restored.nodeFilter(io.nekohasekai.sagernet.group.GroupNodeFilterScope.CONFIGURATION))
+    }
+
+    @Test fun filterMigrationOnlyAddsIndependentColumnsToLiveAndUndoRows() {
+        val sql = mutableListOf<String>()
+        val database = Proxy.newProxyInstance(SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java)) { _, method, args ->
+            check(method.name == "execSQL")
+            sql += args!![0] as String
+            null
+        } as SupportSQLiteDatabase
+        SagerDatabase.MIGRATION_22_23.migrate(database)
+        assertEquals(12, sql.size)
+        assertTrue(sql[0].contains("proxy_groups"))
+        assertTrue(sql[6].contains("undo_proxy_groups"))
+        assertTrue(sql.any { it.contains("subscriptionFilterMode") && it.contains("DEFAULT 0") })
+        assertTrue(sql.any { it.contains("configurationFilterIncludePattern") && it.contains("DEFAULT ''") })
+    }
+
     @Test fun privateBackupRoundTripsButPublicSubscriptionShareOmitsHosts() {
         val group = ProxyGroup(id = 42, type = GroupType.SUBSCRIPTION,
             subscription = SubscriptionBean().apply { initializeDefaultValues(); link = "https://subscription.example/fixture" },

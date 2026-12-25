@@ -567,7 +567,7 @@ internal class VpnToggle(context: Context, private val preview: Boolean = false)
         val pressScale = if (isPressed) .94f else 1f
         canvas.scale(pressScale, pressScale)
         // The HTML canvas maps a 130-unit drawing to 58dp × 1.3.
-        val canvasUnit = 58f * density / 100f
+        val canvasUnit = 58f * density / 100f * if (!Theme.usingNightMode()) .97f else 1f
         val phase = (spin + 40f * progress) * PI / 180
         shape.rewind()
         for (i in circleX.indices) {

@@ -14,11 +14,20 @@ class BatchSubscriptionLinksTest {
         assertFalse(result.toString().contains(first))
     }
 
+    @Test fun splitsPastedUrlsConcatenatedOnOneLineButKeepsOneUrlIntact() {
+        val first = "https://one.example/sub?token=a"
+        val second = "http://two.example/config#fragment"
+        assertEquals("$first\n$second", BatchSubscriptionLinks.normalizePastedUrls(first + second))
+        assertEquals(first, BatchSubscriptionLinks.normalizePastedUrls(first))
+        assertEquals("label $first\n$second", BatchSubscriptionLinks.normalizePastedUrls("label $first$second"))
+        assertEquals(listOf(first, second), (BatchSubscriptionLinks.parse(first + second) as Result.Valid).links)
+    }
+
     @Test fun invalidLineReportsOnlyLineNumber() {
         val invalid = listOf(
             "ftp://subscriptions.example/list", "https:///subscriptions.example/list", "https://",
             "https://example.com:65536/sub", "https://example.com/token%GG", "https://example.com\\path",
-            "https://example.com/with space", "https://example.com/a\u0000b", "https://x.example https://y.example",
+            "https://example.com/with space", "https://example.com/a\u0000b", "https://x.example/with space",
         )
         for (link in invalid) {
             val result = BatchSubscriptionLinks.parse("https://example.com/sub\n\n$link")
