@@ -155,21 +155,18 @@ internal suspend fun lookupAddressReport(ip: String?, compact: Boolean = false,
         } },
     )
     return kotlinx.coroutines.coroutineScope {
-        val results = kotlinx.coroutines.channels.Channel<AddressReport?>(providers.size)
+        val channel = kotlinx.coroutines.channels.Channel<AddressReport?>(providers.size)
         val permits = kotlinx.coroutines.sync.Semaphore(3)
-        providers.forEach { provider ->
-            launch {
-                val result = try {
-                    permits.withPermit { provider()?.takeIf { IpInfoStore.sameIp(it.ip, expected) && it.hasAttribution } }
-                } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { null }
-                results.send(result)
-            }
-        }
+        providers.forEach { provider -> launch {
+            val candidate = try {
+                permits.withPermit { provider()?.takeIf { IpInfoStore.sameIp(it.ip, expected) && it.hasAttribution } }
+            } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+            channel.send(candidate)
+        } }
         var winner: AddressReport? = null
         repeat(providers.size) {
-            val result = results.receive()
-            if (winner == null && result != null) winner = result
+            val candidate = channel.receive()
+            if (winner == null && candidate != null) winner = candidate
         }
         winner
     }

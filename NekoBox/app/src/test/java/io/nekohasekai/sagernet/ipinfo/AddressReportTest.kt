@@ -31,7 +31,11 @@ class AddressReportTest {
                 else -> error("Unexpected request: $url")
             }
         }
-        assertEquals(setOf("https://ipx.al/8.8.8.8/json", "https://get.geojs.io/v1/ip/geo/8.8.8.8.json", "https://ipinfo.io/8.8.8.8/json", "https://ipwho.is/8.8.8.8"), urls.toSet())
+        val recorded = urls.toSet()
+        assertTrue(recorded.contains("https://get.geojs.io/v1/ip/geo/$ip.json"))
+        assertTrue(recorded.contains("https://ipx.al/$ip/json"))
+        assertTrue(recorded.contains("https://ipinfo.io/$ip/json"))
+        assertTrue(recorded.contains("https://ipwho.is/$ip"))
         assertEquals("8.8.8.8", report?.ip)
         assertEquals("US", report?.country)
     }

@@ -30,7 +30,7 @@ public class GroupHostsUiWiringTest {
         for (int i = 0; i < categories.getLength(); i++) {
             titles.add(((org.w3c.dom.Element) categories.item(i)).getAttribute("app:title"));
         }
-        assertEquals(java.util.Arrays.asList("@string/subscription_settings", "@string/group_custom_dns",
+        assertEquals(java.util.Arrays.asList("@string/subscription_settings", "@string/group_filter", "@string/group_custom_dns",
             "@string/update_settings", "@string/cag_misc"), titles);
     }
 

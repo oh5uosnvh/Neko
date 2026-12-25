@@ -65,26 +65,26 @@ internal object RegionalDns {
                 val cached = providers.mapNotNull { provider ->
                     confirmed[cacheKey(provider, subnet, type)]?.let { provider to it }
                 }
-                if (cached.any { it.second.isNotEmpty() }) {
-                    cached.filter { it.second.isNotEmpty() }.map { (provider, ips) -> cacheKey(provider, subnet, type) to ips }
-                } else {
-                    val unknown = providers.filterNot { provider -> confirmed.containsKey(cacheKey(provider, subnet, type)) }
-                    val tasks = unknown.map { provider -> async { provider to query(provider, subnet, type) } }
-                    val raced = mutableListOf<Pair<Provider, List<String>?>>()
-                    var positive = false
-                    for (task in tasks) {
-                        val (provider, result) = task.await()
-                        raced += provider to result
-                        if (result != null && result.isNotEmpty()) {
-                            positive = true
-                            tasks.filterNot { it === task }.forEach { it.cancel() }
-                            break
-                        }
+                val cachedPositive = cached.filter { it.second.isNotEmpty() }
+                val toQuery = if (cachedPositive.isNotEmpty()) emptyList()
+                    else providers.filterNot { provider -> confirmed.containsKey(cacheKey(provider, subnet, type)) }
+                val tasks = toQuery.map { provider -> async { provider to query(provider, subnet, type) } }
+                val raced = mutableListOf<Pair<Provider, List<String>?>>()
+                var foundPositive = false
+                for (task in tasks) {
+                    val item = task.await()
+                    raced += item
+                    if (item.second?.isNotEmpty() == true) {
+                        foundPositive = true
+                        tasks.filterNot { it === task }.forEach { it.cancel() }
+                        break
                     }
-                    val usable = if (positive) raced.filter { it.second?.isNotEmpty() == true } else raced.filter { it.second != null }
-                    cached.filter { it.second.isEmpty() }.map { (provider, ips) -> cacheKey(provider, subnet, type) to ips } +
-                        usable.map { (provider, ips) -> cacheKey(provider, subnet, type) to requireNotNull(ips) }
                 }
+                val carriedCache = if (cachedPositive.isNotEmpty()) cachedPositive else cached.filter { it.second.isEmpty() }
+                val queryValues = if (foundPositive) raced.filter { it.second?.isNotEmpty() == true }
+                    else raced.filter { it.second != null }
+                (carriedCache + queryValues.map { (provider, ips) -> provider to requireNotNull(ips) })
+                    .map { (provider, ips) -> cacheKey(provider, subnet, type) to ips }
             } }
         }
         val answers = jobs.awaitAll().flatten()
