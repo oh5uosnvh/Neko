@@ -7,15 +7,24 @@ import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 internal object RegionalDns {
-    private val views = mapOf(
+    private val views = linkedMapOf(
         "广东移动" to "211.136.192.0/24", "广东联通" to "210.21.196.0/24", "广东电信" to "202.96.128.0/24",
         "上海移动" to "211.136.150.0/24", "上海联通" to "210.22.70.0/24", "上海电信" to "202.96.209.0/24",
         "北京移动" to "211.136.28.0/24", "北京联通" to "123.123.123.0/24", "北京电信" to "219.141.136.0/24",
     )
+    // ECS is explicitly exposed by both JSON APIs: Alibaba DNS /resolve and Google Public DNS /resolve.
+    // References: https://www.alibabacloud.com/help/en/dns/doh-json-api and https://developers.google.com/speed/public-dns/docs/doh/json
+    internal data class Provider(val id: String, val endpoint: String)
+    internal val providers = listOf(
+        Provider("alibaba", "https://dns.alidns.com/resolve"),
+        Provider("google", "https://dns.google/resolve"),
+    )
     private val reserved = listOf("localhost", "local", "lan", "internal", "home", "arpa", "onion", "invalid", "test", "example")
     private fun publicName(host: String) = '.' in host && reserved.none { host == it || host.endsWith(".$it") }
 
-    // Empty is a valid negative answer. Null is a failed, incomplete, or unconfirmed view.
+    // Cache key retains provider identity while retaining the original (ECS subnet, RR type) shape.
+    internal fun cacheKey(provider: Provider, subnet: String, type: Int) = "${provider.id}|$subnet" to type
+
     fun answer(raw: String, host: String, type: Int, subnet: String): List<String>? = runCatching {
         val json = JsonParser.parseString(raw).asJsonObject
         val q = json["Question"].asJsonObject
@@ -30,7 +39,7 @@ internal object RegionalDns {
         }
         var name = host.lowercase()
         val names = mutableSetOf(name)
-        while (true) { name = aliases[name] ?: break; if (!names.add(name)) break }
+        while (true) { name = aliases[name] ?: break; require(names.add(name)) }
         records.filter { it["type"].asInt == type && it["name"].asString.trimEnd('.').lowercase() in names }
             .mapNotNull { ReportAddress.literal(it["data"].asString) }.filter { (':' in it) == (type == 28) }.distinct()
     }.getOrNull()
@@ -43,9 +52,9 @@ internal object RegionalDns {
         val local = async { guarded { source.addresses(host) }.orEmpty() }
         val limit = Semaphore(5)
         val simulated = publicName(host)
-        suspend fun query(subnet: String, type: Int) = limit.withPermit {
+        suspend fun query(provider: Provider, subnet: String, type: Int) = limit.withPermit {
             guarded {
-                val url = "https://dns.alidns.com/resolve".toHttpUrl().newBuilder()
+                val url = provider.endpoint.toHttpUrl().newBuilder()
                     .addQueryParameter("name", host)
                     .addQueryParameter("type", if (type == 1) "A" else "AAAA")
                     .addQueryParameter("edns_client_subnet", subnet).build()
@@ -53,14 +62,15 @@ internal object RegionalDns {
                     ?.let { answer(it, host, type, subnet) }
             }
         }
-        val jobs = if (!simulated) emptyList() else views.values.flatMap { subnet ->
+        val jobs = if (!simulated) emptyList() else providers.flatMap { provider -> views.flatMap { (view, subnet) ->
             listOf(1, 28).map { type -> async {
-                val key = subnet to type
-                key to (confirmed[key] ?: query(subnet, type))
+                val key = cacheKey(provider, subnet, type)
+                key to (confirmed[key] ?: query(provider, subnet, type))
             } }
-        }
+        } }
         val answers = jobs.awaitAll()
         val positives = answers.mapNotNull { (key, ips) -> ips?.let { key to it } }.toMap()
+        // A duplicate response from another resolver is evidence about the same ISP/location, not a new view.
         val addresses = (local.await() + positives.values.flatten()).distinct()
         val notes = when {
             addresses.isEmpty() -> listOf("本次未取得解析结果")

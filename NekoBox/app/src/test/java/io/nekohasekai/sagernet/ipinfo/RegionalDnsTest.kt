@@ -24,8 +24,8 @@ class RegionalDnsTest {
     @Test fun nineViewsMergeAllAnswersAndOnlyAttributeEachIpOnce() = runTest {
         val source = Source(); val lookup = QueryReportLookup()
         lookup.run(source, "bgp.example.net", true, {}, { _, _ -> })
-        assertEquals(setOf("https://dns.alidns.com/resolve"), source.requests.map { it.substringBefore('?') }.toSet())
-        assertEquals(18, source.requests.distinct().size); assertEquals(listOf("bgp.example.net"), source.local)
+        assertEquals(setOf("https://dns.alidns.com/resolve", "https://dns.google/resolve"), source.requests.map { it.substringBefore('?') }.toSet())
+        assertEquals(36, source.requests.distinct().size); assertEquals(listOf("bgp.example.net"), source.local)
         assertEquals(setOf("1.1.1.1", "8.8.8.8"), source.reports.toSet()); assertEquals(2, source.reports.size)
         val section = lookup.snapshot()
         assertEquals("bgp.example.net", section.detail)
@@ -78,12 +78,12 @@ class RegionalDnsTest {
             }
         }
         val first = RegionalDns.resolve("www.example.org", source)
-        assertEquals(17, first.dnsAnswers.size)
-        assertEquals(18, source.requests.size)
+        assertEquals(34, first.dnsAnswers.size)
+        assertEquals(36, source.requests.size)
         fail = false
         val retry = RegionalDns.resolve(first.detail, source, first.dnsAnswers)
-        assertEquals(19, source.requests.size)
-        assertEquals(18, retry.dnsAnswers.size)
+        assertEquals(38, source.requests.size)
+        assertEquals(36, retry.dnsAnswers.size)
         assertTrue(retry.notes.isEmpty())
     }
     @Test fun simulatedTimeoutKeepsLocalResultAndSummarizesPartialFailure() = runTest {
@@ -98,5 +98,45 @@ class RegionalDnsTest {
         val prefix = "202.96.128.0/24"; val host = "example.net"
         val json = """{"Status":0,"TC":false,"edns_client_subnet":"$prefix","Question":{"name":"$host.","type":1},"Answer":[{"type":5,"name":"$host.","data":"edge.net."},{"type":1,"name":"edge.net.","data":"1.1.1.1"},{"type":1,"name":"other.net.","data":"2.2.2.2"}]}"""
         assertEquals(listOf("1.1.1.1"), RegionalDns.answer(json,host,1,prefix)); assertNull(RegionalDns.answer(json,host,28,prefix)); assertNull(RegionalDns.answer(json,"other.net",1,prefix)); assertNull(RegionalDns.answer(json,host,1,"0.0.0.0/0"))
+    }
+
+    @Test fun providersHaveExplicitEcsEndpointsAndDistinctViewKeys() {
+        assertEquals(listOf("alibaba", "google"), RegionalDns.providers.map { it.id })
+        assertTrue(RegionalDns.providers.all { it.endpoint.startsWith("https://") })
+        val subnet = "211.136.192.0/24"
+        assertNotEquals(RegionalDns.cacheKey(RegionalDns.providers[0], subnet, 1), RegionalDns.cacheKey(RegionalDns.providers[1], subnet, 1))
+        assertNotEquals(RegionalDns.cacheKey(RegionalDns.providers[0], subnet, 1), RegionalDns.cacheKey(RegionalDns.providers[0], "211.136.150.0/24", 1))
+        assertNotEquals(RegionalDns.cacheKey(RegionalDns.providers[0], subnet, 1), RegionalDns.cacheKey(RegionalDns.providers[0], subnet, 28))
+    }
+
+    @Test fun malformedSourceAndQuestionAreRejected() {
+        val prefix = "202.96.128.0/24"; val host = "example.net"
+        val base = """{"Status":0,"TC":false,"edns_client_subnet":"$prefix","Question":{"name":"$host.","type":1},"Answer":[{"type":1,"name":"$host.","data":"1.1.1.1"}]}"""
+        assertEquals(listOf("1.1.1.1"), RegionalDns.answer(base, host, 1, prefix))
+        assertNull(RegionalDns.answer(base.replace("$host.", "evil.net."), host, 1, prefix))
+        assertNull(RegionalDns.answer(base.replace(prefix, "0.0.0.0/0"), host, 1, prefix))
+        assertNull(RegionalDns.answer(base.replace("1.1.1.1", "not-an-ip"), host, 1, prefix))
+    }
+
+    @Test fun boundedConcurrencyAndPartialProviderFailureKeepSuccessfulViews() = runTest {
+        var active = 0; var maxActive = 0
+        val source = object : Source() {
+            override suspend fun getJson(url: String, limit: Long, followRedirects: Boolean): String? {
+                active++; maxActive = maxOf(maxActive, active)
+                try {
+                    delay(20)
+                    val body = super.getJson(url, limit, followRedirects)
+                    return if (url.startsWith("https://dns.google/") && url.toHttpUrl().queryParameter("type") == "AAAA") null else body
+                } finally { active-- }
+            }
+        }
+        val result = RegionalDns.resolve("mixed.example.org", source)
+        assertTrue("max concurrency=$maxActive", maxActive <= 5)
+        assertEquals(36, source.requests.size)
+        assertEquals(27, result.dnsAnswers.size)
+        assertTrue(result.dnsAnswers.keys.any { it.first.startsWith("alibaba|") })
+        assertTrue(result.dnsAnswers.keys.none { it.first.startsWith("google|") && it.second == 28 })
+        assertEquals(listOf("部分 DNS 查询未完成"), result.notes)
+        assertTrue(result.rows.any { it.ip == "1.1.1.1" })
     }
 }
