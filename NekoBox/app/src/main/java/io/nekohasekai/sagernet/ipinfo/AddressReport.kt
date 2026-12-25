@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.withPermit
 import java.net.IDN
 import java.util.Locale
 
@@ -122,17 +123,37 @@ internal suspend fun lookupAddressReport(ip: String?, compact: Boolean = false,
         withTimeoutOrNull(timeout) { get(url, limit) }
     } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
 
-    suspend fun geoJs() = read("https://get.geojs.io/v1/ip/geo/$expected.json", 16 * 1024L, 6_000L)
-        ?.let { AddressReport.parseGeoJs(it, expected) }
-    if (compact) geoJs()?.let { return it }
-    read(ipxUrl, 256 * 1024L, 9_000L)?.let { AddressReport.parsePublic(it, expected) }
-        ?.takeIf { it.hasAttribution }?.let { return it }
-    if (!compact) geoJs()?.let { return it }
-    val ipInfo = read("https://ipinfo.io/$expected/json", 32 * 1024L, 6_000L)
-        ?.let { AddressReport.parseIpInfo(it, expected) }
-    ipInfo?.let { return it }
-    val body = read("https://ipwho.is/$expected", 64 * 1024L, 6_000L) ?: return null
-    val owner = IpInfoStore.parseIpWhoisOwner(body.encodeToByteArray(), expected) ?: return null
-    return AddressReport(expected, owner.countryCode.uppercase(Locale.ROOT), "", owner.asn, owner.organization,
-        "", "", "", null, "", basicOnly = true).takeIf { it.hasAttribution }
+    // Fan out across the existing target-specific providers. A bounded worker pool
+    // keeps this lookup from multiplying sockets, while each provider is isolated
+    // so malformed responses and transient failures cannot veto another source.
+    val providers: List<suspend () -> AddressReport?> = listOf(
+        { read("https://get.geojs.io/v1/ip/geo/$expected.json", 16 * 1024L, 6_000L)
+            ?.let { AddressReport.parseGeoJs(it, expected) } },
+        { read(ipxUrl, 256 * 1024L, 9_000L)?.let { AddressReport.parsePublic(it, expected) } },
+        { read("https://ipinfo.io/$expected/json", 32 * 1024L, 6_000L)
+            ?.let { AddressReport.parseIpInfo(it, expected) } },
+        { read("https://ipwho.is/$expected", 64 * 1024L, 6_000L)?.let { body ->
+            val owner = IpInfoStore.parseIpWhoisOwner(body.encodeToByteArray(), expected) ?: return@let null
+            AddressReport(expected, owner.countryCode.uppercase(Locale.ROOT), "", owner.asn, owner.organization,
+                "", "", "", null, "", basicOnly = true).takeIf { it.hasAttribution }
+        } },
+    )
+    return kotlinx.coroutines.coroutineScope {
+        val results = kotlinx.coroutines.channels.Channel<AddressReport?>(providers.size)
+        val permits = kotlinx.coroutines.sync.Semaphore(3)
+        providers.forEach { provider ->
+            kotlinx.coroutines.launch {
+                val result = try {
+                    permits.withPermit { provider()?.takeIf { IpInfoStore.sameIp(it.ip, expected) && it.hasAttribution } }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { null }
+                results.send(result)
+            }
+        }
+        repeat(providers.size) {
+            val result = results.receive()
+            if (result != null) return@coroutineScope result
+        }
+        null
+    }
 }

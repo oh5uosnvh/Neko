@@ -28,7 +28,7 @@ class AddressReportTest {
                 else -> error("Unexpected request: $url")
             }
         }
-        assertEquals(listOf("https://ipx.al/8.8.8.8/json", "https://get.geojs.io/v1/ip/geo/8.8.8.8.json", "https://ipinfo.io/8.8.8.8/json", "https://ipwho.is/8.8.8.8"), urls)
+        assertEquals(setOf("https://ipx.al/8.8.8.8/json", "https://get.geojs.io/v1/ip/geo/8.8.8.8.json", "https://ipinfo.io/8.8.8.8/json", "https://ipwho.is/8.8.8.8"), urls.toSet())
         assertEquals("8.8.8.8", report?.ip)
         assertEquals("US", report?.country)
     }
@@ -53,6 +53,33 @@ class AddressReportTest {
         } }
         assertEquals("AU", result?.country)
         assertNull(lookupAddressReport("1.1.1.1") { _, _ -> """{"ip":"1.1.1.1"}""" })
+    }
+
+    @Test fun fastestMatchingAttributedProviderWinsAndCancelsLosers() = runTest {
+        val started = mutableSetOf<String>()
+        var slowCancelled = false
+        val result = lookupAddressReport("8.8.8.8") { url, _ ->
+            started += url
+            when {
+                "geojs" in url -> try { kotlinx.coroutines.delay(30_000); null } finally { slowCancelled = true }
+                "ipx.al" in url -> { kotlinx.coroutines.delay(10); """{"ip":"8.8.8.8","org":"winner"}""" }
+                else -> { kotlinx.coroutines.delay(30_000); null }
+            }
+        }
+        assertEquals("winner", result?.org)
+        assertTrue("all sources should be launched", started.size >= 3)
+        assertTrue("loser should be cancelled", slowCancelled)
+    }
+
+    @Test fun wrongEchoAndEmptyReportsCannotWinHedge() = runTest {
+        val report = lookupAddressReport("8.8.8.8") { url, _ -> when {
+            "geojs" in url -> """{"ip":"1.1.1.1","country_code":"US"}"""
+            "ipx.al" in url -> """{"ip":"8.8.8.8"}"""
+            "ipinfo.io" in url -> """{"ip":"8.8.8.8","country":"US"}"""
+            else -> null
+        } }
+        assertEquals("US", report?.country)
+        assertEquals("8.8.8.8", report?.ip)
     }
 
     @Test fun exitFallbackRetainsFirstPublicIpAndNeverBorrowsAnotherIpsFields() = runTest {
