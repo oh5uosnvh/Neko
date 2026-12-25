@@ -186,7 +186,8 @@ internal object ConfigurationEditorMotion {
         }
         private val preDraw = ViewTreeObserver.OnPreDrawListener {
             // Never stretch the old image across a resize, even while the editor is loading.
-            if (root.width != cover.bounds.width() || root.height != cover.bounds.height()) {
+            if (root.width > 0 && root.height > 0 &&
+                (root.width != cover.bounds.width() || root.height != cover.bounds.height())) {
                 dispose()
             } else if (contentIsReady) {
                 // Activity focus can lag one frame behind onResume. Keep retrying instead of
@@ -239,7 +240,8 @@ internal object ConfigurationEditorMotion {
                 duration = durationMs
                 interpolator = LinearInterpolator()
                 addUpdateListener {
-                    if (root.width != cover.bounds.width() || root.height != cover.bounds.height()) {
+                    if (root.width > 0 && root.height > 0 &&
+                (root.width != cover.bounds.width() || root.height != cover.bounds.height())) {
                         dispose()
                     } else {
                         val frame = Frame.at(it.animatedFraction)
