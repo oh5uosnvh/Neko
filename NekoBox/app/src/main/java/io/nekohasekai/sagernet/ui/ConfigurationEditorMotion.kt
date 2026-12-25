@@ -96,7 +96,7 @@ internal object ConfigurationEditorMotion {
         // onResume may run without onStop and well before the first returning frame.
         // Install the cover now, then wait for the real hierarchy's pre-draw.
         show(activity, bitmap)
-        contentReady(activity)
+        reveal?.takeIf { it.activity === activity }?.ready()
     }
 
     fun paused(activity: ThemedActivity) {
