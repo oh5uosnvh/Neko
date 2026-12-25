@@ -44,7 +44,7 @@ class RegionalDnsTest {
         val changed = QueryReportLookup(partial)
         changed.run(source, "different.example.net", false, {}, { _, _ -> })
         val seen = source.requests.toList()
-        assertEquals(18, seen.size)
+        assertEquals(36, seen.size)
         assertTrue(complete.ip in source.reports)
     }
     @Test fun queuedIpAttributionGetsItsOwnTimeoutBudget() = runTest {
@@ -81,11 +81,11 @@ class RegionalDnsTest {
         val first = RegionalDns.resolve("www.example.org", source)
         val initialRequests = source.requests.size
         assertTrue(initialRequests in 18..36)
-        assertEquals(34, first.dnsAnswers.size)
+        assertEquals(35, first.dnsAnswers.size)
         fail = false
         val beforeRetry = source.requests.size
         val retry = RegionalDns.resolve(first.detail, source, first.dnsAnswers)
-        assertEquals(beforeRetry + 2, source.requests.size)
+        assertEquals(beforeRetry + 1, source.requests.size)
         assertEquals(36, retry.dnsAnswers.size)
         assertTrue(retry.notes.isEmpty())
     }

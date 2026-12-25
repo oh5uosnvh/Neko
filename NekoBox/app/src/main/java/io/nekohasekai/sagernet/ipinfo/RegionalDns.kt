@@ -62,29 +62,12 @@ internal object RegionalDns {
         }
         val jobs = if (!publicName(host)) emptyList() else views.values.flatMap { subnet ->
             listOf(1, 28).map { type -> async {
-                val cached = providers.mapNotNull { provider ->
-                    confirmed[cacheKey(provider, subnet, type)]?.let { provider to it }
-                }
-                val cachedPositive = cached.filter { it.second.isNotEmpty() }
-                val toQuery = if (cachedPositive.isNotEmpty()) emptyList()
-                    else providers.filterNot { provider -> confirmed.containsKey(cacheKey(provider, subnet, type)) }
-                val tasks = toQuery.map { provider -> async { provider to query(provider, subnet, type) } }
-                val raced = mutableListOf<Pair<Provider, List<String>?>>()
-                var foundPositive = false
-                for (task in tasks) {
-                    val item = task.await()
-                    raced += item
-                    if (item.second?.isNotEmpty() == true) {
-                        foundPositive = true
-                        tasks.filterNot { it === task }.forEach { it.cancel() }
-                        break
-                    }
-                }
-                val carriedCache = if (cachedPositive.isNotEmpty()) cachedPositive else cached.filter { it.second.isEmpty() }
-                val queryValues = if (foundPositive) raced.filter { it.second?.isNotEmpty() == true }
-                    else raced.filter { it.second != null }
-                (carriedCache + queryValues.map { (provider, ips) -> provider to requireNotNull(ips) })
-                    .map { (provider, ips) -> cacheKey(provider, subnet, type) to ips }
+                providers.map { provider -> async {
+                    val key = cacheKey(provider, subnet, type)
+                    val result = if (confirmed.containsKey(key)) confirmed[key]
+                        else query(provider, subnet, type)
+                    result?.let { key to it }
+                } }.awaitAll().filterNotNull()
             } }
         }
         val answers = jobs.awaitAll().flatten()
