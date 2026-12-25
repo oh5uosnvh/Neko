@@ -1,7 +1,6 @@
 package io.nekohasekai.sagernet.group
 
 import io.nekohasekai.sagernet.ui.NodeNameSearch
-import io.nekohasekai.sagernet.ui.SearchableName
 
 enum class GroupNodeFilterScope { SUBSCRIPTION, CONFIGURATION }
 enum class GroupNodeFilterMode(val code: Int) {
@@ -33,7 +32,7 @@ data class GroupNodeFilter(
         val exclude = if (mode == GroupNodeFilterMode.EXCLUDE || mode == GroupNodeFilterMode.INCLUDE_AND_EXCLUDE)
             NodeNameSearch.compile(excludePattern) else null
         return { value ->
-            val fields = listOf(SearchableName(value))
+            val fields = listOf(name(value))
             (include?.invoke(fields) ?: true) && (exclude?.invoke(fields) != true)
         }
     }

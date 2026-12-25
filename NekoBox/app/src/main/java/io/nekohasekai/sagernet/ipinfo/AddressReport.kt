@@ -117,9 +117,12 @@ internal suspend fun exitReportPayload(fetch: suspend (String, Long, Int) -> Str
                 catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
             channel.send(result)
         } }
-        repeat(attempts.size) { channel.receive()?.let { return@coroutineScope basic(it.ip, it.country, it.city, it.asn, it.org) } }
+        repeat(attempts.size) {
+            val report = channel.receive() ?: return@repeat
+            return@coroutineScope basic(report.ip, report.country, report.city, report.asn, report.org).toString()
+        }
         null
-    }?.toString()
+    }
 }
 
 /** Only a verified exit observation can supply a self IP. Entry lookups use target-specific APIs. */

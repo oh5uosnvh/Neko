@@ -344,7 +344,7 @@ class GroupSettingsActivity(
         groupFilterEditor.setOnPreferenceClickListener {
             val current = selectedFilter()
             val mode = current.mode
-            val sheet = LargeEditorSheet(this@GroupSettingsActivity, R.string.group_filter_patterns, it)
+            val sheet = LargeEditorSheet(this@GroupSettingsActivity, R.string.group_filter_patterns, null)
             val includeInput = AppCompatEditText(this@GroupSettingsActivity).apply {
                 hint = getString(R.string.group_filter_include_hint)
                 setText(current.includePattern)
