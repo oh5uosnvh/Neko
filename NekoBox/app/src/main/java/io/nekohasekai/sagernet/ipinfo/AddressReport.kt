@@ -112,7 +112,7 @@ internal suspend fun exitReportPayload(fetch: suspend (String, Long, Int) -> Str
     return kotlinx.coroutines.coroutineScope {
         val channel = kotlinx.coroutines.channels.Channel<AddressReport?>(attempts.size)
         val permits = kotlinx.coroutines.sync.Semaphore(4)
-        attempts.forEach { attempt -> kotlinx.coroutines.launch {
+        attempts.forEach { attempt -> launch {
             val result = try { permits.withPermit { attempt()?.takeIf { IpInfoStore.isPublicRoutableIp(it.ip) } } }
                 catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
             channel.send(result)
@@ -153,7 +153,7 @@ internal suspend fun lookupAddressReport(ip: String?, compact: Boolean = false,
         val results = kotlinx.coroutines.channels.Channel<AddressReport?>(providers.size)
         val permits = kotlinx.coroutines.sync.Semaphore(3)
         providers.forEach { provider ->
-            kotlinx.coroutines.launch {
+            launch {
                 val result = try {
                     permits.withPermit { provider()?.takeIf { IpInfoStore.sameIp(it.ip, expected) && it.hasAttribution } }
                 } catch (cancel: CancellationException) { throw cancel }
