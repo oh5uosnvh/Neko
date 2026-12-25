@@ -226,7 +226,8 @@ internal object ConfigurationEditorMotion {
         }
 
         private fun start(): Boolean {
-            if (!root.hasWindowFocus() || root.width != cover.bounds.width() || root.height != cover.bounds.height() ||
+            if (!root.isAttachedToWindow || root.windowVisibility != View.VISIBLE ||
+                root.width != cover.bounds.width() || root.height != cover.bounds.height() ||
                 !activity.pageMotionEnabled()) return false
             val page = activity.findViewById<View>(android.R.id.content) ?: return false
             if (page.width == 0 || page.height == 0) return false
