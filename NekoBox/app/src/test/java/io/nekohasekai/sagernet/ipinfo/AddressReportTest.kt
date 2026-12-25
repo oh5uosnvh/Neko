@@ -32,6 +32,7 @@ class AddressReportTest {
             }
         }
         val recorded = urls.toSet()
+        val ip = "8.8.8.8"
         assertTrue(recorded.contains("https://get.geojs.io/v1/ip/geo/$ip.json"))
         assertTrue(recorded.contains("https://ipx.al/$ip/json"))
         assertTrue(recorded.contains("https://ipinfo.io/$ip/json"))
