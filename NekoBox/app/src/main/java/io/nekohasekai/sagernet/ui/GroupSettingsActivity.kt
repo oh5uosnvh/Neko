@@ -357,7 +357,7 @@ class GroupSettingsActivity(
                 minLines = 3
                 setSingleLine(false)
             }
-            val value = GroupNodeFilterMode.fromCode(groupFilterMode.value?.toIntOrNull() ?: 0)
+            val value = io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(groupFilterMode.value?.toIntOrNull() ?: 0)
             val includeActive = value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE ||
                 value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
             val excludeActive = value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.EXCLUDE ||
