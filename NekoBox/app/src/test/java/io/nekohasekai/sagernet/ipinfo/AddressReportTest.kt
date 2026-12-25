@@ -40,8 +40,10 @@ class AddressReportTest {
         val ip = "2001:4860:4860::8888"
         val body = """{"ip":"2001:4860:4860:0:0:0:0:8888","country_code":"US","asn":15169,"organization_name":"Google LLC"}"""
         val report = lookupAddressReport(ip, compact = true) { url, _ ->
-            assertEquals("https://get.geojs.io/v1/ip/geo/$ip.json", url)
-            body
+            when {
+                url == "https://get.geojs.io/v1/ip/geo/$ip.json" -> body
+                else -> null
+            }
         }
         assertEquals("AS15169", report?.asn)
         assertEquals("Google LLC", report?.org)

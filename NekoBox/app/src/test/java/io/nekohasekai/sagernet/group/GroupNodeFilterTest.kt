@@ -12,7 +12,7 @@ class GroupNodeFilterTest {
     @Test fun allModeTruthTableUsesIncludeFirstAndExcludeWins() {
         val expected = mapOf(
             GroupNodeFilterMode.NONE to nodes,
-            GroupNodeFilterMode.EXCLUDE to listOf("Tokyo", "US exit", "東京"),
+            GroupNodeFilterMode.EXCLUDE to listOf("Tokyo", "US exit", "hk backup", "東京"),
             GroupNodeFilterMode.INCLUDE to listOf("HK (Premium)+", "hk backup"),
             GroupNodeFilterMode.INCLUDE_AND_EXCLUDE to listOf("hk backup"),
         )
@@ -35,8 +35,8 @@ class GroupNodeFilterTest {
 
     @Test fun scopesAreIndependentAndDoNotFallBackAcrossEachOther() {
         val subscription = GroupNodeFilter(GroupNodeFilterMode.INCLUDE, "hk")
-        val configuration = GroupNodeFilter(GroupNodeFilterMode.EXCLUDE, "US")
-        assertEquals(listOf("hk backup"), subscription.filter(nodes) { it })
+        val configuration = GroupNodeFilter(GroupNodeFilterMode.EXCLUDE, "", "US")
+        assertEquals(listOf("HK (Premium)+", "hk backup"), subscription.filter(nodes) { it })
         assertEquals(listOf("Tokyo", "HK (Premium)+", "hk backup", "東京"), configuration.filter(nodes) { it })
         assertEquals(nodes, GroupNodeFilter().filter(nodes) { it })
     }

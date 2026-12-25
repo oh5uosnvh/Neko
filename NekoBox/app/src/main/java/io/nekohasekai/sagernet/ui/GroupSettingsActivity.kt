@@ -357,10 +357,11 @@ class GroupSettingsActivity(
                 minLines = 3
                 setSingleLine(false)
             }
-            val includeActive = mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE ||
-                mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
-            val excludeActive = mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.EXCLUDE ||
-                mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
+            val value = GroupNodeFilterMode.fromCode(groupFilterMode.value?.toIntOrNull() ?: 0)
+            val includeActive = value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE ||
+                value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
+            val excludeActive = value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.EXCLUDE ||
+                value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
             includeInput.visibility = if (includeActive) View.VISIBLE else View.GONE
             excludeInput.visibility = if (excludeActive) View.VISIBLE else View.GONE
             val body = android.widget.LinearLayout(this@GroupSettingsActivity).apply {

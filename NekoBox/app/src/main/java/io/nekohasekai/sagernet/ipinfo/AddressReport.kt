@@ -109,7 +109,7 @@ internal suspend fun exitReportPayload(fetch: suspend (String, Long, Int) -> Str
         { read("https://get.geojs.io/v1/ip/geo.json", 16 * 1024L, 6000)?.let { AddressReport.parseGeoJs(it, null) } },
         { read("https://api.ip.sb/geoip", 16 * 1024L, 6000)?.let { AddressReport.parsePublic(it, null) } },
     )
-    return kotlinx.coroutines.coroutineScope<String?> {
+    val payload: String? = kotlinx.coroutines.coroutineScope {
         val channel = kotlinx.coroutines.channels.Channel<AddressReport?>(attempts.size)
         val permits = kotlinx.coroutines.sync.Semaphore(4)
         attempts.forEach { attempt -> launch {
@@ -117,12 +117,14 @@ internal suspend fun exitReportPayload(fetch: suspend (String, Long, Int) -> Str
                 catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
             channel.send(result)
         } }
+        var selected: String? = null
         repeat(attempts.size) {
             val report = channel.receive()
-            if (report != null) return@coroutineScope basic(report.ip, report.country, report.city, report.asn, report.org).toString()
+            if (selected == null && report != null) selected = basic(report.ip, report.country, report.city, report.asn, report.org).toString()
         }
-        null
+        selected
     }
+    return payload
 }
 
 /** Only a verified exit observation can supply a self IP. Entry lookups use target-specific APIs. */
@@ -164,10 +166,11 @@ internal suspend fun lookupAddressReport(ip: String?, compact: Boolean = false,
                 results.send(result)
             }
         }
+        var winner: AddressReport? = null
         repeat(providers.size) {
             val result = results.receive()
-            if (result != null) return@coroutineScope result
+            if (winner == null && result != null) winner = result
         }
-        null
+        winner
     }
 }
