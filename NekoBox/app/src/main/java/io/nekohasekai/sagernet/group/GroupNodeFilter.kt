@@ -32,7 +32,7 @@ data class GroupNodeFilter(
         val exclude = if (mode == GroupNodeFilterMode.EXCLUDE || mode == GroupNodeFilterMode.INCLUDE_AND_EXCLUDE)
             NodeNameSearch.compile(excludePattern) else null
         return { value ->
-            val fields = listOf(name(value))
+            val fields = listOf(value)
             (include?.invoke(fields) ?: true) && (exclude?.invoke(fields) != true)
         }
     }

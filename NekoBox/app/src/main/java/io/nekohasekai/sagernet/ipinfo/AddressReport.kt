@@ -109,7 +109,7 @@ internal suspend fun exitReportPayload(fetch: suspend (String, Long, Int) -> Str
         { read("https://get.geojs.io/v1/ip/geo.json", 16 * 1024L, 6000)?.let { AddressReport.parseGeoJs(it, null) } },
         { read("https://api.ip.sb/geoip", 16 * 1024L, 6000)?.let { AddressReport.parsePublic(it, null) } },
     )
-    return kotlinx.coroutines.coroutineScope {
+    return kotlinx.coroutines.coroutineScope<String?> {
         val channel = kotlinx.coroutines.channels.Channel<AddressReport?>(attempts.size)
         val permits = kotlinx.coroutines.sync.Semaphore(4)
         attempts.forEach { attempt -> launch {
