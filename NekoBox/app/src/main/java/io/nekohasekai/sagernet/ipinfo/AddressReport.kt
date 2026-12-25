@@ -118,8 +118,8 @@ internal suspend fun exitReportPayload(fetch: suspend (String, Long, Int) -> Str
             channel.send(result)
         } }
         repeat(attempts.size) {
-            val report = channel.receive() ?: return@repeat
-            return@coroutineScope basic(report.ip, report.country, report.city, report.asn, report.org).toString()
+            val report = channel.receive()
+            if (report != null) return@coroutineScope basic(report.ip, report.country, report.city, report.asn, report.org).toString()
         }
         null
     }
