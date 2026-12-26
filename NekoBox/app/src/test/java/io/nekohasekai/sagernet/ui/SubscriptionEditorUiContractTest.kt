@@ -44,6 +44,7 @@ class SubscriptionEditorUiContractTest {
         assertTrue(editor.contains("current.mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.EXCLUDE"))
         assertTrue(editor.contains("includePattern = includeInput?.text?.toString() ?: current.includePattern"))
         assertTrue(editor.contains("excludePattern = excludeInput?.text?.toString() ?: current.excludePattern"))
+        assertTrue(editor.contains("(includeInput ?: excludeInput)?.error"))
         assertFalse(editor.contains("group_filter_prompt"))
         assertEquals("示例:香港|新加坡 或 香港\"iepl\"|新加坡",
             chineseStrings("group_node_filter").getValue("group_filter_example"))

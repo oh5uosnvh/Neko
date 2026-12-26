@@ -400,7 +400,7 @@ class GroupSettingsActivity(
                 val mode = io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(
                     groupFilterMode.value?.toIntOrNull() ?: 0)
                 try { next.copy(mode = mode).validate() } catch (_: IllegalArgumentException) {
-                    includeInput.error = getString(R.string.group_filter_pattern_invalid)
+                    (includeInput ?: excludeInput)?.error = getString(R.string.group_filter_pattern_invalid)
                     return@setOnClickListener
                 }
                 when (filterScopeFor(DataStore.groupType)) {
