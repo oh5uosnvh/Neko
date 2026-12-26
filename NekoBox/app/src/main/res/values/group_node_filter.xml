@@ -2,6 +2,7 @@
     <string name="group_filter_mode">Filter mode</string>
     <string name="group_filter_patterns">Regex filter</string>
     <string name="group_filter_patterns_summary">Tap to edit include or exclude rules</string>
+    <string name="group_filter_prompt">Pattern</string>
     <string name="group_filter_none">Do not filter</string>
     <string name="group_filter_exclude">Exclude</string>
     <string name="group_filter_include">Include</string>

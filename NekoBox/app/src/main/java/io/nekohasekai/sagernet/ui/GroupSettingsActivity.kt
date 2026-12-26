@@ -343,38 +343,66 @@ class GroupSettingsActivity(
         }
         groupFilterEditor.setOnPreferenceClickListener {
             val current = selectedFilter()
-            val mode = current.mode
             val sheet = LargeEditorSheet(this@GroupSettingsActivity, R.string.group_filter_patterns, null)
-            val includeInput = AppCompatEditText(this@GroupSettingsActivity).apply {
-                hint = getString(R.string.group_filter_include_hint)
-                setText(current.includePattern)
-                minLines = 3
-                setSingleLine(false)
-            }
-            val excludeInput = AppCompatEditText(this@GroupSettingsActivity).apply {
-                hint = getString(R.string.group_filter_exclude_hint)
-                setText(current.excludePattern)
-                minLines = 3
-                setSingleLine(false)
-            }
-            val value = io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(groupFilterMode.value?.toIntOrNull() ?: 0)
-            val includeActive = value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE ||
-                value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
-            val excludeActive = value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.EXCLUDE ||
-                value == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
-            includeInput.visibility = if (includeActive) View.VISIBLE else View.GONE
-            excludeInput.visibility = if (excludeActive) View.VISIBLE else View.GONE
+
+            fun patternInput(hintRes: Int, value: String): AppCompatEditText =
+                AppCompatEditText(this@GroupSettingsActivity).apply {
+                    hint = getString(hintRes)
+                    setText(value)
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                        android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    setSingleLine(false)
+                    minLines = 3
+                    gravity = android.view.Gravity.TOP or android.view.Gravity.START
+                    setTextColor(androidx.core.content.ContextCompat.getColor(
+                        this@GroupSettingsActivity, R.color.surge_text_primary))
+                    background = largeEditorInputOutline()
+                    backgroundTintList = null
+                    setPadding(resources.getDimensionPixelSize(R.dimen.settings_card_inset),
+                        resources.getDimensionPixelSize(R.dimen.settings_card_gap),
+                        resources.getDimensionPixelSize(R.dimen.settings_card_inset),
+                        resources.getDimensionPixelSize(R.dimen.settings_card_gap))
+                }
+
+            val includeInput = patternInput(R.string.group_filter_include_hint, current.includePattern)
+            val excludeInput = patternInput(R.string.group_filter_exclude_hint, current.excludePattern)
             val body = android.widget.LinearLayout(this@GroupSettingsActivity).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
-                addView(includeInput, android.widget.LinearLayout.LayoutParams(-1, 0, if (includeActive) 1f else 0f))
-                addView(excludeInput, android.widget.LinearLayout.LayoutParams(-1, 0, if (excludeActive) 1f else 0f))
+                addView(androidx.appcompat.widget.AppCompatTextView(this@GroupSettingsActivity).apply {
+                    text = getString(R.string.group_filter_prompt)
+                    setTextColor(androidx.core.content.ContextCompat.getColor(
+                        this@GroupSettingsActivity, R.color.surge_text_secondary))
+                    textSize = 14f
+                }, android.widget.LinearLayout.LayoutParams(-1, -2))
+                addView(androidx.appcompat.widget.AppCompatTextView(this@GroupSettingsActivity).apply {
+                    text = getString(R.string.group_filter_include)
+                    setTextColor(androidx.core.content.ContextCompat.getColor(
+                        this@GroupSettingsActivity, R.color.surge_text_primary))
+                    textSize = 16f
+                }, android.widget.LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = resources.getDimensionPixelSize(R.dimen.settings_card_gap)
+                })
+                addView(includeInput, android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
+                addView(androidx.appcompat.widget.AppCompatTextView(this@GroupSettingsActivity).apply {
+                    text = getString(R.string.group_filter_exclude)
+                    setTextColor(androidx.core.content.ContextCompat.getColor(
+                        this@GroupSettingsActivity, R.color.surge_text_primary))
+                    textSize = 16f
+                }, android.widget.LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = resources.getDimensionPixelSize(R.dimen.settings_card_gap)
+                })
+                addView(excludeInput, android.widget.LinearLayout.LayoutParams(-1, 0, 1f).apply {
+                    topMargin = resources.getDimensionPixelSize(R.dimen.settings_card_gap)
+                })
             }
             sheet.setBody(body)
             sheet.trash.visibility = View.GONE
             sheet.save.setOnClickListener {
                 val next = current.copy(includePattern = includeInput.text?.toString().orEmpty(),
                     excludePattern = excludeInput.text?.toString().orEmpty())
-                val mode = io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(groupFilterMode.value?.toIntOrNull() ?: 0)
+                val mode = io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(
+                    groupFilterMode.value?.toIntOrNull() ?: 0)
                 try { next.copy(mode = mode).validate() } catch (_: IllegalArgumentException) {
                     includeInput.error = getString(R.string.group_filter_pattern_invalid)
                     return@setOnClickListener
