@@ -78,6 +78,7 @@
             app:entries="@array/group_node_filter_modes"
             app:entryValues="@array/group_node_filter_mode_values"
             app:key="groupNodeFilterMode"
+            app:persistent="false"
             app:title="@string/group_filter_mode" />
         <Preference
             app:key="groupNodeFilterPatterns"

@@ -130,6 +130,8 @@ class ConfigurationEditorMotionInstrumentedTest {
             instrumentation.targetContext.packageName, POST_NOTIFICATIONS,
         )
         val duration = DataStore.pageTransitionDurationMs
+        // Reproduce the first open, even if a previous test populated the old display-only key.
+        DataStore.profileCacheStore.remove("groupNodeFilterMode")
         try {
             DataStore.pageTransitionDurationMs = 1000
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -168,6 +170,11 @@ class ConfigurationEditorMotionInstrumentedTest {
                         }
                         instrumentation.runOnMainSync {
                             open.assertComplete()
+                            (editor as? GroupSettingsActivity)?.let { groupEditor ->
+                                assertFalse("Opening an untouched group must not mark the draft dirty", groupEditor.needSave())
+                                assertNull("The filter mode display must not write to the draft store",
+                                    DataStore.profileCacheStore.getString("groupNodeFilterMode"))
+                            }
                             if (editor is RouteSettingsActivity) {
                                 val page = editor!!.supportFragmentManager.fragments
                                     .filterIsInstance<RouteSettingsActivity.MyPreferenceFragmentCompat>().single()
