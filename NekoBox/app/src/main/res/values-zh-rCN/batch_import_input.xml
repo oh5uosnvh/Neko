@@ -5,10 +5,9 @@
     <string name="batch_menu_links">导入订阅链接</string>
     <string name="batch_menu_files">导入本地文件</string>
     <string name="batch_import_local_files">批量导入本地文件</string>
-    <string name="batch_links_hint">一行一个链接；如果多个链接粘在一行，会按 http:// 或 https:// 自动拆分</string>
+    <string name="batch_links_hint">一行一个订阅链接</string>
     <string name="batch_links_paste">粘贴</string>
     <string name="batch_links_empty">请输入至少一个订阅链接。</string>
-    <string name="batch_links_too_long">输入不能超过 %1$d 个字符。</string>
     <string name="batch_links_too_many">最多输入 %1$d 个链接。</string>
     <string name="batch_links_invalid_line">第 %1$d 行须为一个有效的 HTTP 或 HTTPS 链接，且不能超过 %2$d 个字符。</string>
     <string name="batch_files_too_many">最多选择 %1$d 个文件。</string>

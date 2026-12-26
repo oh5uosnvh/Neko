@@ -343,11 +343,14 @@ class GroupSettingsActivity(
         }
         groupFilterEditor.setOnPreferenceClickListener {
             val current = selectedFilter()
-            val sheet = LargeEditorSheet(this@GroupSettingsActivity, R.string.group_filter_patterns, null)
+            val sheet = LargeEditorSheet(
+                this@GroupSettingsActivity, R.string.group_filter_patterns, null,
+                centerTitle = true, alwaysExpanded = true,
+            )
 
-            fun patternInput(hintRes: Int, value: String): AppCompatEditText =
+            fun patternInput(value: String): AppCompatEditText =
                 AppCompatEditText(this@GroupSettingsActivity).apply {
-                    hint = getString(hintRes)
+                    hint = getString(R.string.group_filter_example)
                     setText(value)
                     inputType = android.text.InputType.TYPE_CLASS_TEXT or
                         android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -365,16 +368,10 @@ class GroupSettingsActivity(
                         resources.getDimensionPixelSize(R.dimen.settings_card_gap))
                 }
 
-            val includeInput = patternInput(R.string.group_filter_include_hint, current.includePattern)
-            val excludeInput = patternInput(R.string.group_filter_exclude_hint, current.excludePattern)
+            val includeInput = patternInput(current.includePattern)
+            val excludeInput = patternInput(current.excludePattern)
             val body = android.widget.LinearLayout(this@GroupSettingsActivity).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
-                addView(androidx.appcompat.widget.AppCompatTextView(this@GroupSettingsActivity).apply {
-                    text = getString(R.string.group_filter_prompt)
-                    setTextColor(androidx.core.content.ContextCompat.getColor(
-                        this@GroupSettingsActivity, R.color.surge_text_secondary))
-                    textSize = 14f
-                }, android.widget.LinearLayout.LayoutParams(-1, -2))
                 addView(androidx.appcompat.widget.AppCompatTextView(this@GroupSettingsActivity).apply {
                     text = getString(R.string.group_filter_include)
                     setTextColor(androidx.core.content.ContextCompat.getColor(

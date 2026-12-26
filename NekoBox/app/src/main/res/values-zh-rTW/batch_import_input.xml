@@ -5,10 +5,9 @@
     <string name="batch_menu_links">匯入訂閱連結</string>
     <string name="batch_menu_files">匯入本機檔案</string>
     <string name="batch_import_local_files">批次匯入本機檔案</string>
-    <string name="batch_links_hint">一行一個連結</string>
+    <string name="batch_links_hint">一行一個訂閱連結</string>
     <string name="batch_links_paste">貼上</string>
     <string name="batch_links_empty">請輸入至少一個訂閱連結。</string>
-    <string name="batch_links_too_long">輸入不能超過 %1$d 個字元。</string>
     <string name="batch_links_too_many">最多輸入 %1$d 個連結。</string>
     <string name="batch_links_invalid_line">第 %1$d 行須為一個有效的 HTTP 或 HTTPS 連結，且不能超過 %2$d 個字元。</string>
     <string name="batch_files_too_many">最多選取 %1$d 個檔案。</string>
