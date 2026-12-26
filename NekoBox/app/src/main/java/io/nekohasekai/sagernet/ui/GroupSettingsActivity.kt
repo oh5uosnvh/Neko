@@ -368,36 +368,35 @@ class GroupSettingsActivity(
                         resources.getDimensionPixelSize(R.dimen.settings_card_gap))
                 }
 
-            val includeInput = patternInput(current.includePattern)
-            val excludeInput = patternInput(current.excludePattern)
+            val includeActive = current.mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE ||
+                current.mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
+            val excludeActive = current.mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.EXCLUDE ||
+                current.mode == io.nekohasekai.sagernet.group.GroupNodeFilterMode.INCLUDE_AND_EXCLUDE
+            val includeInput = patternInput(current.includePattern).takeIf { includeActive }
+            val excludeInput = patternInput(current.excludePattern).takeIf { excludeActive }
             val body = android.widget.LinearLayout(this@GroupSettingsActivity).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
-                addView(androidx.appcompat.widget.AppCompatTextView(this@GroupSettingsActivity).apply {
-                    text = getString(R.string.group_filter_include)
-                    setTextColor(androidx.core.content.ContextCompat.getColor(
-                        this@GroupSettingsActivity, R.color.surge_text_primary))
-                    textSize = 16f
-                }, android.widget.LinearLayout.LayoutParams(-1, -2).apply {
-                    topMargin = resources.getDimensionPixelSize(R.dimen.settings_card_gap)
-                })
-                addView(includeInput, android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
-                addView(androidx.appcompat.widget.AppCompatTextView(this@GroupSettingsActivity).apply {
-                    text = getString(R.string.group_filter_exclude)
-                    setTextColor(androidx.core.content.ContextCompat.getColor(
-                        this@GroupSettingsActivity, R.color.surge_text_primary))
-                    textSize = 16f
-                }, android.widget.LinearLayout.LayoutParams(-1, -2).apply {
-                    topMargin = resources.getDimensionPixelSize(R.dimen.settings_card_gap)
-                })
-                addView(excludeInput, android.widget.LinearLayout.LayoutParams(-1, 0, 1f).apply {
-                    topMargin = resources.getDimensionPixelSize(R.dimen.settings_card_gap)
-                })
+                fun addPattern(label: Int, input: AppCompatEditText) {
+                    addView(androidx.appcompat.widget.AppCompatTextView(this@GroupSettingsActivity).apply {
+                        text = getString(label)
+                        setTextColor(androidx.core.content.ContextCompat.getColor(
+                            this@GroupSettingsActivity, R.color.surge_text_primary))
+                        textSize = 16f
+                    }, android.widget.LinearLayout.LayoutParams(-1, -2))
+                    addView(input, android.widget.LinearLayout.LayoutParams(-1, 0, 1f).apply {
+                        topMargin = resources.getDimensionPixelSize(R.dimen.settings_card_gap)
+                    })
+                }
+                includeInput?.let { addPattern(R.string.group_filter_include, it) }
+                excludeInput?.let { addPattern(R.string.group_filter_exclude, it) }
             }
             sheet.setBody(body)
             sheet.trash.visibility = View.GONE
             sheet.save.setOnClickListener {
-                val next = current.copy(includePattern = includeInput.text?.toString().orEmpty(),
-                    excludePattern = excludeInput.text?.toString().orEmpty())
+                val next = current.copy(
+                    includePattern = includeInput?.text?.toString() ?: current.includePattern,
+                    excludePattern = excludeInput?.text?.toString() ?: current.excludePattern,
+                )
                 val mode = io.nekohasekai.sagernet.group.GroupNodeFilterMode.fromCode(
                     groupFilterMode.value?.toIntOrNull() ?: 0)
                 try { next.copy(mode = mode).validate() } catch (_: IllegalArgumentException) {
