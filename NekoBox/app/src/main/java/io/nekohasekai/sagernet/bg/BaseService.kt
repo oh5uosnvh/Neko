@@ -237,7 +237,7 @@ class BaseService {
                 DataStore.currentProfile == profileId && (session.serviceMode != Key.MODE_VPN || session.vpnEstablished)
             if (!current() || !proxy.isInitialized()) return null
             val generation = session.generation
-            val payload = runBlocking {
+            val payload = runBlocking(Dispatchers.IO) {
                 io.nekohasekai.sagernet.ipinfo.exitReportPayload { url, limit, timeout ->
                     if (!current() || session.generation != generation) return@exitReportPayload null
                     proxy.box.fetchHttpsJson(url, io.nekohasekai.sagernet.ipinfo.IpInfoStore.PROBE_USER_AGENT,

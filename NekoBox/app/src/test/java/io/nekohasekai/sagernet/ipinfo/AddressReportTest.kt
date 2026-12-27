@@ -105,6 +105,43 @@ class AddressReportTest {
         assertEquals("AU", probe(null, "ip=1.1.1.1\nloc=AU")!!.country)
         assertNull(probe("""{"ip":"10.0.0.1"}""", "ip=127.0.0.1"))
     }
+    @Test fun lateTypeEnrichesOnlyTheSameExitAcrossTheServicePayload() = runTest {
+        val urls = mutableListOf<String>()
+        val payload = exitReportPayload { url, _, _ ->
+            urls += url
+            when (url) {
+                "https://ipinfo.io/json" -> """{"ip":"9.9.9.9","country":"US","org":"AS42 First"}"""
+                "https://ipx.al/json" -> {
+                    kotlinx.coroutines.delay(150)
+                    """{"ip":"9.9.9.9","org":"Other","type":{"verdict":"hosting"},"native":{"verdict":"native"}}"""
+                }
+                else -> null
+            }
+        }!!
+        val r = AddressReport.parsePublic(payload, null)!!
+        assertTrue(r.basicOnly); assertEquals("AS42", r.asn); assertEquals("First", r.org)
+        assertEquals("hosting", r.type); assertEquals("", r.native)
+        assertFalse(urls.any { "ipapi.is" in it })
+    }
+
+    @Test fun differentExitCannotDonateTypeAndFallbackRequiresMatchingPublicEcho() = runTest {
+        suspend fun probe(response: String?) = lookupAddressReport(null) { url, _ -> when (url) {
+            "https://ipinfo.io/json" -> """{"ip":"9.9.9.9","country":"US"}"""
+            "https://ipx.al/json" -> {
+                kotlinx.coroutines.delay(10)
+                """{"ip":"1.1.1.1","type":{"verdict":"hosting"}}"""
+            }
+            "https://api.ipapi.is/?q=9.9.9.9" -> response
+            else -> null
+        } }!!
+        assertEquals("", probe(null).type)
+        assertEquals("", probe("""{"ip":"1.1.1.1","is_datacenter":true}""").type)
+        assertEquals("isp", probe("""{"ip":"9.9.9.9","asn":{"type":"ISP"}}""").type)
+        assertEquals("hosting", probe("""{"ip":"9.9.9.9","is_datacenter":true,"company":{"type":"isp"}}""").type)
+        assertEquals("mobile", probe("""{"ip":"9.9.9.9","is_mobile":true,"asn":{"type":"isp"}}""").type)
+        assertEquals("", probe("""{"ip":"9.9.9.9","is_datacenter":false,"is_mobile":false}""").type)
+    }
+
     @Test fun onlyExplicitSelfUsesSelfPath() {
         assertEquals("https://ipx.al/json", ReportAddress.url(null))
         assertEquals("https://ipx.al/8.8.8.8/json", ReportAddress.url("8.8.8.8"))

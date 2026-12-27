@@ -132,6 +132,7 @@ internal class QueryReportCard(ctx: Context, title: String, detail: String = "")
                     r.basicOnlyRows().forEach { (key, value) ->
                         addView(context.queryText("$key    $value", 14f))
                     }
+                    if (!compact && !manual) addView(context.queryText("类型    ${r.typeLabel()}", 14f))
                 } else {
                     val place = listOf(countryName(r.country), r.city).filter(String::isNotBlank).joinToString(" ")
                     if (compact) addView(context.queryText(r.localLabel.ifBlank {
@@ -149,10 +150,9 @@ internal class QueryReportCard(ctx: Context, title: String, detail: String = "")
         return { r -> slot.render(details(r, "本次未取得归属")) }
     }
     private fun LinearLayout.addFacts(r: AddressReport) {
-        val types = mapOf("hosting" to "机房", "datacenter" to "机房", "isp" to "家宽", "residential" to "家宽", "mobile" to "移动", "business" to "企业", "edu" to "教育网", "pseudo" to "伪家宽")
         listOf("注册地" to "${IpOwner.countryFlag(r.registered)} ${countryName(r.registered)}".trim(),
             "原生性" to when (r.native) { "native" -> "原生 IP"; "broadcast" -> "广播 IP"; else -> "未知" },
-            "类型" to types[r.type].orEmpty(), "黑名单" to when (r.listed) { true -> "命中"; false -> "干净"; null -> "未知" }
+            "类型" to r.typeLabel(), "黑名单" to when (r.listed) { true -> "命中"; false -> "干净"; null -> "未知" }
         ).chunked(2).forEach { pair ->
             addView(LinearLayout(context).apply { pair.forEachIndexed { index, (k, v) ->
                 addView(context.column().apply {

@@ -247,8 +247,10 @@ class IpQuerySheetInstrumentedTest {
             override suspend fun addresses(host: String): List<String> { resolved += host; return listOf("8.8.8.8") }
             override suspend fun report(ip: String?): AddressReport? {
                 queries += ip
+                if (ip == null) return AddressReport.parsePublic(
+                    """{"ip":"9.9.9.9","basic_only":true,"location":{"country":"US"},"type":{"verdict":"hosting"}}""", null)
                 val cc = if (ip == "8.8.8.8") "CN" else "US"
-                return AddressReport.parse("""{"ip":"${ip ?: "9.9.9.9"}","location":{"country":"$cc"}}""", ip)
+                return AddressReport.parse("""{"ip":"$ip","location":{"country":"$cc"}}""", ip)
             }
             override suspend fun getJson(url: String, limit: Long, followRedirects: Boolean): String? {
                 extraRequests += url
@@ -273,7 +275,10 @@ class IpQuerySheetInstrumentedTest {
                     assertFalse(views().filterIsInstance<TextView>().any { label -> oldLabels.any { it in label.text } })
                     assertEquals(2, queries.size)
                     assertEquals(setOf(null, "1.1.1.1"), queries.toSet())
-                    assertTrue((label("落地 IP").parent as ViewGroup).tree().contains(addr("9.9.9.9")))
+                    val exitCard = (label("落地 IP").parent as ViewGroup).tree()
+                    assertTrue(exitCard.contains(addr("9.9.9.9")))
+                    assertTrue(exitCard.contains(label("类型    机房")))
+                    assertFalse(exitCard.filterIsInstance<TextView>().any { it.text == "黑名单" })
                     assertTrue((label("入口 IP").parent as ViewGroup).tree().contains(addr("1.1.1.1")))
                     addr("1.1.1.1").performClick()
                     assertEquals("1.1.1.1", (it.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip!!.getItemAt(0).text.toString())
@@ -301,6 +306,7 @@ class IpQuerySheetInstrumentedTest {
                     val reports = queries.toList()
                     sheet.dismiss(); sheet = IpQueryDialog.show(it) { fixture() }
                     assertTrue(addr("9.9.9.9").isShown); assertTrue(addr("1.1.1.1").isShown)
+                    assertTrue(label("类型    机房").isShown)
                     assertEquals(reports, queries); assertEquals(1, servers)
                     views().single { it.contentDescription == "检测" }.performClick()
                 }; ins.waitForIdleSync()
