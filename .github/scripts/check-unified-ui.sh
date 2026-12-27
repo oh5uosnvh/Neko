@@ -34,6 +34,13 @@ capture_unified route-editor
 "${adb_cmd[@]}" shell input keyevent 4
 wait_for_view resource-id "$pkg:id/action_new_route" >/dev/null
 nav_to 'Settings'
+wait_for_view text 'Auto Connect' >/dev/null
+xml=$(ui_dump)
+[[ "$xml" != *'Card drag speed'* && "$xml" != *'Page transition duration'* ]]
+capture_unified settings-alignment
+nav_to 'Custom area'
+wait_for_view text 'Page transition duration' enabled >/dev/null
+wait_for_view content-desc 'Swipe to switch groups' enabled >/dev/null
 tap_text 'Card drag speed'
 wait_for_view text '5.0' >/dev/null
 capture_unified drag-speed-editor
@@ -47,7 +54,7 @@ for label in ("cancel", "clear", "copy", "save"):
 tap_view resource-id android:id/button2
 wait_for_view content-desc 'Navigation menu' enabled >/dev/null
 wait_for_view text 'Card drag speed' >/dev/null
-capture_unified settings-alignment
+capture_unified custom-area-alignment
 nav_to 'Tools'
 tap_view content-desc 'Backup'
 wait_for_view resource-id "$pkg:id/action_export" >/dev/null
