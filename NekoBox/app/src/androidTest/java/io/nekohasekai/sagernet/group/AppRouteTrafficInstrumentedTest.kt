@@ -332,12 +332,11 @@ class AppRouteTrafficInstrumentedTest {
                     awaitMarker(18080, a.marker)
                     awaitMarker(18081, b.marker)
 
-                    fun rebuildTo(mode: Int, expectedDefault: String, expectedRule: String) {
-                        val oldGeneration = serviceGeneration(activity)
-                        val notifications = requireNotNull(activity.getSystemService(NotificationManager::class.java))
-                        val label = activity.getString(if (mode == 1) R.string.notification_route_global
+                    val notifications = requireNotNull(activity.getSystemService(NotificationManager::class.java))
+                    fun awaitModeLabel(currentMode: Int, click: Boolean = false) {
+                        val label = activity.getString(if (currentMode == 1) R.string.notification_route_global
                             else R.string.notification_route_smart)
-                        await("VPN notification did not expose all four actions with target $label") {
+                        await("VPN notification did not expose all four actions with current mode $label") {
                             val notice = notifications.activeNotifications.firstOrNull { it.id == 1 }?.notification
                                 ?: return@await false
                             onUi("inflate expanded VPN notification") {
@@ -347,9 +346,14 @@ class AppRouteTrafficInstrumentedTest {
                                 listOf(R.id.vpn_notification_stop, R.id.vpn_notification_switch, R.id.vpn_notification_reset)
                                     .forEach { assertTrue(requireNotNull(view.findViewById<View>(it)).hasOnClickListeners()) }
                                 val button = requireNotNull(view.findViewById<TextView>(R.id.vpn_notification_route))
-                                button.text.toString() == label && button.performClick()
+                                button.text.toString() == label && (!click || button.performClick())
                             }
                         }
+                    }
+
+                    fun rebuildTo(mode: Int, expectedDefault: String, expectedRule: String) {
+                        val oldGeneration = serviceGeneration(activity)
+                        awaitModeLabel(1 - mode, click = true)
                         await("route-mode reload did not establish a new VPN service") {
                             DataStore.serviceState == BaseService.State.Connected &&
                                 activity.connection.service?.isVpnEstablished == true &&
@@ -358,6 +362,7 @@ class AppRouteTrafficInstrumentedTest {
                         assertEquals(mode, DataStore.routeMode)
                         awaitMarker(18080, expectedDefault)
                         awaitMarker(18081, expectedRule)
+                        awaitModeLabel(mode)
                     }
 
                     rebuildTo(1, a.marker, a.marker)

@@ -226,7 +226,8 @@ class ServiceNotification(
     // four-button row for VPN, while preserving the system header and collapsed card.
     private fun buildNotification(): android.app.Notification {
         if (isVpn) {
-            val target = if (DataStore.routeMode == 1) 0 else 1
+            val currentMode = DataStore.routeMode
+            val target = if (currentMode == 1) 0 else 1
             builder.setCustomBigContentView(RemoteViews(context.packageName, R.layout.notification_vpn_expanded).apply {
                 setTextViewText(R.id.vpn_notification_title, expandedTitle)
                 setTextViewText(R.id.vpn_notification_speed, expandedSpeed)
@@ -236,7 +237,7 @@ class ServiceNotification(
                 setOnClickPendingIntent(R.id.vpn_notification_switch, switchAction)
                 setOnClickPendingIntent(R.id.vpn_notification_reset, resetAction)
                 setTextViewText(R.id.vpn_notification_route, context.getText(
-                    if (target == 1) R.string.notification_route_global else R.string.notification_route_smart))
+                    if (currentMode == 1) R.string.notification_route_global else R.string.notification_route_smart))
                 setOnClickPendingIntent(R.id.vpn_notification_route, routeAction(target))
             })
         }
