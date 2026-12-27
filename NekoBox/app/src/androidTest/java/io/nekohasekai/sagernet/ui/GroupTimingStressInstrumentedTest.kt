@@ -5,11 +5,13 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
+import android.view.MotionEvent
 import android.view.View
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.viewpager2.widget.ViewPager2
+import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.backup.BackupRepository
 import io.nekohasekai.sagernet.database.DataStore
@@ -17,6 +19,7 @@ import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.ProxyGroup
 import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.fmt.socks.SOCKSBean
+import io.nekohasekai.sagernet.widget.ReferenceSwitch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -38,6 +41,79 @@ class GroupTimingStressInstrumentedTest {
         51, 51, 26, 63, 109, 94, 83, 94, 76, 14, 14, 14, 188, 14, 0, 57,
         2,
     )
+
+    @Test fun customAreaSwitchDisablesOnlyFingerPagingAndPersists() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(
+            instrumentation.targetContext.packageName, POST_NOTIFICATIONS,
+        )
+        val store = DataStore.configurationStore
+        val previous = store.getBoolean(Key.SWIPE_TO_SWITCH_GROUP)
+        store.remove(Key.SWIPE_TO_SWITCH_GROUP)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var configuration: ConfigurationFragment
+                await(scenario, "configuration pager enabled by default") { host ->
+                    val page = host.supportFragmentManager.fragments.filterIsInstance<ConfigurationFragment>()
+                        .firstOrNull { it.view != null && !it.isHidden } ?: return@await false
+                    configuration = page
+                    page.groupPager.isUserInputEnabled && page.groupPager.width > 0
+                }
+                fun openCustomArea() {
+                    scenario.onActivity { host -> assertTrue(host.displayFragmentWithId(R.id.nav_builtin_templates)) }
+                }
+                fun toggle(expectedChecked: Boolean) {
+                    lateinit var toggle: ReferenceSwitch
+                    await(scenario, "custom area animated switch") { host ->
+                        val view = host.supportFragmentManager.fragments.filterIsInstance<BuiltInTemplatesFragment>()
+                            .firstOrNull { !it.isHidden }?.view ?: return@await false
+                        val matches = ArrayList<View>()
+                        view.findViewsWithText(matches, host.getText(R.string.swipe_to_switch_group),
+                            View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+                        toggle = matches.filterIsInstance<ReferenceSwitch>().singleOrNull() ?: return@await false
+                        toggle.isShown
+                    }
+                    scenario.onActivity {
+                        assertEquals(expectedChecked, toggle.isChecked)
+                        toggle.performClick() // CompoundButton toggles even without a separate click listener.
+                    }
+                    assertEquals(!expectedChecked, DataStore.swipeToSwitchGroup)
+                }
+                openCustomArea()
+                toggle(true)
+                scenario.onActivity { host -> assertTrue(host.displayFragmentWithId(R.id.nav_configuration)) }
+                await(scenario, "retained configuration pager disabled") {
+                    !configuration.isHidden && !configuration.groupPager.isUserInputEnabled
+                }
+                scenario.onActivity {
+                    val pager = configuration.groupPager
+                    val before = pager.currentItem
+                    val down = SystemClock.uptimeMillis()
+                    for (step in 0..10) {
+                        val action = when (step) {
+                            0 -> MotionEvent.ACTION_DOWN
+                            10 -> MotionEvent.ACTION_UP
+                            else -> MotionEvent.ACTION_MOVE
+                        }
+                        val event = MotionEvent.obtain(down, down + step * 25L, action,
+                            pager.width * (.85f - step * .07f), pager.height / 2f, 0)
+                        event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        try { pager.dispatchTouchEvent(event) } finally { event.recycle() }
+                        assertEquals(ViewPager2.SCROLL_STATE_IDLE, pager.scrollState)
+                        assertEquals(before, pager.currentItem)
+                    }
+                }
+                openCustomArea()
+                toggle(false)
+                scenario.onActivity { host -> assertTrue(host.displayFragmentWithId(R.id.nav_configuration)) }
+                await(scenario, "configuration pager re-enabled") {
+                    !configuration.isHidden && configuration.groupPager.isUserInputEnabled
+                }
+            }
+        } finally {
+            store.putBoolean(Key.SWIPE_TO_SWITCH_GROUP, previous)
+        }
+    }
 
     @Test fun importedLargeBackupSwitchesAtEverySupportedDuration() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

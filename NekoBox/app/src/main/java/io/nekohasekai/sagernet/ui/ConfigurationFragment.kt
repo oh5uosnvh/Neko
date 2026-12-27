@@ -503,6 +503,7 @@ class ConfigurationFragment @JvmOverloads constructor(
         } else topBar.attachSelection(toolbar, titleRes)
 
         groupPager = view.findViewById(R.id.group_pager)
+        groupPager.isUserInputEnabled = DataStore.swipeToSwitchGroup
         tabLayout = view.findViewById(R.id.group_tab)
         tabLayout.fillShortGroupRow = true
         tabLayout.observeSubscriptionUpdates(viewLifecycleOwner)
@@ -781,6 +782,9 @@ class ConfigurationFragment @JvmOverloads constructor(
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
         runOnMainDispatcher {
+            if (store === DataStore.configurationStore && key == Key.SWIPE_TO_SWITCH_GROUP && view != null) {
+                groupPager.isUserInputEnabled = DataStore.swipeToSwitchGroup
+            }
             if (store === DataStore.configurationStore && templateGroups.affects(key)) refreshTemplateOrdering()
             if (key == Key.ALWAYS_SHOW_ADDRESS) {
                 if (view != null) refreshCardDisplay()
@@ -1162,6 +1166,9 @@ class ConfigurationFragment @JvmOverloads constructor(
     }
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
+        if (!hidden && view != null && ::groupPager.isInitialized) {
+            groupPager.isUserInputEnabled = DataStore.swipeToSwitchGroup
+        }
         if (hidden) {
             settleNodeUndo()
             groupActions.close()

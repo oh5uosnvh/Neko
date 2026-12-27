@@ -1,6 +1,10 @@
 package io.nekohasekai.sagernet.group
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.net.VpnService
+import android.os.Build
+import android.widget.FrameLayout
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -312,6 +316,10 @@ class AppRouteTrafficInstrumentedTest {
     }
 
     @Test fun switchingRouteModeWhileConnectedRebuildsVpnAndChangesTraffic() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(
+            instrumentation.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS,
+        )
         Node("default").use { a -> Node("smart").use { b ->
             withVpnFixture(a) { group, created ->
                 val nodes = importNodes(group, a, b)
@@ -326,13 +334,28 @@ class AppRouteTrafficInstrumentedTest {
 
                     fun rebuildTo(mode: Int, expectedDefault: String, expectedRule: String) {
                         val oldGeneration = serviceGeneration(activity)
-                        DataStore.routeMode = mode
-                        SagerNet.reloadService(io.nekohasekai.sagernet.bg.ReloadReason.RouteModeChanged)
+                        val notifications = requireNotNull(activity.getSystemService(NotificationManager::class.java))
+                        val label = activity.getString(if (mode == 1) R.string.notification_route_global
+                            else R.string.notification_route_smart)
+                        await("VPN notification did not expose all four actions with target $label") {
+                            val notice = notifications.activeNotifications.firstOrNull { it.id == 1 }?.notification
+                                ?: return@await false
+                            onUi("inflate expanded VPN notification") {
+                                val remote = Notification.Builder.recoverBuilder(activity, notice).createBigContentView()
+                                    ?: return@onUi false
+                                val view = remote.apply(activity, FrameLayout(activity))
+                                listOf(R.id.vpn_notification_stop, R.id.vpn_notification_switch, R.id.vpn_notification_reset)
+                                    .forEach { assertTrue(requireNotNull(view.findViewById<View>(it)).hasOnClickListeners()) }
+                                val button = requireNotNull(view.findViewById<TextView>(R.id.vpn_notification_route))
+                                button.text.toString() == label && button.performClick()
+                            }
+                        }
                         await("route-mode reload did not establish a new VPN service") {
                             DataStore.serviceState == BaseService.State.Connected &&
                                 activity.connection.service?.isVpnEstablished == true &&
                                 serviceGeneration(activity) != oldGeneration
                         }
+                        assertEquals(mode, DataStore.routeMode)
                         awaitMarker(18080, expectedDefault)
                         awaitMarker(18081, expectedRule)
                     }

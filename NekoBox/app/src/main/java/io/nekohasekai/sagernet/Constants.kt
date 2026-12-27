@@ -81,6 +81,7 @@ object Key {
     const val PROFILE_ID = "profileId"
     const val PROFILE_NAME = "profileName"
     const val PROFILE_GROUP = "profileGroup"
+    const val SWIPE_TO_SWITCH_GROUP = "swipeToSwitchGroup"
     const val PROFILE_CURRENT = "profileCurrent"
 
     const val SERVER_ADDRESS = "serverAddress"

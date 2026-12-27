@@ -21,7 +21,6 @@ class Pre26PreferenceAppearanceTest {
     @Test fun restoredIconsResolveAndIncludeTheDragControl() {
         val rows = xml("xml/global_preferences.xml").elements("*").associateBy { it.getAttributeNS(app, "key") }
         val icons = mapOf(
-            "dragScrollSpeed" to "ic_baseline_speed_24",
             "isAutoConnect" to "ic_communication_phonelink_ring",
             "appTheme" to "ic_baseline_color_lens_24",
             "mtu" to "baseline_public_24",

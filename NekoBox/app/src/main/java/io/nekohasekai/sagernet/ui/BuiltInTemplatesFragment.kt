@@ -29,6 +29,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.database.DataStore
+import androidx.preference.Preference
+import moe.matsuri.nb4a.ui.DragScrollSpeedPreference
+import moe.matsuri.nb4a.ui.PageTransitionPreference
 import io.nekohasekai.sagernet.widget.ReferenceSwitch
 import io.nekohasekai.sagernet.template.BuiltInTemplates
 import io.nekohasekai.sagernet.template.BuiltInTemplates.Kind
@@ -56,17 +60,90 @@ class BuiltInTemplatesFragment : ToolbarFragment() {
                     view.updatePadding(bottom = inset + insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom)
                     insets
                 }
-                addView(templateCard(context), FrameLayout.LayoutParams(-1, -2))
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(behaviorCard(context), LinearLayout.LayoutParams(-1, -2))
+                    addView(templateCard(context), LinearLayout.LayoutParams(-1, -2).apply {
+                        topMargin = resources.getDimensionPixelSize(R.dimen.settings_card_gap)
+                    })
+                }, FrameLayout.LayoutParams(-1, -2))
             }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        toolbar.setTitle(R.string.built_in_templates_title)
+        toolbar.setTitle(R.string.menu_builtin_templates)
         toolbar.setNavigationOnClickListener { anchor ->
             (activity as? MainActivity)?.showNavigationPopup(anchor)
         }
+    }
+
+    private fun behaviorCard(context: Context) = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = editorShape(context.editorColor(R.color.pre26_card_surface),
+            resources.getDimension(R.dimen.ui_unified_card_radius))
+        clipToOutline = true
+        val inset = resources.getDimensionPixelSize(R.dimen.settings_card_heading_inset)
+        val rowAppearance = TypedValue().apply {
+            context.theme.resolveAttribute(android.R.attr.textAppearanceListItem, this, true)
+        }.resourceId
+
+        fun row(label: Int, setting: Preference? = null): LinearLayout = LinearLayout(context).apply {
+            minimumHeight = context.editorDp(60)
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(inset, context.editorDp(8), inset, context.editorDp(8))
+            val attrs = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+            background = attrs.getDrawable(0)
+            attrs.recycle()
+            isFocusable = true
+            if (setting != null) {
+                addView(AppCompatImageView(context).apply {
+                    setImageResource(R.drawable.ic_baseline_speed_24)
+                    setColorFilter(context.editorColor(R.color.surge_text_secondary))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(context.editorDp(24), context.editorDp(24)).apply {
+                    marginEnd = inset
+                })
+            }
+            val summary = AppCompatTextView(context).apply {
+                setTextColor(context.editorColor(R.color.surge_text_secondary))
+                textSize = 14f
+            }
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(AppCompatTextView(context).apply {
+                    setText(label)
+                    if (rowAppearance != 0) TextViewCompat.setTextAppearance(this, rowAppearance)
+                    if (setting == null) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                if (setting != null) addView(summary)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (setting != null) {
+                setting.title = context.getText(label)
+                summary.text = setting.summary
+                setting.setOnPreferenceChangeListener { _, _ ->
+                    summary.post { summary.text = setting.summary }
+                    true
+                }
+                setOnClickListener { setting.performClick() }
+            }
+        }
+
+        addView(row(R.string.ui_unified_drag_speed, DragScrollSpeedPreference(context)))
+        addView(row(R.string.ui_page_transition_duration, PageTransitionPreference(context)))
+        addView(row(R.string.swipe_to_switch_group).apply {
+            isFocusable = false
+            val toggle = ReferenceSwitch(context).apply {
+                contentDescription = context.getText(R.string.swipe_to_switch_group)
+                isSaveEnabled = false
+                isChecked = DataStore.swipeToSwitchGroup
+                setOnCheckedChangeListener { _, enabled -> DataStore.swipeToSwitchGroup = enabled }
+            }
+            addView(toggle, LinearLayout.LayoutParams(-2, -2))
+            setOnClickListener { toggle.performClick() }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
     }
 
     private fun templateCard(context: Context) = LinearLayout(context).apply {

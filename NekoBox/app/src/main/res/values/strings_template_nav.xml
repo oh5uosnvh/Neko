@@ -1,4 +1,5 @@
 <resources>
     <string name="menu_builtin_templates">Custom area</string>
     <string name="group_order_custom">Custom order</string>
+    <string name="swipe_to_switch_group">Swipe to switch groups</string>
 </resources>

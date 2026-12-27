@@ -192,6 +192,8 @@ object DataStore : OnPreferenceDataStoreChangeListener {
         set(value) = configurationStore.putInt(PageTransitionTiming.KEY,
             PageTransitionTiming.durationMs(value) { null })
 
+    var swipeToSwitchGroup by configurationStore.boolean(Key.SWIPE_TO_SWITCH_GROUP) { true }
+
     // Preserve pre26 integer/float settings while writing decimal values consistently.
     var dragScrollSpeed: Float
         get() {

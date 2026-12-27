@@ -19,8 +19,8 @@ wait_for_editor_default() {
 }
 
 wait_for_templates_screen() {
-  printf 'Waiting for Built-in Templates after %s.\n' "$1"
-  wait_for_view text 'Built-in Templates' >/dev/null
+  printf 'Waiting for Custom area after %s.\n' "$1"
+  wait_for_view text 'Custom area' >/dev/null
 }
 
 assert_editor_draft '192.0.2.53' present

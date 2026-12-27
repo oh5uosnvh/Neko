@@ -104,7 +104,7 @@ public class GroupHostsUiWiringTest {
         String screen = source("src/main/java/io/nekohasekai/sagernet/ui/BuiltInTemplatesFragment.kt");
         String shell = source("src/main/java/io/nekohasekai/sagernet/ui/LargeEditorSheet.kt");
         assertTrue(screen.contains("inflater.inflate(R.layout.layout_appbar, this, false)"));
-        assertTrue(screen.contains("toolbar.setTitle(R.string.built_in_templates_title)"));
+        assertTrue(screen.contains("toolbar.setTitle(R.string.menu_builtin_templates)"));
         assertTrue(screen.contains("showNavigationPopup(anchor)"));
         assertTrue(screen.contains("val templateOrder = listOf(Kind.REGION, Kind.FLAG, Kind.ORDER, Kind.FILTER)"));
         assertFalse(screen.contains("Kind.CONFIG"));

@@ -1,0 +1,4 @@
+<resources>
+    <string name="notification_route_smart">Smart routing</string>
+    <string name="notification_route_global">Global proxy</string>
+</resources>

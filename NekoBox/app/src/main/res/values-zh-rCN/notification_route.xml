@@ -1,0 +1,4 @@
+<resources>
+    <string name="notification_route_smart">智能分流</string>
+    <string name="notification_route_global">全局代理</string>
+</resources>

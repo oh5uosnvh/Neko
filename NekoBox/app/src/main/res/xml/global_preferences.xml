@@ -3,16 +3,6 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <PreferenceCategory app:title="@string/general_settings">
 
-        <moe.matsuri.nb4a.ui.DragScrollSpeedPreference
-            app:icon="@drawable/ic_baseline_speed_24"
-            app:key="dragScrollSpeed"
-            app:iconSpaceReserved="false"
-            app:title="@string/ui_unified_drag_speed" />
-        <moe.matsuri.nb4a.ui.PageTransitionPreference
-            app:icon="@drawable/ic_baseline_speed_24"
-            app:key="pageTransitionDurationMs"
-            app:persistent="false"
-            app:title="@string/ui_page_transition_duration" />
         <SwitchPreference
             app:defaultValue="false"
             app:icon="@drawable/ic_communication_phonelink_ring"
