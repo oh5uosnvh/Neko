@@ -5,10 +5,21 @@ Neko 是基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/Ne
 ## 下载
 
 - 最新正式版：[GitHub Releases](https://github.com/oh5uosnvh/Neko/releases/latest)
-- 当前版本：`v0.1.6`
-- arm64：`neko-v0.1.6-android-arm64.apk`
-- armv7：`neko-v0.1.6-android-armv7.apk`
+- 当前版本：`v0.1.8`（versionCode `985`）
+- arm64：[neko-v0.1.8-android-arm64.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-arm64.apk)
+- armv7：[neko-v0.1.8-android-armv7.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-armv7.apk)
 - Android 包名：`mod.nb4a.mg`
+
+### v0.1.8 正式版改动
+
+- **落地 IP**：仅使用 IPX 查询，恢复注册地、原生性、类型、黑名单四宫格；失败时不切换到其他服务。
+- **DNS 与入口归属**：优化三网多地 DNS 查询和入口 IP 归属查询。
+- **订阅与过滤**：订阅链接可按行批量导入，支持并发拉取；订阅组和配置组独立保存过滤规则，编辑框随包含、排除或组合模式切换。
+- **VPN 通知栏**：新增当前代理模式按钮，显示智能分流或全局代理；点击切换并自动重连。
+- **自定义区**：集中设置卡片拖动速度、页面过渡时长和滑动切换分组；关闭滑动后仍可点标签切换。
+- **测速与兼容性**：修复 URL 测试冷启动占用节点超时的问题，并改进 VLESS Vision REALITY 的 Chrome 指纹兼容性。
+
+同包名、同签名的旧版本（包括 `versionCode 980` 的测试版）可覆盖安装。校验和见发布附件 `SHA256SUMS.txt`。
 
 ## 项目说明
 
