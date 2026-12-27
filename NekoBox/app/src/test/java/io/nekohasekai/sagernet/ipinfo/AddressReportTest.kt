@@ -5,15 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AddressReportTest {
-    @Test fun selfFallbackAcceptsEitherProvider() = runTest {
+    @Test fun selfReportOnlyContactsIpXAndKeepsTheFullIpv6Report() = runTest {
         val urls = mutableListOf<String>()
-        val report = lookupAddressReport(null) { url, _ -> urls += url; """{"ip":"9.9.9.9"}""" }
-        assertEquals("9.9.9.9", report?.ip)
-        assertNull(lookupAddressReport(null) { url, _ -> urls += url; null })
-        assertTrue(urls.isNotEmpty())
-        assertTrue(urls.all { it.startsWith("https://") })
-        assertTrue(urls.any { it.startsWith("https://ipx.al/") })
-        assertTrue(urls.any { it.startsWith("https://ipinfo.io/") })
+        val payload = """{"ip":"2407:cdc0:b049::62","location":{"country":"HK","city":"Hong Kong"},
+            "asn":38136,"org":"AKARI-NETWORKS-AS-AP - Akari Networks",
+            "native":{"regCountry":"HK","verdict":"native"},"type":{"verdict":"hosting"},
+            "dnsbl":{"supported":false}}"""
+        val report = lookupAddressReport(null) { url, _ ->
+            urls += url
+            if (url == "https://ipx.al/json") { kotlinx.coroutines.delay(150); payload } else
+                """{"ip":"9.9.9.9","country":"US"}"""
+        }!!
+        assertEquals(listOf("https://ipx.al/json"), urls)
+        assertFalse(report.basicOnly)
+        assertEquals("2407:cdc0:b049::62", report.ip)
+        assertEquals("Hong Kong", report.city)
+        assertEquals("AS38136", report.asn)
+        assertEquals("AKARI-NETWORKS-AS-AP - Akari Networks", report.org)
+        assertEquals("HK", report.registered)
+        assertEquals("native", report.native)
+        assertEquals("机房", report.typeLabel())
+        assertNull(report.listed)
     }
 
     @Test fun targetOnlyContactsAttributionProvidersAndNeverSendsPrivateAddresses() = runTest {
@@ -92,54 +104,32 @@ class AddressReportTest {
         assertEquals("8.8.8.8", report?.ip)
     }
 
-    @Test fun exitFallbackRetainsFirstPublicIpAndNeverBorrowsAnotherIpsFields() = runTest {
-        suspend fun probe(info: String?, trace: String?) = lookupAddressReport(null) { url, _ -> when {
-            "ipx.al" in url -> throw java.io.IOException("blocked")
-            "ipinfo.io" in url -> info
-            "cloudflare" in url -> trace
-            else -> error("unexpected provider")
-        } }
-        val one = probe("""{"ip":"9.9.9.9"}""", null)!!
-        assertTrue(one.basicOnly); assertEquals("9.9.9.9", one.ip)
-        assertEquals("", probe("""{"ip":"9.9.9.9"}""", "ip=1.1.1.1\nloc=AU")!!.country)
-        assertEquals("AU", probe(null, "ip=1.1.1.1\nloc=AU")!!.country)
-        assertNull(probe("""{"ip":"10.0.0.1"}""", "ip=127.0.0.1"))
-    }
-    @Test fun lateTypeEnrichesOnlyTheSameExitAcrossTheServicePayload() = runTest {
-        val urls = mutableListOf<String>()
-        val payload = exitReportPayload { url, _, _ ->
-            urls += url
-            when (url) {
-                "https://ipinfo.io/json" -> """{"ip":"9.9.9.9","country":"US","org":"AS42 First"}"""
-                "https://ipx.al/json" -> {
-                    kotlinx.coroutines.delay(150)
-                    """{"ip":"9.9.9.9","org":"Other","type":{"verdict":"hosting"},"native":{"verdict":"native"}}"""
-                }
-                else -> null
+    @Test fun ipxOutageAndInvalidResponsesNeverTriggerAnotherSource() = runTest {
+        val attempts = listOf<suspend () -> String?>(
+            { null }, { throw java.io.IOException("offline") }, { "not JSON" },
+            { """{"ip":"10.0.0.1"}""" }, { kotlinx.coroutines.delay(60_000); null },
+        )
+        for (response in attempts) {
+            val urls = mutableListOf<String>()
+            val report = lookupAddressReport(null) { url, _ ->
+                urls += url
+                if (url == "https://ipx.al/json") response() else """{"ip":"9.9.9.9","country":"US"}"""
             }
-        }!!
-        val r = AddressReport.parsePublic(payload, null)!!
-        assertTrue(r.basicOnly); assertEquals("AS42", r.asn); assertEquals("First", r.org)
-        assertEquals("hosting", r.type); assertEquals("", r.native)
-        assertFalse(urls.any { "ipapi.is" in it })
+            assertEquals(listOf("https://ipx.al/json"), urls)
+            assertNull(report)
+        }
     }
 
-    @Test fun differentExitCannotDonateTypeAndFallbackRequiresMatchingPublicEcho() = runTest {
-        suspend fun probe(response: String?) = lookupAddressReport(null) { url, _ -> when (url) {
-            "https://ipinfo.io/json" -> """{"ip":"9.9.9.9","country":"US"}"""
-            "https://ipx.al/json" -> {
-                kotlinx.coroutines.delay(10)
-                """{"ip":"1.1.1.1","type":{"verdict":"hosting"}}"""
-            }
-            "https://api.ipapi.is/?q=9.9.9.9" -> response
-            else -> null
-        } }!!
-        assertEquals("", probe(null).type)
-        assertEquals("", probe("""{"ip":"1.1.1.1","is_datacenter":true}""").type)
-        assertEquals("isp", probe("""{"ip":"9.9.9.9","asn":{"type":"ISP"}}""").type)
-        assertEquals("hosting", probe("""{"ip":"9.9.9.9","is_datacenter":true,"company":{"type":"isp"}}""").type)
-        assertEquals("mobile", probe("""{"ip":"9.9.9.9","is_mobile":true,"asn":{"type":"isp"}}""").type)
-        assertEquals("", probe("""{"ip":"9.9.9.9","is_datacenter":false,"is_mobile":false}""").type)
+    @Test fun ipxPayloadSurvivesServiceBoundaryWithoutLosingDnsblAndType() = runTest {
+        val payload = """{"ip":"9.9.9.9","native":{"regCountry":"SG","verdict":"native"},
+            "type":{"verdict":"hosting"},"dnsbl":{"supported":true,"list":[{"status":"clean"}]}}"""
+        val result = exitReportPayload { _, _, _ -> payload }
+        assertEquals(payload, result)
+        val report = AddressReport.parsePublic(result!!, null)!!
+        assertTrue(report.showExtraFacts(manual = false))
+        assertEquals("SG", report.registered)
+        assertEquals("机房", report.typeLabel())
+        assertEquals(false, report.listed)
     }
 
     @Test fun onlyExplicitSelfUsesSelfPath() {

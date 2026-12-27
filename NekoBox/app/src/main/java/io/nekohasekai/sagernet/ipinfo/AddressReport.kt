@@ -50,18 +50,6 @@ internal data class AddressReport(
         private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
         private fun JsonObject.array(key: String) = get(key)?.takeIf { it.isJsonArray }?.asJsonArray
         private fun country(code: String) = code.uppercase(Locale.ROOT).takeIf { it in Locale.getISOCountries() }.orEmpty()
-        fun parseExitType(json: String, expected: String): String? = runCatching {
-            val obj = JsonParser.parseString(json).asJsonObject
-            if (!IpInfoStore.sameIp(obj.text("ip"), expected)) return null
-            val declared = obj.obj("company")?.text("type")?.knownType()
-                ?: obj.obj("asn")?.text("type")?.knownType()
-            when {
-                obj.text("is_datacenter") == "true" || declared == "hosting" || declared == "datacenter" -> "hosting"
-                obj.text("is_mobile") == "true" -> "mobile"
-                else -> declared
-            }
-        }.getOrNull()
-
         fun parseIpInfo(json: String, expected: String?): AddressReport? = runCatching {
             val obj = JsonParser.parseString(json).asJsonObject
             val ip = ReportAddress.literal(obj.text("ip")) ?: return null
@@ -111,54 +99,13 @@ internal data class AddressReport(
     }
 }
 
-/** Keep the first public exit. Enrich only from the same IP on the same captured route. */
+/** Preserve the IPX report verbatim. Never substitute another provider or route for the exit. */
 internal suspend fun exitReportPayload(fetch: suspend (String, Long, Int) -> String?): String? {
-    suspend fun read(url: String, limit: Long, ms: Int): String? = try {
-        withTimeoutOrNull(ms.toLong()) { fetch(url, limit, ms) }
+    val timeoutMs = 8000
+    val payload = try {
+        withTimeoutOrNull(timeoutMs.toLong()) { fetch(checkNotNull(ReportAddress.url(null)), 256 * 1024L, timeoutMs) }
     } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-    val attempts: List<suspend () -> AddressReport?> = listOf(
-        { read("https://ipx.al/json", 256 * 1024L, 8000)?.let { AddressReport.parsePublic(it, null) } },
-        { read("https://ipinfo.io/json", 16 * 1024L, 5000)?.let { AddressReport.parseIpInfo(it, null) } },
-        { read("https://www.cloudflare.com/cdn-cgi/trace", 16 * 1024L, 4000)?.let {
-            IpInfoStore.parseCloudflareTrace(it.encodeToByteArray())?.takeIf { parsed -> IpInfoStore.isPublicRoutableIp(parsed.ip) }
-                ?.let { parsed -> AddressReport(parsed.ip, parsed.countryCode, "", "", "", "", "", "", null, "", basicOnly = true) }
-        } },
-        { read("https://get.geojs.io/v1/ip/geo.json", 16 * 1024L, 6000)?.let { AddressReport.parseGeoJs(it, null) } },
-        { read("https://api.ip.sb/geoip", 16 * 1024L, 6000)?.let { AddressReport.parsePublic(it, null) } },
-    )
-    val report = kotlinx.coroutines.coroutineScope {
-        val channel = kotlinx.coroutines.channels.Channel<AddressReport?>(attempts.size)
-        val permits = kotlinx.coroutines.sync.Semaphore(4)
-        attempts.forEach { attempt -> launch {
-            val result = try { permits.withPermit { attempt()?.takeIf { IpInfoStore.isPublicRoutableIp(it.ip) } } }
-                catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-            channel.send(result)
-        } }
-        var selected: AddressReport? = null
-        repeat(attempts.size) {
-            val candidate = channel.receive() ?: return@repeat
-            val first = selected
-            if (first == null) selected = candidate
-            else if (IpInfoStore.sameIp(first.ip, candidate.ip)) {
-                selected = first.copy(
-                    country = first.country.ifBlank { candidate.country },
-                    city = first.city.ifBlank { candidate.city.takeIf { first.country.isBlank() || first.country == candidate.country }.orEmpty() },
-                    asn = first.asn.ifBlank { candidate.asn },
-                    org = first.org.ifBlank { candidate.org },
-                    type = first.type.knownType() ?: candidate.type,
-                )
-            }
-        }
-        selected
-    } ?: return null
-    val type = report.type.knownType() ?: read("https://api.ipapi.is/?q=${report.ip}", 64 * 1024L, 3500)
-        ?.let { AddressReport.parseExitType(it, report.ip) }
-    return JsonObject().apply {
-        addProperty("ip", report.ip); addProperty("basic_only", true)
-        addProperty("asn", report.asn); addProperty("org", report.org)
-        add("location", JsonObject().apply { addProperty("country", report.country); addProperty("city", report.city) })
-        if (type != null) add("type", JsonObject().apply { addProperty("verdict", type) })
-    }.toString()
+    return payload?.takeIf { AddressReport.parsePublic(it, null) != null }
 }
 
 /** Only a verified exit observation can supply a self IP. Entry lookups use target-specific APIs. */

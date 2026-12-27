@@ -132,7 +132,6 @@ internal class QueryReportCard(ctx: Context, title: String, detail: String = "")
                     r.basicOnlyRows().forEach { (key, value) ->
                         addView(context.queryText("$key    $value", 14f))
                     }
-                    if (!compact && !manual) addView(context.queryText("类型    ${r.typeLabel()}", 14f))
                 } else {
                     val place = listOf(countryName(r.country), r.city).filter(String::isNotBlank).joinToString(" ")
                     if (compact) addView(context.queryText(r.localLabel.ifBlank {

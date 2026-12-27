@@ -115,7 +115,7 @@ internal object IpQueryDialog {
                 exit.message(target.selfTitle, "查询中…")
                 tasks.run("exit", 23_000L, { finish(ReportSection(notes = listOf("本次检测失败（查询失败或超时）"))) }) {
                     val addr = target.report(null); currentCoroutineContext().ensureActive()
-                    finish(if (addr == null) ReportSection(notes = listOf("本次未取得地址报告")) else
+                    finish(if (addr == null) ReportSection(notes = listOf("本次未取得 IPX 落地报告")) else
                         ReportSection(rows = listOf(ReportRow(addr.ip, attribution = addr))))
                 }
             }
