@@ -240,6 +240,10 @@ func (o *transportOptions) tlsConfig(nextProtos []string) *tls.Config {
 		InsecureSkipVerify: true,
 		NextProtos:         nextProtos,
 		MinVersion:         tls.VersionTLS12,
+		// The BitBoo edge is slow to answer X25519MLKEM768 key shares; keep the
+		// classic curves and reuse session tickets when a connection is rebuilt.
+		CurvePreferences:   []tls.CurveID{tls.X25519, tls.CurveP256},
+		ClientSessionCache: tls.NewLRUClientSessionCache(8),
 	}
 	if o.cert != nil {
 		cert := *o.cert

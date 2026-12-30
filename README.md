@@ -5,10 +5,17 @@ Neko 是基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/Ne
 ## 下载
 
 - 最新正式版：[GitHub Releases](https://github.com/oh5uosnvh/Neko/releases/latest)
-- 当前版本：`v0.1.8-pre1`（versionCode `995`）
+- 当前版本：`v0.1.8-pre2`（versionCode `1000`）
 - arm64：[neko-v0.1.8-android-arm64.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-arm64.apk)
 - armv7：[neko-v0.1.8-android-armv7.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-armv7.apk)
 - Android 包名：`mod.nb4a.mg`
+
+### v0.1.8-pre2 预览版
+
+- **D 系列连接复用**：同一节点只建立一条 HTTP/2 连接，所有请求在该连接上多路复用，不再为每个网站连接重新做一次慢速 TLS 握手（此前首次打开网页会卡住、刷新后才恢复的问题即由此引起）。
+- **握手优化**：TLS 曲线固定 X25519/P-256 并启用会话缓存，失败自动重试一次。
+- **超时生效**：读写截止时间现在会真正中断卡死的流，避免应用层无限等待。
+- R 系列仍为预览状态，240KB 流控限制未解决。
 
 ### v0.1.8-pre1 预览版
 

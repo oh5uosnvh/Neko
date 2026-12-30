@@ -18,95 +18,147 @@ import (
 )
 
 // xhttpTransport implements BitBoo "D" series: XHTTP stream-one with psk signature.
+// A single HTTP/2 connection is shared by every stream: the handshake to the
+// edge takes seconds on mobile networks, so paying it once is the difference
+// between a usable node and a hanging first request.
 type xhttpTransport struct {
 	opts *transportOptions
+
+	mu     sync.Mutex
+	client *http2.ClientConn
+	raw    net.Conn
 }
 
-func (t *xhttpTransport) Close() error { return nil }
+func (t *xhttpTransport) Close() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.raw != nil {
+		_ = t.raw.Close()
+		t.raw = nil
+	}
+	t.client = nil
+	return nil
+}
 
-func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
-	opts := t.opts
-	raw, err := opts.dialer.DialContext(ctx, N.NetworkTCP, opts.serverAddr)
+func (t *xhttpTransport) getClient(ctx context.Context) (*http2.ClientConn, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.client != nil && t.client.CanTakeNewRequest() {
+		return t.client, nil
+	}
+	if t.raw != nil {
+		_ = t.raw.Close()
+		t.raw = nil
+	}
+	raw, err := t.opts.dialer.DialContext(ctx, N.NetworkTCP, t.opts.serverAddr)
 	if err != nil {
 		return nil, err
 	}
-	tlsConn := tls.Client(raw, opts.tlsConfig([]string{"h2"}))
-	if err != nil {
-		raw.Close()
-		return nil, err
-	}
+	tlsConn := tls.Client(raw, t.opts.tlsConfig([]string{"h2"}))
 	if err = tlsConn.HandshakeContext(ctx); err != nil {
 		raw.Close()
 		return nil, E.Cause(err, "bitboo: tls handshake")
 	}
-	sig, err := SignD(opts.psk)
+	transport := &http2.Transport{
+		AllowHTTP: false,
+		DialTLSContext: func(context.Context, string, string, *tls.Config) (net.Conn, error) {
+			return tlsConn, nil
+		},
+	}
+	client, err := transport.NewClientConn(tlsConn)
 	if err != nil {
 		tlsConn.Close()
+		return nil, E.Cause(err, "bitboo: h2 client")
+	}
+	t.client = client
+	t.raw = tlsConn
+	return client, nil
+}
+
+func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
+	opts := t.opts
+	sig, err := SignD(opts.psk)
+	if err != nil {
 		return nil, err
 	}
 	path := opts.path
+	if path == "" {
+		path = "/"
+	}
 	if !strings.HasSuffix(path, "/") {
 		path += "/"
 	}
 	referer := "https://" + opts.host + path + "?x_padding=" + strings.Repeat("X", 256)
-	pr, pw := io.Pipe()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+opts.host+path, pr)
-	if err != nil {
-		tlsConn.Close()
-		return nil, err
-	}
-	req.Host = opts.host
-	req.Header.Set("Content-Type", "application/grpc")
-	req.Header.Set("x-bt-sig", sig)
-	req.Header.Set("Referer", referer)
-	req.Header.Set("User-Agent", "Mozilla/5.0")
-	var once sync.Once
-	h2 := &http2.Transport{
-		AllowHTTP: false,
-		DialTLSContext: func(ctx context.Context, network, addr string, cfg *tls.Config) (net.Conn, error) {
-			var out net.Conn = tlsConn
-			once.Do(func() {})
-			return out, nil
-		},
-	}
-	type result struct {
-		resp *http.Response
-		err  error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		resp, err := h2.RoundTrip(req)
-		ch <- result{resp, err}
-	}()
-	var resp *http.Response
-	select {
-	case <-ctx.Done():
-		pw.CloseWithError(ctx.Err())
-		tlsConn.Close()
-		return nil, ctx.Err()
-	case r := <-ch:
-		if r.err != nil {
-			pw.CloseWithError(r.err)
-			tlsConn.Close()
-			return nil, E.Cause(r.err, "bitboo-D: round trip")
+
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		client, err := t.getClient(ctx)
+		if err != nil {
+			lastErr = err
+			t.mu.Lock()
+			t.client = nil
+			t.mu.Unlock()
+			continue
 		}
-		resp = r.resp
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		pw.CloseWithError(E.New("bitboo-D: http ", strconv.Itoa(resp.StatusCode)))
-		resp.Body.Close()
-		tlsConn.Close()
-		return nil, E.New("bitboo-D: server returned ", resp.StatusCode)
-	}
-	return &streamConn{
-		reader: resp.Body,
-		writer: pw,
-		closer: func() error {
-			pw.Close()
+		pr, pw := io.Pipe()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+opts.host+path, pr)
+		if err != nil {
+			pw.CloseWithError(err)
+			return nil, err
+		}
+		req.Host = opts.host
+		req.Header.Set("Content-Type", "application/grpc")
+		req.Header.Set("x-bt-sig", sig)
+		req.Header.Set("Referer", referer)
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+		type result struct {
+			resp *http.Response
+			err  error
+		}
+		ch := make(chan result, 1)
+		go func() {
+			resp, err := client.RoundTrip(req)
+			ch <- result{resp, err}
+		}()
+		var resp *http.Response
+		select {
+		case <-ctx.Done():
+			pw.CloseWithError(ctx.Err())
+			return nil, ctx.Err()
+		case r := <-ch:
+			if r.err != nil {
+				pw.CloseWithError(r.err)
+				lastErr = E.Cause(r.err, "bitboo-D: round trip")
+				// The shared connection may be dead: drop it and retry once.
+				t.mu.Lock()
+				if t.raw != nil {
+					_ = t.raw.Close()
+				}
+				t.raw = nil
+				t.client = nil
+				t.mu.Unlock()
+				continue
+			}
+			resp = r.resp
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			pw.CloseWithError(E.New("bitboo-D: http ", strconv.Itoa(resp.StatusCode)))
 			resp.Body.Close()
-			return tlsConn.Close()
-		},
-	}, nil
+			return nil, E.New("bitboo-D: server returned ", resp.StatusCode)
+		}
+		return &streamConn{
+			reader: resp.Body,
+			writer: pw,
+			closer: func() error {
+				pw.Close()
+				return resp.Body.Close()
+			},
+		}, nil
+	}
+	if lastErr == nil {
+		lastErr = E.New("bitboo-D: dial failed")
+	}
+	return nil, lastErr
 }
 
 // streamConn adapts a HTTP request body/response body pair to net.Conn.
@@ -118,6 +170,9 @@ type streamConn struct {
 	closeOnce sync.Once
 	closeErr  error
 
+	deadlineMu    sync.Mutex
+	readTimer     *time.Timer
+	writeTimer    *time.Timer
 	readDeadline  time.Time
 	writeDeadline time.Time
 }
@@ -133,11 +188,48 @@ func (c *streamConn) LocalAddr() net.Addr  { return dummyAddr("bitboo-local") }
 func (c *streamConn) RemoteAddr() net.Addr { return dummyAddr("bitboo-remote") }
 
 func (c *streamConn) SetDeadline(t time.Time) error {
-	c.readDeadline, c.writeDeadline = t, t
+	_ = c.SetReadDeadline(t)
+	return c.SetWriteDeadline(t)
+}
+
+// Deadlines are enforced by closing the underlying stream: the shared HTTP/2
+// connection cannot carry per-stream deadlines, and a stuck stream must not
+// leave the application blocked forever.
+func (c *streamConn) SetReadDeadline(t time.Time) error {
+	c.deadlineMu.Lock()
+	defer c.deadlineMu.Unlock()
+	c.readDeadline = t
+	if c.readTimer != nil {
+		c.readTimer.Stop()
+		c.readTimer = nil
+	}
+	if !t.IsZero() {
+		delay := time.Until(t)
+		if delay < 0 {
+			delay = 0
+		}
+		c.readTimer = time.AfterFunc(delay, func() { _ = c.reader.Close() })
+	}
 	return nil
 }
-func (c *streamConn) SetReadDeadline(t time.Time) error  { c.readDeadline = t; return nil }
-func (c *streamConn) SetWriteDeadline(t time.Time) error { c.writeDeadline = t; return nil }
+
+func (c *streamConn) SetWriteDeadline(t time.Time) error {
+	c.deadlineMu.Lock()
+	defer c.deadlineMu.Unlock()
+	c.writeDeadline = t
+	if c.writeTimer != nil {
+		c.writeTimer.Stop()
+		c.writeTimer = nil
+	}
+	if !t.IsZero() {
+		delay := time.Until(t)
+		if delay < 0 {
+			delay = 0
+		}
+		c.writeTimer = time.AfterFunc(delay, func() { _ = c.writer.Close() })
+	}
+	return nil
+}
 
 type dummyAddr string
 
