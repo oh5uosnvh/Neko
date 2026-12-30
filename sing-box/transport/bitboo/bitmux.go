@@ -55,7 +55,7 @@ func (t *bitmuxTransport) DialContext(ctx context.Context) (net.Conn, error) {
 		tlsConn.Close()
 		return nil, E.New("bitboo-R: identity header rejected")
 	}
-	c := &bitmuxConn{conn: tlsConn, sid: 1, firstPayload: true}
+	c := &bitmuxConn{conn: tlsConn, sid: 3}
 	if err = c.writeFrame(frameTypeCtrl, ctrlOpen, nil, c.sid); err != nil {
 		tlsConn.Close()
 		return nil, err
@@ -72,22 +72,19 @@ type bitmuxConn struct {
 	rawBuf  []byte
 	pending []byte
 
-	firstPayload bool
-	closed       bool
+	closed bool
 
 	readDeadline  time.Time
 	writeDeadline time.Time
 }
 
-func (c *bitmuxConn) writeFrame(frameType byte, subtype uint16, payload []byte, sid uint32) error {
+func (c *bitmuxConn) writeFrameLocked(frameType byte, subtype uint16, payload []byte, sid uint32) error {
 	header := make([]byte, 12)
 	header[0] = frameMagic
 	header[1] = frameType
 	binary.BigEndian.PutUint16(header[2:4], subtype)
 	binary.BigEndian.PutUint32(header[4:8], sid)
 	binary.BigEndian.PutUint32(header[8:12], uint32(len(payload)))
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
 	if _, err := c.conn.Write(header); err != nil {
 		return err
 	}
@@ -99,19 +96,34 @@ func (c *bitmuxConn) writeFrame(frameType byte, subtype uint16, payload []byte, 
 	return nil
 }
 
-func (c *bitmuxConn) Write(p []byte) (int, error) {
+func (c *bitmuxConn) writeFrame(frameType byte, subtype uint16, payload []byte, sid uint32) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.writeFrameLocked(frameType, subtype, payload, sid)
+}
+
+func (c *bitmuxConn) writeFramesLocked(data []byte) error {
 	written := 0
-	for written < len(p) {
-		chunk := p[written:]
+	for written < len(data) {
+		chunk := data[written:]
 		if len(chunk) > maxFramePayload {
 			chunk = chunk[:maxFramePayload]
 		}
-		if err := c.writeFrame(frameTypeData, 0, chunk, c.sid); err != nil {
-			return written, err
+		if err := c.writeFrameLocked(frameTypeData, 0, chunk, c.sid); err != nil {
+			return err
 		}
 		written += len(chunk)
 	}
-	return written, nil
+	return nil
+}
+
+func (c *bitmuxConn) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if err := c.writeFramesLocked(p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 func (c *bitmuxConn) Read(p []byte) (int, error) {
@@ -133,7 +145,7 @@ func (c *bitmuxConn) Read(p []byte) (int, error) {
 }
 
 func (c *bitmuxConn) fill() error {
-	if len(c.rawBuf) < 12 {
+	for len(c.rawBuf) < 12 {
 		buf := make([]byte, 4096)
 		n, err := c.conn.Read(buf)
 		if n > 0 {
@@ -146,9 +158,6 @@ func (c *bitmuxConn) fill() error {
 			return err
 		}
 	}
-	if len(c.rawBuf) < 12 {
-		return nil
-	}
 	frameType := c.rawBuf[1]
 	subtype := binary.BigEndian.Uint16(c.rawBuf[2:4])
 	sid := binary.BigEndian.Uint32(c.rawBuf[4:8])
@@ -156,16 +165,18 @@ func (c *bitmuxConn) fill() error {
 	if length < 0 || length > 1<<24 {
 		return E.New("bitboo-R: invalid frame length")
 	}
-	if len(c.rawBuf) < 12+length {
+	for len(c.rawBuf) < 12+length {
 		buf := make([]byte, 4096)
 		n, err := c.conn.Read(buf)
 		if n > 0 {
 			c.rawBuf = append(c.rawBuf, buf[:n]...)
 		}
 		if err != nil {
+			if err == io.EOF {
+				c.closed = true
+			}
 			return err
 		}
-		return nil
 	}
 	payload := c.rawBuf[12 : 12+length]
 	c.rawBuf = c.rawBuf[12+length:]
@@ -173,20 +184,6 @@ func (c *bitmuxConn) fill() error {
 	case frameTypeData:
 		if sid != c.sid {
 			return nil
-		}
-		if c.firstPayload {
-			// strip VLESS response header: version + addon length (+addons)
-			if len(payload) < 2 {
-				c.closed = true
-				return io.EOF
-			}
-			addonLen := int(payload[1])
-			if len(payload) < 2+addonLen {
-				c.closed = true
-				return io.EOF
-			}
-			payload = payload[2+addonLen:]
-			c.firstPayload = false
 		}
 		if len(payload) > 0 {
 			c.pending = append(c.pending, payload...)

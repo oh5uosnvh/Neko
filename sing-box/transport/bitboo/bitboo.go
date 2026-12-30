@@ -242,7 +242,15 @@ func (o *transportOptions) tlsConfig(nextProtos []string) *tls.Config {
 		MinVersion:         tls.VersionTLS12,
 	}
 	if o.cert != nil {
-		config.Certificates = []tls.Certificate{*o.cert}
+		cert := *o.cert
+		config.Certificates = []tls.Certificate{cert}
+		// The server's CertificateRequest lists its own CA in acceptable_cas with
+		// a DN encoding that crypto/tls fails to match against our leaf's issuer,
+		// which makes Go send an empty certificate and the server close the
+		// connection. Force our certificate to be sent.
+		config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			return &cert, nil
+		}
 		config.RootCAs = x509.NewCertPool()
 	}
 	return config
