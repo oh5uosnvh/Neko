@@ -903,7 +903,7 @@ class GroupFragment : ToolbarFragment(R.layout.layout_group),
             val selection = GroupExportSelection(groupId, null, emptySet(), hideFailed, blocked)
             val dao = SagerDatabase.proxyDao
             if (clipboardOnly && !GroupClipboardExport.canEncode(dao.countByGroup(groupId))) return@withContext null to 0
-            val rows = dao.getByGroup(groupId)
+            val rows = GroupExportOrder.sort(context, groupId, dao.getByGroup(groupId))
             // The group-card limit uses the full count; filters still control file contents.
             if (clipboardOnly && !GroupClipboardExport.canEncode(rows.size.toLong())) return@withContext null to 0
             val nodes = rows.filter { node ->

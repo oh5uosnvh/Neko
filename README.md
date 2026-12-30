@@ -5,10 +5,15 @@ Neko 是基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/Ne
 ## 下载
 
 - 最新正式版：[GitHub Releases](https://github.com/oh5uosnvh/Neko/releases/latest)
-- 当前版本：`v0.1.8-pre2`（versionCode `1000`）
+- 当前版本：`v0.1.8-pre3`（versionCode `1005`）
 - arm64：[neko-v0.1.8-android-arm64.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-arm64.apk)
 - armv7：[neko-v0.1.8-android-armv7.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-armv7.apk)
 - Android 包名：`mod.nb4a.mg`
+
+### v0.1.8-pre3 预览版
+
+- **导出顺序跟随卡片顺序**：导出剪切板、导出配置文件和节点链接受当前分组的实际排列影响——自定义模板排序（按自定义区规则）、按延迟、按名称或手动拖动后的顺序导出；YAML 导出仍原样输出，不做任何重排。
+- 其余改动继承 v0.1.8-pre2。
 
 ### v0.1.8-pre2 预览版
 

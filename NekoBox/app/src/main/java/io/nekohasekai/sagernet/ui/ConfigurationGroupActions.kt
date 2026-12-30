@@ -143,9 +143,10 @@ internal class ConfigurationGroupActions(private val host: ConfigurationFragment
         val id = selection.groupId
         check(SagerDatabase.groupDao.getById(id) != null)
         val dao = SagerDatabase.proxyDao
-        return selection.rows(dao::getByGroup, dao::getEntities, ProxyEntity::id) { row ->
+        val rows = selection.rows(dao::getByGroup, dao::getEntities, ProxyEntity::id) { row ->
             selection.includes(row.id, row.groupId, row.status, row::displayName)
         }
+        return GroupExportOrder.sort(host.requireContext().applicationContext, id, rows)
     }
 
     private fun nodeLinks(rows: List<ProxyEntity>): Sequence<String> =
