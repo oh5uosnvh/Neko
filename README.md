@@ -5,10 +5,19 @@ Neko 是基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/Ne
 ## 下载
 
 - 最新正式版：[GitHub Releases](https://github.com/oh5uosnvh/Neko/releases/latest)
-- 当前版本：`v0.1.8`（versionCode `985`）
+- 当前版本：`v0.1.8-pre1`（versionCode `995`）
 - arm64：[neko-v0.1.8-android-arm64.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-arm64.apk)
 - armv7：[neko-v0.1.8-android-armv7.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-armv7.apk)
 - Android 包名：`mod.nb4a.mg`
+
+### v0.1.8-pre1 预览版
+
+- **BitBoo D 系列兼容**：VLESS 节点 uuid 加上 `#bitboo-D` 即按 BitBoo XHTTP 协议连接（xhttp stream-one + `x-bt-sig` 签名 + `psk` 参数）。
+- **BitBoo R 系列兼容（预览）**：uuid 加上 `#bitboo-R` 即按 bitmux 协议连接（mTLS + 帧分多路复用 + identity header）。
+- D 系列可正常使用；R 系列已能握手、测速并出网，但**下载约 240KB 后会被服务器流控暂停**（流控确认帧尚未实现，已知问题，后续版本修复）。
+- 其余改动继承 v0.1.8 正式版。
+
+同包名、同签名的旧版本（包括 `versionCode 985` 的 v0.1.8）可覆盖安装。
 
 ### v0.1.8 正式版改动
 
