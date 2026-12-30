@@ -29,6 +29,24 @@ type xhttpTransport struct {
 	raw    net.Conn
 }
 
+const firstStreamTimeout = 4 * time.Second
+
+func stopTimer(timer *time.Timer) {
+	if timer != nil {
+		timer.Stop()
+	}
+}
+
+func (t *xhttpTransport) dropClient() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.raw != nil {
+		_ = t.raw.Close()
+	}
+	t.raw = nil
+	t.client = nil
+}
+
 func (t *xhttpTransport) Close() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -40,24 +58,24 @@ func (t *xhttpTransport) Close() error {
 	return nil
 }
 
-func (t *xhttpTransport) getClient(ctx context.Context) (*http2.ClientConn, error) {
+func (t *xhttpTransport) getClient(ctx context.Context) (client *http2.ClientConn, fresh bool, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.client != nil && t.client.CanTakeNewRequest() {
-		return t.client, nil
+		return t.client, false, nil
 	}
 	if t.raw != nil {
 		_ = t.raw.Close()
 		t.raw = nil
 	}
-	raw, err := t.opts.dialer.DialContext(ctx, N.NetworkTCP, t.opts.serverAddr)
-	if err != nil {
-		return nil, err
+	raw, dialErr := t.opts.dialer.DialContext(ctx, N.NetworkTCP, t.opts.serverAddr)
+	if dialErr != nil {
+		return nil, false, dialErr
 	}
 	tlsConn := tls.Client(raw, t.opts.tlsConfig([]string{"h2"}))
-	if err = tlsConn.HandshakeContext(ctx); err != nil {
+	if hsErr := tlsConn.HandshakeContext(ctx); hsErr != nil {
 		raw.Close()
-		return nil, E.Cause(err, "bitboo: tls handshake")
+		return nil, false, E.Cause(hsErr, "bitboo: tls handshake")
 	}
 	transport := &http2.Transport{
 		AllowHTTP: false,
@@ -65,14 +83,14 @@ func (t *xhttpTransport) getClient(ctx context.Context) (*http2.ClientConn, erro
 			return tlsConn, nil
 		},
 	}
-	client, err := transport.NewClientConn(tlsConn)
+	conn, err := transport.NewClientConn(tlsConn)
 	if err != nil {
 		tlsConn.Close()
-		return nil, E.Cause(err, "bitboo: h2 client")
+		return nil, false, E.Cause(err, "bitboo: h2 client")
 	}
-	t.client = client
+	t.client = conn
 	t.raw = tlsConn
-	return client, nil
+	return conn, true, nil
 }
 
 func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
@@ -91,18 +109,17 @@ func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
 	referer := "https://" + opts.host + path + "?x_padding=" + strings.Repeat("X", 256)
 
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		client, err := t.getClient(ctx)
+	for attempt := 0; attempt < 4; attempt++ {
+		client, fresh, err := t.getClient(ctx)
 		if err != nil {
 			lastErr = err
-			t.mu.Lock()
-			t.client = nil
-			t.mu.Unlock()
 			continue
 		}
 		pr, pw := io.Pipe()
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+opts.host+path, pr)
+		attemptCtx, cancel := context.WithCancel(ctx)
+		req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, "https://"+opts.host+path, pr)
 		if err != nil {
+			cancel()
 			pw.CloseWithError(err)
 			return nil, err
 		}
@@ -120,28 +137,40 @@ func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
 			resp, err := client.RoundTrip(req)
 			ch <- result{resp, err}
 		}()
+		// A stream can be swallowed by the BitBoo edge (fresh or idle connection)
+		// and never answered; the browser then loads forever until the user
+		// reloads. Watch every request for a response header and rebuild the
+		// connection instead of hanging.
+		_ = fresh
+		timer := time.NewTimer(firstStreamTimeout)
+		watchdog := timer.C
 		var resp *http.Response
 		select {
 		case <-ctx.Done():
+			stopTimer(timer)
+			cancel()
 			pw.CloseWithError(ctx.Err())
 			return nil, ctx.Err()
+		case <-watchdog:
+			cancel()
+			pw.CloseWithError(E.New("bitboo-D: first stream timed out"))
+			lastErr = E.New("bitboo-D: first stream timed out")
+			t.dropClient()
+			continue
 		case r := <-ch:
+			stopTimer(timer)
 			if r.err != nil {
+				cancel()
 				pw.CloseWithError(r.err)
 				lastErr = E.Cause(r.err, "bitboo-D: round trip")
 				// The shared connection may be dead: drop it and retry once.
-				t.mu.Lock()
-				if t.raw != nil {
-					_ = t.raw.Close()
-				}
-				t.raw = nil
-				t.client = nil
-				t.mu.Unlock()
+				t.dropClient()
 				continue
 			}
 			resp = r.resp
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			cancel()
 			pw.CloseWithError(E.New("bitboo-D: http ", strconv.Itoa(resp.StatusCode)))
 			resp.Body.Close()
 			return nil, E.New("bitboo-D: server returned ", resp.StatusCode)
@@ -150,6 +179,7 @@ func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
 			reader: resp.Body,
 			writer: pw,
 			closer: func() error {
+				cancel()
 				pw.Close()
 				return resp.Body.Close()
 			},

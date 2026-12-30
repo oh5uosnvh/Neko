@@ -5,10 +5,15 @@ Neko 是基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/Ne
 ## 下载
 
 - 最新正式版：[GitHub Releases](https://github.com/oh5uosnvh/Neko/releases/latest)
-- 当前版本：`v0.1.8-pre3`（versionCode `1005`）
+- 当前版本：`v0.1.8-pre4`（versionCode `1010`）
 - arm64：[neko-v0.1.8-android-arm64.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-arm64.apk)
 - armv7：[neko-v0.1.8-android-armv7.apk](https://github.com/oh5uosnvh/Neko/releases/download/v0.1.8/neko-v0.1.8-android-armv7.apk)
 - Android 包名：`mod.nb4a.mg`
+
+### v0.1.8-pre4 预览版
+
+- **修复首次打开网站一直转圈**：BitBoo 边缘会吞掉某些请求流（新建连接或空闲连接后的第一条），导致浏览器无限等待、刷新（命中热连接）才加载。D 系列现在给每个请求流加 4 秒响应头看门狗，超时自动丢弃连接并重试，不再卡死。
+- 其余改动继承 v0.1.8-pre3。
 
 ### v0.1.8-pre3 预览版
 
