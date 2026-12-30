@@ -14,6 +14,7 @@ import (
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/transport/bitboo"
 	"github.com/sagernet/sing-box/transport/v2ray"
 	"github.com/sagernet/sing-vmess/packetaddr"
 	"github.com/sagernet/sing-vmess/vless"
@@ -55,6 +56,11 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
+	uuid := options.UUID
+	bitbooMode, bitbooUUID := bitboo.ParseSuffix(uuid)
+	if bitbooMode != "" {
+		uuid = bitbooUUID
+	}
 	outbound := &Outbound{
 		Adapter:    outbound.NewAdapterWithDialerOptions(C.TypeVLESS, tag, options.Network.Build(), options.DialerOptions),
 		logger:     logger,
@@ -84,7 +90,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			outbound.tlsDialer = tls.NewDialer(outboundDialer, outbound.tlsConfig)
 		}
 	}
-	if options.Transport != nil {
+	if bitbooMode != "" {
+		outbound.transport, err = bitboo.NewClientTransport(ctx, outbound.dialer, outbound.serverAddr, options.Transport, uuid, bitbooMode)
+		if err != nil {
+			return nil, E.Cause(err, "create bitboo transport")
+		}
+	} else if options.Transport != nil {
 		outbound.transport, err = v2ray.NewClientTransport(ctx, outbound.dialer, outbound.serverAddr, common.PtrValueOrDefault(options.Transport), outbound.tlsConfig)
 		if err != nil {
 			return nil, E.Cause(err, "create client transport: ", options.Transport.Type)
@@ -107,7 +118,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if muxOpts.Enabled {
 		options.Flow = ""
 	}
-	outbound.client, err = vless.NewClient(options.UUID, options.Flow, logger)
+	outbound.client, err = vless.NewClient(uuid, options.Flow, logger)
 	if err != nil {
 		return nil, err
 	}

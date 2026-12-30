@@ -269,6 +269,7 @@ fun StandardV2RayBean.parseDuckSoft(url: HttpUrl) {
             url.queryParameter("extra")?.let {
                 xhttpExtra = it
             }
+            mergeBitbooXhttpParams(url)
         }
     }
 
@@ -607,6 +608,21 @@ fun StandardV2RayBean.toUriVMessVLESSTrojan(isTrojan: Boolean, allowNekoEch: Boo
     return builder.toLink(if (isTrojan) "trojan" else "vless")
 }
 
+private fun StandardV2RayBean.mergeBitbooXhttpParams(url: HttpUrl) {
+    val extraHeaders = linkedMapOf<String, String>()
+    url.queryParameter("psk")?.trim()?.takeIf { it.isNotEmpty() }?.let { extraHeaders["x-bitboo-psk"] = it }
+    url.queryParameter("route")?.trim()?.takeIf { it.isNotEmpty() }?.let { extraHeaders["x-bitboo-route"] = it }
+    url.queryParameter("header")?.trim()?.takeIf { it.isNotEmpty() }?.let { extraHeaders["x-bitboo-header"] = it }
+    if (extraHeaders.isEmpty()) return
+    val root = runCatching {
+        if (xhttpExtra.isNullOrBlank()) com.google.gson.JsonObject()
+        else com.google.gson.JsonParser.parseString(xhttpExtra).asJsonObject
+    }.getOrElse { com.google.gson.JsonObject() }
+    val headerObj = root.getAsJsonObject("headers") ?: com.google.gson.JsonObject().also { root.add("headers", it) }
+    for ((k, v) in extraHeaders) headerObj.addProperty(k, v)
+    xhttpExtra = root.toString()
+}
+
 fun buildSingBoxOutboundStreamSettings(bean: StandardV2RayBean): V2RayTransportOptions? {
     when (bean.type) {
         "tcp" -> {
@@ -758,7 +774,7 @@ internal fun buildSingBoxOutboundStandardV2RayBean(
 
         is VMessBean -> {
             if (bean.isVLESS) {
-                if (!bean.isX365 && (bean.type == "xhttp" || bean.type == "splithttp")) {
+                if (!bean.isX365 && !bean.isBitboo && (bean.type == "xhttp" || bean.type == "splithttp")) {
                     return Outbound_VLESSXHTTPOptions().apply {
                         type = "vless_xhttp"
                         server = bean.serverAddress
