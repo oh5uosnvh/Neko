@@ -43,16 +43,6 @@ func (t *xhttpTransport) Close() error {
 	return nil
 }
 
-func (t *xhttpTransport) dropClient() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.raw != nil {
-		_ = t.raw.Close()
-	}
-	t.raw = nil
-	t.client = nil
-}
-
 func (t *xhttpTransport) getClient(ctx context.Context) (*http2.ClientConn, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -93,6 +83,10 @@ type roundTripResult struct {
 	err  error
 }
 
+func newStreamRequestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.WithoutCancel(ctx))
+}
+
 func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
 	opts := t.opts
 	sig, err := SignD(opts.psk)
@@ -113,7 +107,7 @@ func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
 		return nil, err
 	}
 	pr, pw := io.Pipe()
-	attemptCtx, cancel := context.WithCancel(ctx)
+	attemptCtx, cancel := newStreamRequestContext(ctx)
 	req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, "https://"+opts.host+path, pr)
 	if err != nil {
 		cancel()
@@ -135,7 +129,6 @@ func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
 		writer: pw,
 		ready:  make(chan struct{}),
 		cancel: cancel,
-		drop:   t.dropClient,
 	}
 	go conn.awaitResponse(ch)
 	return conn, nil
@@ -145,15 +138,13 @@ func (t *xhttpTransport) DialContext(ctx context.Context) (net.Conn, error) {
 type streamConn struct {
 	writer *io.PipeWriter
 	cancel context.CancelFunc
-	drop   func()
 
 	ready   chan struct{}
 	resp    *http.Response
 	respErr error
 
-	closeOnce sync.Once
-	closeErr  error
-	closed    bool
+	closeErr error
+	closed   bool
 
 	deadlineMu sync.Mutex
 	readTimer  *time.Timer
@@ -164,7 +155,6 @@ func (c *streamConn) awaitResponse(ch <-chan roundTripResult) {
 	r := <-ch
 	if r.err != nil {
 		c.respErr = E.Cause(r.err, "bitboo-D: round trip")
-		c.drop()
 	} else if r.resp.StatusCode < 200 || r.resp.StatusCode >= 300 {
 		c.respErr = E.New("bitboo-D: server returned ", strconv.Itoa(r.resp.StatusCode))
 		r.resp.Body.Close()
@@ -180,10 +170,6 @@ func (c *streamConn) Read(p []byte) (int, error) {
 		return 0, c.respErr
 	}
 	n, err := c.resp.Body.Read(p)
-	if err != nil && err != io.EOF {
-		// A broken stream must not poison the shared connection.
-		c.drop()
-	}
 	return n, err
 }
 
@@ -201,27 +187,28 @@ func (c *streamConn) isClosed() bool {
 }
 
 func (c *streamConn) Close() error {
-	c.closeOnce.Do(func() {
-		c.deadlineMu.Lock()
-		c.closed = true
-		if c.readTimer != nil {
-			c.readTimer.Stop()
-		}
-		if c.writeTimer != nil {
-			c.writeTimer.Stop()
-		}
+	c.deadlineMu.Lock()
+	if c.closed {
 		c.deadlineMu.Unlock()
-		_ = c.writer.Close()
-		select {
-		case <-c.ready:
-			if c.resp != nil {
-				_ = c.resp.Body.Close()
-			}
-		default:
-			// Round trip may still be running; let the context cancel it.
+		return c.closeErr
+	}
+	c.closed = true
+	if c.readTimer != nil {
+		c.readTimer.Stop()
+	}
+	if c.writeTimer != nil {
+		c.writeTimer.Stop()
+	}
+	c.deadlineMu.Unlock()
+	_ = c.writer.Close()
+	select {
+	case <-c.ready:
+		if c.resp != nil {
+			_ = c.resp.Body.Close()
 		}
-		c.cancel()
-	})
+	default:
+	}
+	c.cancel()
 	return c.closeErr
 }
 

@@ -1,6 +1,7 @@
 package bitboo
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/base64"
@@ -88,5 +89,22 @@ func TestClientCertificate(t *testing.T) {
 	}
 	if len(cert.Certificate) == 0 || cert.PrivateKey == nil {
 		t.Fatal("empty certificate bundle")
+	}
+}
+
+func TestStreamRequestContextOutlivesDialContext(t *testing.T) {
+	parent, cancelParent := context.WithCancel(context.Background())
+	stream, cancelStream := newStreamRequestContext(parent)
+	cancelParent()
+	select {
+	case <-stream.Done():
+		t.Fatal("stream context canceled with dial context")
+	default:
+	}
+	cancelStream()
+	select {
+	case <-stream.Done():
+	case <-time.After(time.Second):
+		t.Fatal("stream context did not cancel on stream close")
 	}
 }
