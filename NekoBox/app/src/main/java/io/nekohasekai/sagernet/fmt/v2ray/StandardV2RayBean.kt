@@ -231,6 +231,9 @@ abstract class StandardV2RayBean : AbstractBean() {
     val isX365: Boolean
         get() = this is VMessBean && (alterId == -2 || uuid?.endsWith("#x365", true) == true)
 
+    val isBitboo: Boolean
+        get() = uuid?.contains("#bitboo-", ignoreCase = true) == true
+
     val isVLESS: Boolean
         get() = this is VMessBean && (alterId == -1 || isX365)
 }
